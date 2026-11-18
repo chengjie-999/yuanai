@@ -26,19 +26,28 @@ export default function TaskSettingsPopover({ anchorRef, entMode, flashTip, onIn
     try { const v = localStorage.getItem('chatBackend'); return v === 'cloud' || v === 'local' ? v : 'auto' } catch { return 'auto' }
   })
   const [dsList, setDsList] = useState<{ id: number; name: string; row_count: number }[]>([])
-  const [pos, setPos] = useState({ top: 0, right: 0 })
+  const [pos, setPos] = useState({ top: 0, right: 0, maxHeight: 400 })
   useEffect(() => {
     fetchModels().then(setModels)
     fetchDatasets().then((list: any[]) => setDsList(Array.isArray(list) ? list : [])).catch(() => {})
   }, [])
-  // 桌面锚定：齿轮下方右对齐（resize/滚动重算；isMobile 走底部抽屉不锚定）
+  // 桌面锚定（resize/滚动重算；isMobile 走底部抽屉不锚定）。
+  // 视口边缘翻转（2026-11-18 用户实测指出）：输入区钉在页面底部——齿轮
+  // 下方空间不足时弹层会整个掉出视口，必须改为向上展开
+  const POPOVER_EST_H = 340
   useEffect(() => {
     if (isMobile) return
     const place = () => {
       const el = anchorRef.current
       if (!el) return
       const r = el.getBoundingClientRect()
-      setPos({ top: r.bottom + 8, right: Math.max(12, window.innerWidth - r.right) })
+      const right = Math.max(12, window.innerWidth - r.right)
+      const maxHeight = Math.min(460, window.innerHeight - 16)
+      // 优先向下（符合常规预期）；下方放不下 → 向上展开（上边也放不下时
+      // 压到 8px 起，内部滚动兜底）
+      const down = r.bottom + POPOVER_EST_H + 8 <= window.innerHeight
+      const top = down ? r.bottom + 8 : Math.max(8, r.top - POPOVER_EST_H - 8)
+      setPos({ top, right, maxHeight })
     }
     place()
     window.addEventListener('resize', place)
@@ -86,6 +95,7 @@ export default function TaskSettingsPopover({ anchorRef, entMode, flashTip, onIn
       width: 300, borderRadius: 12, background: 'var(--bg-primary)',
       border: '1px solid var(--border)', boxShadow: '0 8px 32px var(--shadow-md)',
       padding: '12px 14px', position: 'fixed', top: pos.top, right: pos.right, zIndex: 9500,
+      maxHeight: pos.maxHeight, overflowY: 'auto',  // 空间不足时内部滚动兜底
     }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
         <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--text-primary)' }}>任务设置</span>

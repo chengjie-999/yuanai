@@ -174,5 +174,17 @@ export default function TaskSettingsPopover({ anchorRef, entMode, flashTip, onIn
       document.body,
     )
   }
-  return createPortal(body, document.body)
+  // 桌面：透明遮罩（弹层下层）点击外侧即关——同面板浮窗的外侧关闭模式。
+  // 此前弹层无遮罩：zIndex 9500 悬在面板浮窗（z 300）上方，点开面板后
+  // 弹层遮挡内容且点别处关不掉（2026-11-18 用户实测）
+  return createPortal(
+    <>
+      <div onClick={onClose} aria-hidden="true" style={{
+        position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+        zIndex: 9499, background: 'transparent',
+      }} />
+      {body}
+    </>,
+    document.body,
+  )
 }

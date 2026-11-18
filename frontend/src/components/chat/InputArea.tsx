@@ -23,6 +23,13 @@ export default function InputArea({ input, setInput, loading, handleSend, images
   // T5 任务设置弹层（2026-11-18）：齿轮锚点（桌面锚定定位）+ 开关
   const gearRef = useRef<HTMLButtonElement>(null)
   const [taskSettingsOpen, setTaskSettingsOpen] = useState(false)
+  // 开面板前 ChatPage 发事件要求收起弹层（弹层 z 9500 > 面板 z 300，
+  // 不收起会悬在面板上方遮挡——2026-11-18 用户实测）
+  useEffect(() => {
+    const onClose = () => setTaskSettingsOpen(false)
+    window.addEventListener('yuan-close-task-settings', onClose)
+    return () => window.removeEventListener('yuan-close-task-settings', onClose)
+  }, [])
   // B1 修复（2026-10-26）：发送后 input 置空，textarea 的自动增高样式残留——
   // 重新输入单行才复原；输入为空时立即复位高度
   useEffect(() => {

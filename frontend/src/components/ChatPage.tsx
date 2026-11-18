@@ -460,6 +460,9 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
   // 形态：桌面=对话内可拖动+可缩放浮窗 / 移动=对话内全屏浮层（都不离开对话）
   const [panel, setPanel] = useState<{ path: string; title: string } | null>(null)
   const handleOpenPanel = useCallback((link: string) => {
+    // 面板浮窗 z 300 低于任务设置弹层 z 9500——开面板前先关弹层，
+    // 防弹层悬在面板上方遮挡（2026-11-18 用户实测）
+    window.dispatchEvent(new Event('yuan-close-task-settings'))
     const resolved = resolvePanel(link)
     setPanel({ path: link, title: resolved?.title || '面板' })
   }, [])

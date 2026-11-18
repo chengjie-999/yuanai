@@ -9,7 +9,7 @@ import MessageBubble from './MessageBubble'
 import InputArea from './InputArea'
 import ApprovalCard from './ApprovalCard'
 
-export default function ChatView({ messages, loading, user, setExpandedImage, agentKind, input, setInput, handleSend, images, setImages, currentSid, sessions, dmTarget, ccActivity, claudeOnline, autoRead, autoReadTick, pendingApproval, handleDecision, likes, editingIndex, setEditingIndex, onEditMessage, onFeedback, onReport, onRegenerate, onContinue, onStartVoiceCall, entMode, toggleEntMode, onOpenSettings, onStop, notice, onSuggest, sendTick, onOpenPanel, onSwitchWindow }: {
+export default function ChatView({ messages, loading, user, setExpandedImage, agentKind, input, setInput, handleSend, images, setImages, currentSid, sessions, dmTarget, ccActivity, claudeOnline, autoRead, autoReadTick, pendingApproval, handleDecision, likes, editingIndex, setEditingIndex, onEditMessage, onFeedback, onReport, onRegenerate, onContinue, onStartVoiceCall, entMode, toggleEntMode, onStop, notice, onSuggest, sendTick, onOpenPanel, onSwitchWindow }: {
   messages: ChatMessage[]; loading: boolean; user?: any
   agentKind: 'chat' | 'claude' | 'automation'
   // 多窗口 #16：sid 可选——任务卡「去执行窗口」精确定位到执行会话
@@ -35,7 +35,6 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
   onContinue: () => void
   onStartVoiceCall: () => void
   entMode: boolean
-  onOpenSettings: () => void
   toggleEntMode: () => void
   onStop: () => void
   notice: string
@@ -289,7 +288,6 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
         agentKind={agentKind}
         onStartVoiceCall={onStartVoiceCall}
         entMode={entMode} toggleEntMode={toggleEntMode}
-        onOpenSettings={onOpenSettings}
         onStop={onStop} notice={notice} />
     </>
   )

@@ -5,21 +5,24 @@ import type { SessionInfo } from './helpers'
 import { compressImage } from './imageUtils'
 import { uploadDataset } from '../../api'
 import { PaperclipIcon, XIcon } from '../icons'
+import TaskSettingsPopover from './TaskSettingsPopover'
 
-export default function InputArea({ input, setInput, loading, handleSend, images, setImages, currentSid, sessions, messages, agentKind, onStartVoiceCall, entMode, toggleEntMode, onOpenSettings, onStop, notice }: {
+export default function InputArea({ input, setInput, loading, handleSend, images, setImages, currentSid, sessions, messages, agentKind, onStartVoiceCall, entMode, toggleEntMode, onStop, notice }: {
   input: string; setInput: (v: string | ((p: string) => string)) => void; loading: boolean; handleSend: (textOverride?: string) => void
   images: string[]; setImages: (v: string[] | ((p: string[]) => string[])) => void
   currentSid: string
   sessions: SessionInfo[]; messages: ChatMessage[]
   agentKind: 'chat' | 'claude' | 'automation'
   onStartVoiceCall: () => void
-  onOpenSettings: () => void
   entMode: boolean; toggleEntMode: () => void
   onStop: () => void
   notice: string
 }) {
   const fileRef = useRef<HTMLInputElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
+  // T5 任务设置弹层（2026-11-18）：齿轮锚点（桌面锚定定位）+ 开关
+  const gearRef = useRef<HTMLButtonElement>(null)
+  const [taskSettingsOpen, setTaskSettingsOpen] = useState(false)
   // B1 修复（2026-10-26）：发送后 input 置空，textarea 的自动增高样式残留——
   // 重新输入单行才复原；输入为空时立即复位高度
   useEffect(() => {
@@ -257,8 +260,8 @@ export default function InputArea({ input, setInput, loading, handleSend, images
                     娱乐
                   </button>
                 </div>
-                <button onClick={onOpenSettings} aria-label="对话设置"
-                  className="yuan-tip" data-tip="对话设置（模型 / 推理强度 / 执行位置 / 数据集）"
+                <button ref={gearRef} onClick={() => setTaskSettingsOpen((v) => !v)} aria-label="任务设置"
+                  className="yuan-tip" data-tip="任务设置（模型 / 推理强度 / 执行位置 / 数据集）"
                   style={{ border: '1px solid var(--border)', borderRadius: 999, background: 'none',
                     cursor: 'pointer', padding: '4px 10px', color: 'var(--text-secondary)',
                     display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -267,6 +270,17 @@ export default function InputArea({ input, setInput, loading, handleSend, images
                     <circle cx="12" cy="12" r="3" />
                   </svg>
                 </button>
+                {/* T5 E1（2026-11-18）：任务设置四合一弹层（模型/推理/位置/数据集）；
+                    移动端底部抽屉；切换即提示条 + 事件同步聊天页 */}
+                {taskSettingsOpen && (
+                  <TaskSettingsPopover
+                    anchorRef={gearRef}
+                    entMode={entMode}
+                    flashTip={flashTip}
+                    onInsertDataset={(ref) => setInput((p) => `${p} ${ref}`)}
+                    onClose={() => setTaskSettingsOpen(false)}
+                  />
+                )}
               </div>
               )}
               {/* 执行窗口（CC/自动化）右侧：只读「本机执行」徽标（借鉴 Cursor 每视图

@@ -1644,7 +1644,6 @@ ${full}
             sendTick={sendTick}
             onOpenPanel={handleOpenPanel}
             onSwitchWindow={handleSwitchKind}
-            onOpenSettings={() => handleOpenPanel('/settings')}
           />
       </>
         )}

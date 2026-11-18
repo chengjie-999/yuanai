@@ -82,10 +82,22 @@ def test_memory_roundtrip(client, mem_headers):
     assert r.json()["memory"] == "用户是数据分析师\n用户怕辣"
     assert r.json()["count"] == 2
 
+    # T6 P0（2026-11-18）：entries 来源引用数组——条数与正文一致、字段齐全
+    # （PUT 全量覆盖语义：新行 source=edit，无 session_id）
+    r = client.get("/api/v1/auth/memory", headers=mem_headers)
+    entries = r.json().get("entries", [])
+    assert len(entries) == 2
+    assert entries[0]["text"] == "用户是数据分析师"
+    assert entries[0]["source"] == "edit"
+    assert {"text", "created_at", "session_id", "turn", "type", "source"} <= set(entries[0].keys())
+
     # 清空
     r = client.put("/api/v1/auth/memory", headers=mem_headers, json={"memory": ""})
     assert r.status_code == 200
     assert r.json()["memory"] == ""
+    # 清空后 entries 为空（归档行不可见）
+    r = client.get("/api/v1/auth/memory", headers=mem_headers)
+    assert r.json().get("entries", []) == []
 
 
 def test_memory_over_limit_rejected(client, mem_headers):

@@ -662,15 +662,32 @@ def _normalize_memory(text: str) -> str:
 
 @router.get("/memory")
 def get_memory(request: Request):
-    """读当前用户长期记忆（设置页「我的记忆」卡）"""
+    """读当前用户长期记忆（设置页「我的记忆」卡）
+
+    T6 P0（2026-11-18 知识星球大融合愿景）：附加 `entries`——带来源引用的
+    条目数组（facts.jsonl v3 的 session_id/turn/created_at/type/source），
+    前端渲染来源行 + 可点回对话。memory/count 保持向后兼容。"""
     uid = getattr(request.state, 'user_id', None)
     if not uid:
         raise HTTPException(status_code=401, detail="未登录")
     from config.settings import MEMORY_MAX_ITEMS, MEMORY_MAX_CHARS
     memory = get_db().get_user_memory(uid)
     count = len([ln for ln in memory.split("\n") if ln.strip()]) if memory else 0
+    entries = []
+    try:
+        from yuanai_core import memory_store
+        entries = [{"text": e.get("text", ""),
+                    "created_at": e.get("created_at", ""),
+                    "session_id": e.get("session_id", "") or "",
+                    "turn": int(e.get("turn") or 0),
+                    "type": e.get("type", ""),
+                    "source": e.get("source", "")}
+                   for e in memory_store.load_entries(uid)]
+    except Exception:
+        entries = []  # 来源展示是增强面——异常降级为无来源，不拖垮记忆卡
     return {"memory": memory, "count": count,
-            "max_items": MEMORY_MAX_ITEMS, "max_chars": MEMORY_MAX_CHARS}
+            "max_items": MEMORY_MAX_ITEMS, "max_chars": MEMORY_MAX_CHARS,
+            "entries": entries}
 
 
 @router.put("/memory")

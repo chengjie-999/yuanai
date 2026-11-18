@@ -548,12 +548,23 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
   }
 
   // 挂载时确保置顶主对话存在（豆包式：每用户一条，取/建幂等）并直接落主对话——
-  // 登录即进主对话，欢迎页仅在接口异常时作兜底
+  // 登录即进主对话，欢迎页仅在接口异常时作兜底。
+  // T6 P0（2026-11-18）：/chat?sid=xxx 深链（记忆卡「查看对话」）——主对话
+  // 初始化完成后按顺序打开来源会话（串行防竞态），并消费掉 query 参数
   useEffect(() => {
     const init = async () => {
       try {
         const main = await ensureMainSession()
         await refreshSessions()
+        const params = new URLSearchParams(window.location.search)
+        const deepSid = params.get('sid') || ''
+        if (deepSid && deepSid !== main?.session_id && !sidRef.current) {
+          const url = new URL(window.location.href)
+          url.searchParams.delete('sid')
+          window.history.replaceState({}, '', url.pathname + url.search)
+          await openSession(deepSid)
+          return
+        }
         if (main && !sidRef.current) {
           setCurrentSid(main.session_id)
           const historyResp = await loadMessages(main.session_id)

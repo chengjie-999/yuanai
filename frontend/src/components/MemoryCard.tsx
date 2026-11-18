@@ -1,9 +1,12 @@
 import { useState, useEffect } from 'react'
-import { fetchMemory, saveMemory, deleteMemoryLine } from '../api'
+import { fetchMemory, saveMemory, deleteMemoryLine, listSessions, type MemoryEntry } from '../api'
 import { EditIcon, TrashIcon } from './icons'
 import Modal from './Modal'
 
-/* 设置页「我的记忆」卡 — 透明可编辑的长期记忆（每行一条事实，随时可改可删） */
+/* 设置页「我的记忆」卡 — 透明可编辑的长期记忆（每行一条事实，随时可改可删）。
+   T6 P0（2026-11-18 知识星球大融合愿景）：条目带来源行（来源类型/时间/
+   会话标题）——「记忆是 AI 的工作笔记」透明化；有会话来源的可点回对话
+   （/chat?sid= 深链，ChatPage 挂载时打开对应会话） */
 
 const C = {
   card: { background: 'var(--bg-primary)', borderRadius: 12, border: '1px solid var(--border)', overflow: 'hidden' } as const,
@@ -15,11 +18,19 @@ const C = {
   btnPrimary: { padding: '8px 18px', borderRadius: 6, border: 'none', background: 'var(--accent)', color: '#fff', fontSize: 13, fontWeight: 500, cursor: 'pointer' } as const,
 }
 
+// 来源类型 → 中文标签（facts.jsonl v3 source 字段）
+const SOURCE_LABELS: Record<string, string> = {
+  fold: '对话整理', edit: '手动编辑', legacy: '早期数据',
+  auto_organize: '自动整理', memory_tool: '对话中记录', agent: '本机 Agent',
+}
+
 export default function MemoryCard() {
   const [memory, setMemory] = useState('')
   const [count, setCount] = useState(0)
   const [maxItems, setMaxItems] = useState(100)
   const [maxChars, setMaxChars] = useState(2000)
+  const [entries, setEntries] = useState<MemoryEntry[]>([])
+  const [sessionTitles, setSessionTitles] = useState<Record<string, string>>({})
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [msg, setMsg] = useState('')
@@ -32,10 +43,45 @@ export default function MemoryCard() {
       setCount(d.count)
       setMaxItems(d.max_items)
       setMaxChars(d.max_chars)
+      setEntries(d.entries || [])
     })
   }
 
   useEffect(() => { refresh() }, [])
+  // T6 P0：会话标题映射（来源行显示 + 可点回对话的标题工具提示）
+  useEffect(() => {
+    listSessions().then((list: any[]) => {
+      const map: Record<string, string> = {}
+      for (const s of Array.isArray(list) ? list : []) {
+        if (s?.session_id) map[s.session_id] = s.title || '对话'
+      }
+      setSessionTitles(map)
+    }).catch(() => {})
+  }, [])
+
+  const entryOf = (text: string): MemoryEntry | undefined =>
+    entries.find((e) => e.text === text)
+
+  const sourceLine = (text: string) => {
+    const e = entryOf(text)
+    if (!e) return null
+    const label = SOURCE_LABELS[e.source] || (e.source || '来源未知')
+    const date = (e.created_at || '').slice(0, 10)
+    const title = e.session_id ? (sessionTitles[e.session_id] || '对话') : ''
+    return (
+      <span style={{ fontSize: 10.5, color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        {label}{date && ` · ${date}`}
+        {e.session_id && (
+          <a href={`/chat?sid=${e.session_id}`} title={title || '查看来源对话'}
+            style={{ color: 'var(--accent)', textDecoration: 'none', fontSize: 10.5 }}
+            onClick={(ev) => ev.stopPropagation()}>
+            查看对话
+          </a>
+        )}
+        {e.turn > 0 && ` · 第 ${e.turn} 轮`}
+      </span>
+    )
+  }
 
   const openEdit = () => {
     setDraft(memory)
@@ -122,10 +168,13 @@ export default function MemoryCard() {
           </div>
           <ul style={{ margin: 0, padding: 0, fontSize: 13, color: 'var(--text-primary)', lineHeight: 1.9, listStyle: 'none' }}>
             {lines.map((l, i) => (
-              <li key={i} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0', borderBottom: '1px solid var(--border-light)' }}
+              <li key={i} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 0', borderBottom: '1px solid var(--border-light)' }}
                 onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--hover-bg)' }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}>
-                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={l}>{l}</span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={l}>{l}</div>
+                  {sourceLine(l)}
+                </div>
                 <button onClick={() => doDeleteLine(l)} className="yuan-tip" data-tip="删除这条记忆" aria-label="删除这条记忆"
                   style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: '3px 5px', lineHeight: 1, opacity: 0.6, transition: 'opacity 0.15s', display: 'flex', alignItems: 'center', flexShrink: 0 }}
                   onMouseEnter={(e) => { e.currentTarget.style.opacity = '1'; e.currentTarget.style.color = 'var(--danger)' }}

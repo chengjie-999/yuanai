@@ -189,25 +189,37 @@ export async function putUserPrefs(partial: Record<string, any>): Promise<boolea
 }
 
 // ---- 长期记忆（设置页「我的记忆」卡） ----
+// T6 P0（2026-11-18）：entries=带来源引用的条目（session_id/turn/created_at/
+// type/source——「记忆是 AI 的工作笔记」透明化，可点回对话）
+export interface MemoryEntry {
+  text: string
+  created_at: string
+  session_id: string
+  turn: number
+  type: string
+  source: string
+}
 export interface MemoryInfo {
   memory: string
   count: number
   max_items: number
   max_chars: number
+  entries: MemoryEntry[]
 }
 
 export async function fetchMemory(): Promise<MemoryInfo> {
   try {
     const res = await fetch(`${API_BASE}/auth/memory`, { headers: authHeaders() })
-    if (!res.ok) return { memory: '', count: 0, max_items: 100, max_chars: 2000 }
+    if (!res.ok) return { memory: '', count: 0, max_items: 100, max_chars: 2000, entries: [] }
     const data = await res.json()
     return {
       memory: data.memory || '',
       count: data.count || 0,
       max_items: data.max_items || 100,
       max_chars: data.max_chars || 2000,
+      entries: Array.isArray(data.entries) ? data.entries : [],
     }
-  } catch { return { memory: '', count: 0, max_items: 100, max_chars: 2000 } }
+  } catch { return { memory: '', count: 0, max_items: 100, max_chars: 2000, entries: [] } }
 }
 
 export async function saveMemory(memory: string): Promise<{ ok: boolean; detail?: string; memory?: string; count?: number }> {

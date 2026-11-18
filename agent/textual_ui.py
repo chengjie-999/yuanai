@@ -54,13 +54,14 @@ from textual.widgets._option_list import Option
 from agent.terminal import (  # terminal 懒加载本模块，反向引用安全
     HISTORY_FILE,
     OBSERVE_PANEL_W,
-    PLAN_ST_STYLE,
-    PLAN_ST_WORD,
     SLASH_COMMANDS,
     ReplContext,
     _emit_pet,
     _header_text,
     _observe_lines,
+    _plan_detail_head,
+    _plan_item_head,
+    _plan_step_line,
     _truncate_tool_output,
     _wire_observe,
     dispatch_command,
@@ -90,6 +91,15 @@ def _agent_label_text(sender: str) -> Text:
     """身份标签行：● 色点 + 名称 + AI 徽标（C5 标识办法同网页气泡）"""
     label, color = AGENT_LABELS.get(sender or "orchestrator", AGENT_LABELS["orchestrator"])
     return Text.assemble((f"● {label}", f"bold {color}"), ("  AI", "dim"))
+
+
+def _new_block(kind: str, title: str, content: str, folded: bool,
+               sender: str = "") -> dict:
+    """流式块构造单一工厂（T1 挂账 2026-11-18 审查 altitude 建议：此前 8 处
+    手写 dict 字面量，块结构演进必须同步改 8 处；与 history_to_blocks 的
+    落库口径对齐——单一写入路径教训 #3）"""
+    return {"kind": kind, "title": title, "content": content,
+            "folded": folded, "sender": sender}
 
 
 class BlockWidget(Vertical):
@@ -513,6 +523,7 @@ class BlocksScroll(VerticalScroll):
 
     can_focus = False
     follow_tracking = False
+    _refollow_scheduled = False  # T1 滚轮节流（2026-11-18）：防同帧重复排队
 
     def on_mouse_scroll_up(self, event) -> None:
         """滚轮上滑 = 用户主动回看历史 → 暂停贴底跟随（生成中的 flush 不再
@@ -522,10 +533,14 @@ class BlocksScroll(VerticalScroll):
 
     def on_mouse_scroll_down(self, event) -> None:
         """滚轮下滑：滚回底部附近恢复跟随（滚动落位后判定）"""
-        if self.follow_tracking:
+        # T1 节流：连滚多 tick 只排一次落位判定（此前每 tick 排队一次，
+        # refresh 后逐个空跑）
+        if self.follow_tracking and not self._refollow_scheduled:
+            self._refollow_scheduled = True
             self.call_after_refresh(self._maybe_refollow)
 
     def _maybe_refollow(self) -> None:
+        self._refollow_scheduled = False
         if self.is_vertical_scroll_end:
             self.app._following = True
 
@@ -1085,7 +1100,8 @@ class YuanTerminalApp(App):
 
     def _build_plan(self) -> None:
         """计划队列视图（v3.2 #38 同内容：列表=状态词+进度条+计划消息，
-        详情=步骤逐行；行口径与 terminal._plan_renderable 对齐）"""
+        详情=步骤逐行；行口径与 v3 共用 terminal._plan_detail_head/
+        _plan_step_line/_plan_item_head——T1 挂账 2026-11-18 收敛）"""
         render = self.renderer
         head = render._plan_view or {}
         plan = self._plan_container
@@ -1094,28 +1110,9 @@ class YuanTerminalApp(App):
                 c.remove()
         detail = head.get("detail")
         if detail:
-            steps = detail.get("steps") or []
-            title = str(detail.get("title") or "(无标题)")[:40]
-            st = str(detail.get("status") or "draft")
-            prog = int(detail.get("progress") or 0)
-            plan.mount(Static(Text.assemble(
-                ("▸ ", "bold"), (title, "bold"), ("  ", ""),
-                (PLAN_ST_WORD.get(st, st), PLAN_ST_STYLE.get(st, "dim")),
-                ("  ", ""), (f"{prog}%", ""),
-                (f"  {detail.get('done_steps', 0)}/{detail.get('total_steps', 0)} 步", "dim"))))
-            for s in steps:
-                sst = str(s.get("status") or "pending")
-                mark = {"running": "●", "done": "✔", "failed": "✗"}.get(sst, "○")
-                mark_style = {"running": "yellow", "done": "green",
-                              "failed": "red"}.get(sst, "dim")
-                extra = f" {int(s.get('progress') or 0)}%" if sst == "running" else ""
-                err = (f" {str(s.get('error') or '')[:40]}"
-                       if sst == "failed" and s.get("error") else "")
-                plan.mount(Static(Text.assemble(
-                    (f"  {mark} 第{s.get('step_no', '?')}步 ", mark_style),
-                    (f"[{str(s.get('skill') or '-')}] ", "dim"),
-                    (str(s.get("desc") or "")[:30], ""),
-                    (extra, "yellow"), (err, "red"))))
+            plan.mount(Static(_plan_detail_head(detail)))
+            for s in (detail.get("steps") or []):
+                plan.mount(Static(_plan_step_line(s)))
             return
         plans = head.get("plans")
         if not plans:
@@ -1123,15 +1120,13 @@ class YuanTerminalApp(App):
                               "创建后终端可直接看执行进度", classes="plan-empty"))
             return
         for i, p in enumerate(plans):
-            title = str(p.get("title") or "(无标题)")[:34]
-            st = str(p.get("status") or "draft")
             prog = max(0, min(100, int(p.get("progress") or 0)))
-            parts = [(f"[{i + 1}] ", "bold"), (title, ""), ("  ", ""),
-                     (PLAN_ST_WORD.get(st, st), PLAN_ST_STYLE.get(st, "dim"))]
+            parts = _plan_item_head(i, p)
             msg = str(p.get("message") or "")[:30]
             if msg:
-                parts += [("  ", ""), (msg, "dim")]  # 与 v3 rich 行口径一致
-            plan.mount(Static(Text.assemble(*parts)))
+                plan.mount(Static(Text.assemble(parts, ("  ", ""), (msg, "dim"))))
+            else:
+                plan.mount(Static(parts))
             bar = ProgressBar(total=100, show_eta=False)
             bar.progress = prog
             plan.mount(bar)
@@ -1399,9 +1394,8 @@ class TextualRenderer:
         secs = int(time.time() - self._think_start) if self._think_start else 0
         title = (f"最终思考 ({secs}s)" if final else
                  f"思考 ({secs}s) · {self._tool_count} 次工具调用")
-        self._blocks.append({"kind": "thinking", "title": title,
-                             "content": self._reasoning, "folded": True,
-                             "sender": self._sender})
+        self._blocks.append(_new_block("thinking", title, self._reasoning,
+                                    True, self._sender))
         self._reasoning = ""
         self._think_start = None
 
@@ -1425,18 +1419,17 @@ class TextualRenderer:
         self._notify()
 
     def tool_end(self, name: str, output: str) -> None:
-        self._blocks.append({"kind": "tool", "title": f"⚙ {name}",
-                             "content": _truncate_tool_output(output),
-                             "folded": True, "sender": self._sender})
+        self._blocks.append(_new_block("tool", f"⚙ {name}",
+                                    _truncate_tool_output(output), True,
+                                    self._sender))
         self._working = None
         self._notify()
 
     def done(self) -> None:
         self._snapshot_thinking(final=True)
         if self._answer:
-            self._blocks.append({"kind": "answer", "title": "",
-                                 "content": self._answer, "folded": False,
-                                 "sender": self._sender})
+            self._blocks.append(_new_block("answer", "", self._answer,
+                                        False, self._sender))
             self._answer = ""
         self._working = None
         self._notify()
@@ -1450,13 +1443,11 @@ class TextualRenderer:
         self._reasoning = ""
         self._think_start = None
         self._answer = ""
-        self._blocks.append({"kind": "error", "title": "", "content": text,
-                             "folded": False, "sender": self._sender})
+        self._blocks.append(_new_block("error", "", text, False, self._sender))
         self._notify()
 
     def info(self, text: str) -> None:
-        self._blocks.append({"kind": "info", "title": "", "content": text,
-                             "folded": False, "sender": self._sender})
+        self._blocks.append(_new_block("info", "", text, False, self._sender))
         self._notify()
 
     def interrupted(self) -> None:
@@ -1464,8 +1455,8 @@ class TextualRenderer:
         self._working = None
         self._reasoning = ""
         self._think_start = None
-        self._blocks.append({"kind": "info", "title": "", "content": "（已停止生成）",
-                             "folded": False, "sender": self._sender})
+        self._blocks.append(_new_block("info", "", "（已停止生成）", False,
+                                    self._sender))
         self._notify()
 
     # ———— 审批（v4 modal 形态；v3 语义不变：120s 超时默认 deny） ————

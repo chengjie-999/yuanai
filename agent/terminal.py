@@ -46,6 +46,8 @@ import time
 import uuid
 from pathlib import Path
 
+from rich.text import Text  # 计划行模型（v3/v4 共用纯函数）模块级使用
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from utils.data_path import root_path  # noqa: E402
@@ -77,6 +79,43 @@ PLAN_ST_WORD = {"queued": "排队中", "running": "执行中", "done": "完成",
                 "failed": "失败", "draft": "草稿"}
 PLAN_ST_STYLE = {"queued": "bold cyan", "running": "bold yellow",
                  "done": "bold green", "failed": "bold red", "draft": "dim"}
+
+
+def _plan_detail_head(detail: dict) -> Text:
+    """计划详情头行（v3 rich 与 v4 Textual 共用——行口径单一事实源；
+    T1 挂账 2026-11-18：此前两渲染层各写一份，改口径必双改）"""
+    title = str(detail.get("title") or "(无标题)")[:40]
+    st = str(detail.get("status") or "draft")
+    prog = int(detail.get("progress") or 0)
+    return Text.assemble(
+        (f"▸ {title}  ", "bold"),
+        (PLAN_ST_WORD.get(st, st), PLAN_ST_STYLE.get(st, "dim")),
+        ("  ", ""), (f"{prog}%", ""),
+        (f"  {detail.get('done_steps', 0)}/{detail.get('total_steps', 0)} 步", "dim"))
+
+
+def _plan_step_line(s: dict) -> Text:
+    """计划详情步骤行（v3/v4 共用）"""
+    sst = str(s.get("status") or "pending")
+    mark = {"running": "●", "done": "✔", "failed": "✗"}.get(sst, "○")
+    mark_style = {"running": "yellow", "done": "green",
+                  "failed": "red"}.get(sst, "dim")
+    extra = f" {int(s.get('progress') or 0)}%" if sst == "running" else ""
+    err = (f" {str(s.get('error') or '')[:40]}"
+           if sst == "failed" and s.get("error") else "")
+    return Text.assemble(
+        (f"  {mark} 第{s.get('step_no', '?')}步 ", mark_style),
+        (f"[{str(s.get('skill') or '-')}] ", "dim"),
+        (str(s.get("desc") or "")[:30], ""),
+        (extra, "yellow"), (err, "red"))
+
+
+def _plan_item_head(i: int, p: dict) -> Text:
+    """计划列表行头部（v3/v4 共用；v3 附加进度条列、v4 附加 message 尾巴）"""
+    title = str(p.get("title") or "(无标题)")[:34]
+    st = str(p.get("status") or "draft")
+    return Text.assemble((f"[{i + 1}] ", "bold"), (title, ""), ("  ", ""),
+                         (PLAN_ST_WORD.get(st, st), PLAN_ST_STYLE.get(st, "dim")))
 
 # 斜杠命令清单（v3 ptk WordCompleter 与 v4 Textual Tab 补全共用——单一事实源，
 # 新增命令只改这里 + dispatch_command；2026-11-15 审查后收敛）
@@ -695,53 +734,31 @@ class FullscreenRenderer:
 
     def _plan_renderable(self):
         """计划队列渲染：列表=每计划状态词 + 进度条（rich ProgressBar 列）；
-        详情=步骤逐行（状态标记/描述/运行中百分比/失败错误）。"""
+        详情=步骤逐行（状态标记/描述/运行中百分比/失败错误）。
+        行口径与 v4 Textual 共用 _plan_detail_head/_plan_step_line/
+        _plan_item_head（T1 挂账 2026-11-18 收敛单一事实源）。"""
         from rich.progress_bar import ProgressBar
         from rich.columns import Columns
-        from rich.text import Text
         from rich.console import Group
         head = self._plan_view
         parts = [Text("计划队列（/plan <序号> 查看步骤 · Esc/Enter 返回对话）",
                       style="bold underline")]
         detail = head.get("detail")
         if detail:
-            steps = detail.get("steps") or []
-            title = str(detail.get("title") or "(无标题)")[:40]
-            st = str(detail.get("status") or "draft")
-            prog = int(detail.get("progress") or 0)
-            parts.append(Text.assemble(
-                (f"▸ {title}  ", "bold"),
-                (PLAN_ST_WORD.get(st, st), PLAN_ST_STYLE.get(st, "dim")),
-                ("  ", ""), (f"{prog}%", ""),
-                (f"  {detail.get('done_steps', 0)}/{detail.get('total_steps', 0)} 步", "dim")))
-            for s in steps:
-                sst = str(s.get("status") or "pending")
-                mark = {"running": "●", "done": "✔", "failed": "✗"}.get(sst, "○")
-                mark_style = {"running": "yellow", "done": "green",
-                              "failed": "red"}.get(sst, "dim")
-                extra = ""
-                if sst == "running":
-                    extra = f" {int(s.get('progress') or 0)}%"
-                err = f" {str(s.get('error') or '')[:40]}" if sst == "failed" and s.get("error") else ""
-                parts.append(Text.assemble(
-                    (f"  {mark} 第{s.get('step_no', '?')}步 ", mark_style),
-                    (f"[{str(s.get('skill') or '-')}] ", "dim"),
-                    (str(s.get("desc") or "")[:30], ""),
-                    (extra, "yellow"), (err, "red")))
+            parts.append(_plan_detail_head(detail))
+            for s in (detail.get("steps") or []):
+                parts.append(_plan_step_line(s))
             return Group(*parts)
         plans = head.get("plans")
         if not plans:
             parts.append(Text("暂无计划——在网站对话中说「帮我制定…计划」，"
                               "创建后终端可直接看执行进度", style="dim"))
         for i, p in enumerate(plans):
-            title = str(p.get("title") or "(无标题)")[:34]
-            st = str(p.get("status") or "draft")
             prog = max(0, min(100, int(p.get("progress") or 0)))
             bar = ProgressBar(total=100, completed=prog, width=14,
                               complete_style="green", finished_style="green")
             parts.append(Group(
-                Text.assemble((f"[{i + 1}] ", "bold"), (title, ""), ("  ", ""),
-                              (PLAN_ST_WORD.get(st, st), PLAN_ST_STYLE.get(st, "dim"))),
+                _plan_item_head(i, p),
                 Columns([bar,
                          Text.assemble((f"  {prog}%  ", ""),
                                        (f"{p.get('done_steps', 0)}/{p.get('total_steps', 0)} 步", "dim"),

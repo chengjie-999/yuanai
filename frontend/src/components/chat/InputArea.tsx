@@ -6,6 +6,7 @@ import { compressImage } from './imageUtils'
 import { uploadDataset } from '../../api'
 import { PaperclipIcon, XIcon } from '../icons'
 import TaskSettingsPopover from './TaskSettingsPopover'
+import { useKeyboardScrollIntoView } from '../../hooks/useKeyboardScrollIntoView'
 
 export default function InputArea({ input, setInput, loading, handleSend, images, setImages, currentSid, sessions, messages, agentKind, onStartVoiceCall, entMode, toggleEntMode, onStop, notice }: {
   input: string; setInput: (v: string | ((p: string) => string)) => void; loading: boolean; handleSend: (textOverride?: string) => void
@@ -39,25 +40,9 @@ export default function InputArea({ input, setInput, loading, handleSend, images
     }
   }, [input])
   const [uploading, setUploading] = useState(false)
-  // T14 P1-2（2026-11-17）：iOS Safari 键盘弹起时页面不重排、输入区可能被键盘
-  // 遮住——监听 visualViewport 收缩（高度骤减 >15% = 键盘弹出），把聚焦的
-  // 输入框滚进可视区兜底（安卓键盘会压缩视口，走浏览器默认行为即可）
-  useEffect(() => {
-    const vv = window.visualViewport
-    if (!vv) return
-    const onResize = () => {
-      if (window.innerWidth > 768) return
-      if (vv.height < window.innerHeight * 0.85
-        && document.activeElement?.tagName === 'TEXTAREA') {
-        requestAnimationFrame(() => {
-          ;(document.activeElement as HTMLElement | null)
-            ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-        })
-      }
-    }
-    vv.addEventListener('resize', onResize)
-    return () => vv.removeEventListener('resize', onResize)
-  }, [])
+  // T14 P1-2（2026-11-17）→ 2026-11-19 抽成共享 hook useKeyboardScrollIntoView：
+  // iOS Safari/独立 PWA 键盘弹起盖住输入框的兜底（INPUT/TEXTAREA 通吃）
+  useKeyboardScrollIntoView()
   // 切换即时反馈（方案 C1）：任何设置切换 → 提示条 2s 消失
   const [tip, setTip] = useState('')
   const tipTimerRef = useRef<number | null>(null)

@@ -172,6 +172,20 @@ class AnalysisHistory(Base):
     create_time = Column(TIMESTAMP, server_default=func.now())
 
 
+class LoginAttempt(Base):
+    """登录审计（0036，2026-11-19）：每次登录尝试落一行——谁/什么 IP/何时/
+    什么结果打哪个账号。此前失败计数只有数据库计数、日志只在服务器文件，
+    后台对「账号为什么被锁」零可见性；此表支撑后台登录监控与冻结排查。"""
+    __tablename__ = 'login_attempts'
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    username = Column(String(50), nullable=False, index=True)
+    ip = Column(String(64), nullable=False, server_default="")
+    ua = Column(String(200), nullable=False, server_default="")
+    result = Column(String(20), nullable=False, server_default="")   # success/fail/locked/frozen
+    reason = Column(String(300), nullable=False, server_default="")
+    create_time = Column(TIMESTAMP, server_default=func.now(), index=True)
+
+
 class User(Base):
     """用户表"""
     __tablename__ = 'users'
@@ -189,6 +203,9 @@ class User(Base):
     frozen_until = Column(TIMESTAMP, nullable=True)
     failed_login_attempts = Column(Integer, default=0)
     locked_until = Column(TIMESTAMP, nullable=True)
+    # 0036（2026-11-19）：失败计数窗口化锚点——15 分钟窗口外的旧失败重新起算，
+    # 根治「累计 5 次即锁」（注释写连续、实现是累计，几天前的失误永久攒着）
+    failed_login_at = Column(TIMESTAMP, nullable=True)
     token_version = Column(Integer, default=0, nullable=False)  # S3.4：令牌吊销计数（+1 全量失效）
     freeze_reason = Column(String(500), default='')   # C7：冻结原因（登录时展示，迁移 0021）
     agreed_at = Column(TIMESTAMP, nullable=True)      # C11：协议接受时间（登录勾选留痕，迁移 0021）
@@ -812,16 +829,31 @@ class AgentDatabase:
             sess.close()
 
     def record_failed_login(self, username: str):
-        """记录一次登录失败，连续 5 次后锁定 15 分钟"""
+        """记录一次登录失败（0036 窗口化，2026-11-19 排查「登录被冻结」）。
+
+        原实现注释写「连续 5 次」实际是「累计 5 次」——计数只在成功登录时
+        清零，几天前的失误永久攒着，任何知道用户名的人（或自己的旧设备）
+        打 5 次错误密码即可锁死账号（DoS 向量）。窗口化语义：
+        - 距上次失败超 15 分钟 → 旧计数作废重新起算（真正的「连续」）
+        - 达 5 次 → 锁定 15 分钟并清零计数——锁过期后需要全新 5 次才会
+          再锁，不再「每次失败都再锁 15 分钟」近似永久锁
+        """
         from datetime import datetime, timedelta
         sess = self.Session()
         try:
             user = sess.query(User).filter_by(username=username).first()
-            if user:
-                user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
-                if user.failed_login_attempts >= 5:
-                    user.locked_until = datetime.utcnow() + timedelta(minutes=15)
-                sess.commit()
+            if not user:
+                return
+            now = datetime.utcnow()
+            if user.failed_login_at and now - user.failed_login_at > timedelta(minutes=15):
+                user.failed_login_attempts = 0  # 窗口外旧失败重新起算
+            user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
+            user.failed_login_at = now
+            if user.failed_login_attempts >= 5:
+                user.locked_until = now + timedelta(minutes=15)
+                user.failed_login_attempts = 0
+                user.failed_login_at = None
+            sess.commit()
         finally:
             sess.close()
 
@@ -833,7 +865,26 @@ class AgentDatabase:
             if user:
                 user.failed_login_attempts = 0
                 user.locked_until = None
+                user.failed_login_at = None
                 sess.commit()
+        finally:
+            sess.close()
+
+    def log_login_attempt(self, username: str, ip: str, ua: str,
+                          result: str, reason: str = ""):
+        """登录审计落库（0036）：失败静默——审计绝不能炸登录链路"""
+        sess = self.Session()
+        try:
+            sess.add(LoginAttempt(username=str(username or "")[:50],
+                                  ip=str(ip or "")[:64],
+                                  ua=str(ua or "")[:200],
+                                  result=result, reason=str(reason or "")[:300]))
+            sess.commit()
+        except Exception:
+            try:
+                sess.rollback()
+            except Exception:
+                pass
         finally:
             sess.close()
 
@@ -2517,17 +2568,23 @@ class AgentDatabase:
 
     def query_visit_analytics(self, days: int = 30) -> dict:
         """用户行为分析（指标体系 L1-L3）：
-        - overview: 今日/近N天 PV、UV（按 IP 去重）、登录用户 PV 占比
+        - overview: 今日/近N天 PV、UV（按 IP 去重）、登录用户 PV 占比 + 角色分布
         - pages: 页面访问排行（path → PV/UV/登录PV）
         - daily: 近 N 天 PV/UV 趋势
-        - users: 活跃用户排行（用户名/访问次数/访问天数/会话数/消息数/最后活跃）
+        - users: 活跃用户排行（用户名/角色/访问次数/访问天数/会话数/消息数/最后活跃）
         - segments: 活跃分层（高活≥15天/中活7-14/低活1-6/流失0，近30天口径）
-        """
+
+        口径（2026-11-19 用户拍板）：admin 用户不参与用户维度统计——登录 UV/
+        登录 PV/活跃排行/会话消息/分层全部排除 admin；PV/UV 是站点 IP 流量
+        口径保持全量（站长自己的访问也是真实流量）。"""
         from sqlalchemy import func as _func, distinct, text as _text, case as _case
         sess = self.Session()
         try:
             since = _text(f"DATE_SUB(CURDATE(), INTERVAL {int(days) - 1} DAY)")
             today = _text("CURDATE()")
+
+            # 登录用户口径（排除 admin，2026-11-19）：JOIN users 按角色过滤
+            _login_filter = (VisitLog.user_id == User.id, User.role != "admin")
 
             # 今日
             t_pv, t_uv, t_login = sess.query(
@@ -2535,30 +2592,51 @@ class AgentDatabase:
                 _func.count(distinct(VisitLog.ip)),
                 _func.count(VisitLog.id),
             ).filter(VisitLog.create_time >= today).first()
-            t_login_uv = sess.query(_func.count(distinct(VisitLog.user_id))).filter(
-                VisitLog.create_time >= today, VisitLog.user_id > 0).first()[0] or 0
+            t_login_uv = sess.query(_func.count(distinct(VisitLog.user_id))).join(
+                User, _login_filter[0]).filter(
+                VisitLog.create_time >= today, VisitLog.user_id > 0,
+                _login_filter[1]).first()[0] or 0
             # 近 N 天
             n_pv, n_uv, n_login = sess.query(
                 _func.count(VisitLog.id),
                 _func.count(distinct(VisitLog.ip)),
                 _func.count(VisitLog.id),
             ).filter(VisitLog.create_time >= since).first()
-            n_login_uv = sess.query(_func.count(distinct(VisitLog.user_id))).filter(
-                VisitLog.create_time >= since, VisitLog.user_id > 0).first()[0] or 0
+            n_login_uv = sess.query(_func.count(distinct(VisitLog.user_id))).join(
+                User, _login_filter[0]).filter(
+                VisitLog.create_time >= since, VisitLog.user_id > 0,
+                _login_filter[1]).first()[0] or 0
+            # 登录 PV（占比分母），同样排除 admin
+            n_login_pv = sess.query(_func.count(VisitLog.id)).join(
+                User, _login_filter[0]).filter(
+                VisitLog.create_time >= since, VisitLog.user_id > 0,
+                _login_filter[1]).first()[0] or 0
+
+            # 角色分布（2026-11-19 用户拍板「按角色分类」）：
+            # total = 全部账号按角色；active = 近 N 天有访问的账号按角色
+            role_total = {r: int(c or 0) for r, c in sess.query(
+                User.role, _func.count(User.id)).group_by(User.role).all()}
+            role_active = {r: int(c or 0) for r, c in sess.query(
+                User.role, _func.count(distinct(VisitLog.user_id)))
+                .join(User, _login_filter[0])
+                .filter(VisitLog.user_id > 0, VisitLog.create_time >= since)
+                .group_by(User.role).all()}
 
             overview = {
                 "today": {"pv": int(t_pv or 0), "uv": int(t_uv or 0),
                           "login_uv": int(t_login_uv)},
                 "period": {"pv": int(n_pv or 0), "uv": int(n_uv or 0),
                            "login_uv": int(n_login_uv),
-                           "login_ratio": round((int(n_login or 0) / max(int(n_pv or 0), 1)) * 100, 1)},
+                           "login_ratio": round((int(n_login_pv or 0) / max(int(n_pv or 0), 1)) * 100, 1)},
+                "roles": {"total": role_total, "active": role_active},
             }
 
-            # 页面排行（近 N 天，前 12）
+            # 页面排行（近 N 天，前 12；登录 PV 排除 admin）
             page_rows = (sess.query(VisitLog.path.label("path"),
                                     _func.count(VisitLog.id).label("pv"),
                                     _func.count(distinct(VisitLog.ip)).label("uv"),
-                                    _func.sum(_case((VisitLog.user_id > 0, 1), else_=0)).label("login_pv"))
+                                    _func.sum(_case((_login_filter[1], 1), else_=0)).label("login_pv"))
+                         .outerjoin(User, _login_filter[0])
                          .filter(VisitLog.create_time >= since)
                          .group_by(VisitLog.path)
                          .order_by(_func.count(VisitLog.id).desc()).limit(12).all())
@@ -2574,33 +2652,38 @@ class AgentDatabase:
             daily = [{"date": str(r.d), "pv": int(r.pv or 0), "uv": int(r.uv or 0)}
                      for r in daily_rows]
 
-            # 活跃用户排行（JOIN users；访问天数 = 有访问记录的不同日期数）
+            # 活跃用户排行（JOIN users；排除 admin；访问天数 = 有访问记录的不同日期数）
             user_rows = (sess.query(VisitLog.user_id.label("uid"),
                                     User.username.label("username"),
+                                    User.role.label("role"),
                                     _func.count(VisitLog.id).label("visits"),
                                     _func.count(distinct(_func.date(VisitLog.create_time))).label("days"),
                                     _func.max(VisitLog.create_time).label("last"))
                          .join(User, User.id == VisitLog.user_id)
-                         .filter(VisitLog.user_id > 0, VisitLog.create_time >= since)
-                         .group_by(VisitLog.user_id, User.username)
+                         .filter(VisitLog.user_id > 0, VisitLog.create_time >= since,
+                                 User.role != "admin")
+                         .group_by(VisitLog.user_id, User.username, User.role)
                          .order_by(_func.count(VisitLog.id).desc()).limit(15).all())
-            users = [{"user_id": r.uid, "username": r.username, "visits": int(r.visits or 0),
+            users = [{"user_id": r.uid, "username": r.username,
+                      "role": r.role or "user",
+                      "visits": int(r.visits or 0),
                       "active_days": int(r.days or 0),
                       "last_active": str(r.last)[:10] if r.last else ""} for r in user_rows]
 
-            # 会话/消息数（JOIN chat_session / ai_chat 聚合）
+            # 会话/消息数（JOIN chat_session / ai_chat 聚合；排除 admin 会话）
             sess_rows = (sess.query(ChatSession.user_id.label("uid"),
                                     _func.count(ChatSession.id).label("sessions"),
                                     _func.count(AIChat.id).label("messages"))
                          .outerjoin(AIChat, AIChat.session_id == ChatSession.session_id)
-                         .filter(ChatSession.user_id.isnot(None))
+                         .join(User, User.id == ChatSession.user_id)
+                         .filter(ChatSession.user_id.isnot(None), User.role != "admin")
                          .group_by(ChatSession.user_id).all())
             sess_map = {r.uid: {"sessions": int(r.sessions or 0), "messages": int(r.messages or 0)}
                         for r in sess_rows}
             for u in users:
                 u.update(sess_map.get(u["user_id"], {"sessions": 0, "messages": 0}))
 
-            # 活跃分层（近 30 天访问天数）
+            # 活跃分层（近 30 天访问天数；流失口径排除 admin）
             seg = {"high": 0, "mid": 0, "low": 0, "churned": 0}
             for u in users:
                 d = u["active_days"]
@@ -2610,8 +2693,9 @@ class AgentDatabase:
                     seg["mid"] += 1
                 elif d >= 1:
                     seg["low"] += 1
-            # 流失 = 有账号但从未来过（30 天内 0 访问）
-            total_users = sess.query(_func.count(User.id)).scalar() or 0
+            # 流失 = 有账号但从未来过（30 天内 0 访问；排除 admin）
+            total_users = sess.query(_func.count(User.id)).filter(
+                User.role != "admin").scalar() or 0
             seg["churned"] = max(0, int(total_users) - (seg["high"] + seg["mid"] + seg["low"]))
 
             return {"overview": overview, "pages": pages, "daily": daily,

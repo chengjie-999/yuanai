@@ -107,20 +107,27 @@ def register(req: RegisterRequest, request: Request):
 
 @router.post("/login")
 def login(req: AuthRequest, request: Request):
-    """用户登录（连续失败 5 次锁定 15 分钟）"""
+    """用户登录（15 分钟窗口内连续失败 5 次锁定 15 分钟；0036 审计落库）"""
     ip = get_client_ip(request)
+    ua = request.headers.get("User-Agent", "")[:200]
     auth_limiter.check(ip)
     db = get_db()
 
-    # 1. 检查账号是否被临时锁定
+    # 1. 检查账号是否被临时锁定；锁已过期 → 惰性清理放行（防旧锁残留）
     user = db.get_user_by_username(req.username)
-    if user and user.locked_until and user.locked_until > datetime.utcnow():
-        remaining = int((user.locked_until - datetime.utcnow()).total_seconds())
-        logger.warning("登录被锁: username=%s, ip=%s, 剩余=%ds", req.username, ip, remaining)
-        raise HTTPException(
-            status_code=429,
-            detail=f"账号已临时锁定，请 {remaining} 秒后重试",
-        )
+    if user and user.locked_until:
+        if user.locked_until <= datetime.utcnow():
+            db.reset_login_attempts(user.id)
+            user = db.get_user_by_username(req.username)  # 重新读（计数已清）
+        else:
+            remaining = int((user.locked_until - datetime.utcnow()).total_seconds())
+            logger.warning("登录被锁: username=%s, ip=%s, 剩余=%ds", req.username, ip, remaining)
+            db.log_login_attempt(req.username, ip, ua, "locked",
+                                 f"锁定中，剩余 {remaining}s")
+            raise HTTPException(
+                status_code=429,
+                detail=f"账号已临时锁定，请 {remaining} 秒后重试",
+            )
 
     # 2. 验证密码
     user = db.authenticate_user(req.username, req.password)
@@ -131,14 +138,17 @@ def login(req: AuthRequest, request: Request):
         attempts = updated.failed_login_attempts if updated else 0
         logger.warning(
             "登录失败: username=%s, ip=%s, attempts=%d, ua=%s",
-            req.username, ip, attempts,
-            request.headers.get("User-Agent", "")[:120],
+            req.username, ip, attempts, ua[:120],
         )
         if updated and updated.locked_until and updated.locked_until > datetime.utcnow():
+            db.log_login_attempt(req.username, ip, ua, "fail",
+                                 f"第 {attempts or 5} 次失败，触发锁定 {LOCK_MINUTES} 分钟")
             raise HTTPException(
                 status_code=429,
                 detail=f"登录失败次数过多，账号已锁定 {LOCK_MINUTES} 分钟",
             )
+        db.log_login_attempt(req.username, ip, ua, "fail",
+                             f"用户名或密码错误（{attempts}/5）")
         raise HTTPException(status_code=401, detail="用户名或密码错误")
 
     # 3. 管理员冻结检查（C7 2026-10-29：附冻结原因与申诉入口）
@@ -149,10 +159,12 @@ def login(req: AuthRequest, request: Request):
         if reason:
             detail += f"。冻结原因：{reason}"
         detail += "。如有异议可通过申诉入口提交申诉。"
+        db.log_login_attempt(req.username, ip, ua, "frozen", detail)
         raise HTTPException(status_code=403, detail=detail)
 
     # 4. 登录成功 — 重置失败计数 + 发令牌
     db.reset_login_attempts(user.id)
+    db.log_login_attempt(req.username, ip, ua, "success")
     if user.failed_login_attempts > 0:
         logger.info("登录成功（锁定解除）: user=%s, ip=%s", user.username, ip)
     else:

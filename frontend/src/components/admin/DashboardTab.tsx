@@ -113,6 +113,91 @@ export default function DashboardTab({ isAdmin }: { isAdmin: boolean }) {
         ))}
       </div>
 
+      {/* 账号监控（2026-11-19 用户需求：登录冻结用户在后台要看得见——
+          此前冻结只有 users 表字段，仪表盘零可见性） */}
+      {isAdmin && (data?.register || data?.frozen || data?.login) && (
+        <Card style={{ marginBottom: 24, padding: '20px 24px' }}>
+          <h3 style={{ fontSize: 14, fontWeight: 600, margin: '0 0 4px', color: 'var(--text-primary)' }}>账号监控</h3>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 16 }}>
+            注册 / 冻结 / 登录审计（0036 起登录尝试落库，锁定与冻结触发可见可查）
+          </div>
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 16 }}>
+            <div>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>今日注册</span>
+              <div style={{ fontSize: 20, fontWeight: 700, color: CHART_BLUE }}>{data.register?.today ?? 0}</div>
+            </div>
+            <div>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>冻结中账号</span>
+              <div style={{ fontSize: 20, fontWeight: 700, color: data.frozen?.count ? CHART_RED : 'var(--text-primary)' }}>
+                {data.frozen?.count ?? 0}
+              </div>
+            </div>
+            <div>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>今日登录成功</span>
+              <div style={{ fontSize: 20, fontWeight: 700, color: CHART_GREEN }}>{data.login?.today_success ?? 0}</div>
+            </div>
+            <div>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>今日登录失败/锁定</span>
+              <div style={{ fontSize: 20, fontWeight: 700, color: data.login?.today_fail ? CHART_RED : 'var(--text-primary)' }}>
+                {data.login?.today_fail ?? 0}
+              </div>
+            </div>
+            <div>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>近7天注册</span>
+              <div style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-primary)' }}>
+                {(data.register?.daily || []).reduce((s: number, d: any) => s + d.count, 0)}
+              </div>
+            </div>
+          </div>
+          {/* 最近冻结名单（异常可见：谁/什么原因/到何时） */}
+          {(data.frozen?.recent || []).length > 0 && (
+            <div style={{ marginBottom: 12 }}>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600, marginBottom: 6 }}>冻结中账号</div>
+              {(data.frozen.recent as any[]).map((f) => (
+                <div key={f.username} style={{
+                  display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center',
+                  padding: '6px 10px', marginBottom: 4, borderRadius: 6,
+                  background: 'var(--danger-soft)', border: '1px solid var(--danger)',
+                  fontSize: 12, color: 'var(--text-primary)',
+                }}>
+                  <b>{f.username}</b>
+                  <span style={{ color: 'var(--danger)' }}>{f.reason || '未填原因'}</span>
+                  {f.until && <span style={{ color: 'var(--text-muted)' }}>至 {f.until}</span>}
+                </div>
+              ))}
+            </div>
+          )}
+          {/* 最近登录失败/锁定事件（登录监控） */}
+          {(data.login?.recent || []).length > 0 && (
+            <div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600, marginBottom: 6 }}>最近登录失败/锁定</div>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                <thead>
+                  <tr style={{ color: 'var(--text-muted)', textAlign: 'left' }}>
+                    {['时间', '账号', 'IP', '结果', '原因'].map((h) => (
+                      <th key={h} style={{ padding: '4px 8px', borderBottom: '1px solid var(--border)' }}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {(data.login.recent as any[]).map((r, i) => (
+                    <tr key={i} style={{ color: 'var(--text-primary)' }}>
+                      <td style={{ padding: '4px 8px', borderBottom: '1px solid var(--border-light)', color: 'var(--text-muted)', fontSize: 11 }}>{r.time}</td>
+                      <td style={{ padding: '4px 8px', borderBottom: '1px solid var(--border-light)' }}>{r.username}</td>
+                      <td style={{ padding: '4px 8px', borderBottom: '1px solid var(--border-light)', fontFamily: 'monospace', fontSize: 11 }}>{r.ip}</td>
+                      <td style={{ padding: '4px 8px', borderBottom: '1px solid var(--border-light)', color: r.result === 'locked' ? 'var(--danger)' : 'var(--warning)' }}>
+                        {r.result === 'locked' ? '锁定' : r.result === 'frozen' ? '冻结' : '失败'}
+                      </td>
+                      <td style={{ padding: '4px 8px', borderBottom: '1px solid var(--border-light)', color: 'var(--text-muted)', fontSize: 11 }}>{r.reason}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
+
       {/* 成本面板：近30天成本趋势 + 模型成本明细（定价可在 .env MODEL_PRICING_JSON 校准） */}
       {isAdmin && usage?.rows?.length > 0 && (
         <Card style={{ marginBottom: 24, padding: '20px 24px' }}>
@@ -216,7 +301,7 @@ export default function DashboardTab({ isAdmin }: { isAdmin: boolean }) {
             </div>
           </div>
           <ResponsiveContainer width="100%" height={120}>
-            <AreaChart data={(data.visits.daily || []).map((d: any) => ({ ...d, label: (d.date || '').slice(5) }))} margin={{ top: 4, right: 8, left: -20, bottom: 0 }}>
+            <AreaChart data={(data.visits.daily || []).map((d: any) => ({ ...d, label: (d.date || '').slice(5) }))} margin={{ top: 4, right: -12, left: -20, bottom: 0 }}>
               <defs>
                 <linearGradient id="dashVisitGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor={CHART_GREEN} stopOpacity={0.35} />
@@ -225,7 +310,9 @@ export default function DashboardTab({ isAdmin }: { isAdmin: boolean }) {
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
               <XAxis dataKey="label" tick={{ fontSize: 10, fill: 'var(--text-muted)' }} tickLine={false} />
-              <YAxis tick={{ fontSize: 10, fill: 'var(--text-muted)' }} tickLine={false} allowDecimals={false} />
+              {/* 双纵坐标（2026-11-19）：UV 独立右轴——量级远小于 PV，同轴被挤压成直线 */}
+              <YAxis yAxisId="pv" tick={{ fontSize: 10, fill: CHART_GREEN }} tickLine={false} allowDecimals={false} />
+              <YAxis yAxisId="uv" orientation="right" tick={{ fontSize: 10, fill: CHART_BLUE }} tickLine={false} allowDecimals={false} />
               <Tooltip
                 cursor={{ stroke: 'var(--border)' }}
                 content={({ active, payload }: any) => {
@@ -237,12 +324,14 @@ export default function DashboardTab({ isAdmin }: { isAdmin: boolean }) {
                       borderRadius: 8, padding: '8px 12px', fontSize: 12, color: 'var(--text-primary)',
                     }}>
                       <div style={{ color: 'var(--text-muted)', marginBottom: 4 }}>{d.date}</div>
-                      <div style={{ color: CHART_GREEN, fontWeight: 600 }}>PV {d.pv} · UV {d.uv}</div>
+                      <div style={{ color: CHART_GREEN, fontWeight: 600 }}>PV {d.pv}</div>
+                      <div style={{ color: CHART_BLUE, fontWeight: 600 }}>UV {d.uv}</div>
                     </div>
                   )
                 }}
               />
-              <Area type="monotone" dataKey="pv" name="PV" stroke={CHART_GREEN} strokeWidth={2} fill="url(#dashVisitGrad)" />
+              <Area yAxisId="pv" type="monotone" dataKey="pv" name="PV" stroke={CHART_GREEN} strokeWidth={2} fill="url(#dashVisitGrad)" />
+              <Area yAxisId="uv" type="monotone" dataKey="uv" name="UV" stroke={CHART_BLUE} strokeWidth={2} fill="transparent" />
             </AreaChart>
           </ResponsiveContainer>
         </Card>

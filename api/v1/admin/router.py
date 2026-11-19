@@ -88,6 +88,59 @@ async def admin_dashboard(request: Request):
                 "daily": [{"date": str(d), "pv": p, "uv": u} for d, p, u in visits_daily],
             }
 
+        # 注册与冻结监控（2026-11-19 用户需求：登录冻结用户在后台要看得见——
+        # 此前冻结只有 users 表一个字段，仪表盘零可见性）
+        from db.session import LoginAttempt
+        register = {}
+        frozen = {}
+        login = {}
+        try:
+            reg_today = sess.query(func.count(User.id)).filter(
+                func.date(User.create_time) == today).scalar() or 0
+            reg_daily = (
+                sess.query(func.date(User.create_time).label("date"),
+                           func.count(User.id).label("count"))
+                .filter(User.create_time >= seven_days_ago)
+                .group_by(func.date(User.create_time))
+                .order_by(func.date(User.create_time))
+                .all()
+            )
+            frozen_count = sess.query(func.count(User.id)).filter(
+                User.freeze_reason.isnot(None), User.freeze_reason != "").scalar() or 0
+            frozen_rows = (
+                sess.query(User.username, User.freeze_reason, User.frozen_until)
+                .filter(User.freeze_reason.isnot(None), User.freeze_reason != "")
+                .order_by(User.frozen_until.desc()).limit(5).all()
+            )
+            register = {
+                "today": int(reg_today),
+                "total": int(user_count),
+                "daily": [{"date": str(d), "count": int(c)} for d, c in reg_daily],
+            }
+            frozen = {
+                "count": int(frozen_count),
+                "recent": [{"username": r[0], "reason": r[1] or "",
+                            "until": str(r[2])[:10] if r[2] else ""}
+                           for r in frozen_rows],
+            }
+            # 登录审计监控（0036）：今日成功/失败/锁定 + 最近失败事件
+            la_today = func.date(LoginAttempt.create_time) == today
+            login = {
+                "today_success": int(sess.query(func.count(LoginAttempt.id))
+                                     .filter(la_today, LoginAttempt.result == "success").scalar() or 0),
+                "today_fail": int(sess.query(func.count(LoginAttempt.id))
+                                  .filter(la_today, LoginAttempt.result.in_(["fail", "locked", "frozen"])).scalar() or 0),
+                "recent": [
+                    {"username": r.username, "ip": r.ip, "result": r.result,
+                     "reason": r.reason, "time": str(r.create_time)[:16]}
+                    for r in sess.query(LoginAttempt)
+                    .filter(LoginAttempt.result.in_(["fail", "locked", "frozen"]))
+                    .order_by(LoginAttempt.id.desc()).limit(8).all()
+                ],
+            }
+        except Exception:
+            pass  # 监控面异常不拖垮仪表盘主链路
+
         return {
             "users": user_count,
             "sessions": session_count,
@@ -98,6 +151,9 @@ async def admin_dashboard(request: Request):
             "datasets": dataset_count,
             "daily_messages": daily_messages,
             "visits": visits,
+            "register": register,
+            "frozen": frozen,
+            "login": login,
         }
 # ===================== Agent 状态摘要 =====================
 

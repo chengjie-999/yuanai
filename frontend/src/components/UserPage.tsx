@@ -2,6 +2,7 @@ import { useState, useRef } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { updateProfile, changePassword, deleteAccount, uploadAvatar } from '../api'
 import { useIsMobile } from '../hooks/useIsMobile'
+import { useKeyboardScrollIntoView } from '../hooks/useKeyboardScrollIntoView'
 import Modal from './Modal'
 
 const C = {
@@ -41,6 +42,8 @@ export default function UserPage({ user, onLogout }: { user: any; onLogout: () =
   }
   const [name, setName] = useState(user?.display_name || '')
   const [nameMsg, setNameMsg] = useState('')
+  // 键盘弹起遮挡兜底（2026-11-19 用户实测个人页输入被键盘盖住）
+  useKeyboardScrollIntoView()
   // R1'（2026-11-06）：邮箱注册用户无密码 → 「设置密码」跳过原密码步骤
   const hasPw = !!user?.has_password
   // password flow
@@ -71,11 +74,17 @@ export default function UserPage({ user, onLogout }: { user: any; onLogout: () =
 
   const handleSaveName = async () => {
     if (!name.trim()) return
+    // 2026-11-19 修复「昵称只能改一次」的反馈缺陷：保存成功后把输入框
+    // state 同步为落库值（此前只靠顶部 refresh，输入框与已保存值一致却
+    // 无「生效了」的感知；再次修改时旧 nameMsg 已清除、按钮可继续用——
+    // 后端本就无次数限制）
     try {
-      await updateProfile(name.trim())
-      setNameMsg('已保存')
+      const saved = name.trim()
+      await updateProfile(saved)
+      setName(saved)
+      setNameMsg(`已保存为「${saved}」，随时可再次修改`)
       refresh()
-      setTimeout(() => setNameMsg(''), 2000)
+      setTimeout(() => setNameMsg(''), 2500)
     } catch (e: any) { setNameMsg(e.message || '保存失败') }
   }
 
@@ -154,14 +163,17 @@ export default function UserPage({ user, onLogout }: { user: any; onLogout: () =
               color: user?.role === 'admin' ? 'var(--accent)' : 'var(--text-secondary)',
             }}>{user?.role === 'admin' ? '管理员' : '普通用户'}</span>
           </div>
-          <div style={C.row}>
-            <div style={{ flex: 1 }}>
+          <div style={{ ...C.row, flexWrap: 'wrap', gap: 10 }}>
+            <div style={{ flex: 1, minWidth: 120 }}>
               <div style={C.label}>显示名称</div>
-              <div style={C.hint}>对话中显示的名称</div>
+              <div style={C.hint}>对话中显示的名称（随时可改）</div>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <input value={name} onChange={e => setName(e.target.value)} style={{ ...C.input, width: 140 }} placeholder={user?.username} />
-              <button onClick={handleSaveName} style={{ ...C.btn, fontSize: 12, padding: '6px 14px' }}>保存</button>
+            {/* 窄屏换行防横向溢出遮挡（2026-11-19 用户实测「功能有遮挡」）：
+                输入框 flex:1 自适应，保存按钮固定不动 */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 200 }}>
+              <input value={name} onChange={e => setName(e.target.value)}
+                style={{ ...C.input, flex: 1, minWidth: 0 }} placeholder={user?.username} />
+              <button onClick={handleSaveName} style={{ ...C.btn, fontSize: 12, padding: '6px 14px', flexShrink: 0 }}>保存</button>
             </div>
           </div>
           {nameMsg && (

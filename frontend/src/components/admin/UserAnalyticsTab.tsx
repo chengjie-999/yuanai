@@ -94,9 +94,12 @@ export default function UserAnalyticsTab() {
       {/* L1 趋势 */}
       {trend.length > 0 && (
         <Card style={{ marginBottom: 24, padding: '20px 24px' }}>
-          <h3 style={{ fontSize: 14, fontWeight: 600, margin: '0 0 16px', color: 'var(--text-primary)' }}>PV / UV 趋势（近{days}天）</h3>
+          <h3 style={{ fontSize: 14, fontWeight: 600, margin: '0 0 4px', color: 'var(--text-primary)' }}>PV / UV 趋势（近{days}天）</h3>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 12 }}>
+            PV 左轴 · UV 右轴（独立纵坐标——UV 量级远小于 PV，同轴会被挤压成直线）
+          </div>
           <ResponsiveContainer width="100%" height={180}>
-            <AreaChart data={trend} margin={{ top: 4, right: 8, left: -20, bottom: 0 }}>
+            <AreaChart data={trend} margin={{ top: 4, right: -12, left: -20, bottom: 0 }}>
               <defs>
                 <linearGradient id="uaPvGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#42a5f5" stopOpacity={0.3} />
@@ -105,14 +108,42 @@ export default function UserAnalyticsTab() {
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
               <XAxis dataKey="label" fontSize={10} stroke="var(--text-muted)" tickLine={false} axisLine={false} />
-              <YAxis fontSize={10} stroke="var(--text-muted)" tickLine={false} axisLine={false} />
+              <YAxis yAxisId="pv" fontSize={10} stroke="#42a5f5" tickLine={false} axisLine={false} />
+              <YAxis yAxisId="uv" orientation="right" fontSize={10} stroke="#4caf50" tickLine={false} axisLine={false} allowDecimals={false} />
               <Tooltip contentStyle={{ background: 'var(--bg-primary)', border: '1px solid var(--border)', borderRadius: 8, fontSize: 12 }} />
-              <Area type="monotone" dataKey="pv" name="PV" stroke="#42a5f5" strokeWidth={2} fill="url(#uaPvGrad)" />
-              <Area type="monotone" dataKey="uv" name="UV" stroke="#4caf50" strokeWidth={2} fill="transparent" />
+              <Area yAxisId="pv" type="monotone" dataKey="pv" name="PV" stroke="#42a5f5" strokeWidth={2} fill="url(#uaPvGrad)" />
+              <Area yAxisId="uv" type="monotone" dataKey="uv" name="UV" stroke="#4caf50" strokeWidth={2} fill="transparent" />
             </AreaChart>
           </ResponsiveContainer>
         </Card>
       )}
+
+      {/* 角色分类（2026-11-19 用户拍板：用户分析 admin 不参与、按角色分类） */}
+      <Card style={{ marginBottom: 24, padding: '20px 24px' }}>
+        <h3 style={{ fontSize: 14, fontWeight: 600, margin: '0 0 4px', color: 'var(--text-primary)' }}>角色分布</h3>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 12 }}>
+          统计口径：admin 不参与用户维度统计；PV/UV 为站点 IP 流量口径（保持全量）
+        </div>
+        <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
+          {(Object.entries((data?.overview?.roles?.total) || {}) as [string, number][]).map(([role, n]) => (
+            <div key={role} style={{
+              padding: '12px 20px', borderRadius: 10, border: '1px solid var(--border)',
+              background: 'var(--bg-input)', minWidth: 140,
+            }}>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                {role === 'admin' ? '管理员' : role === 'user' ? '普通用户' : role}
+              </div>
+              <div style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-primary)' }}>{n}</div>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                活跃 {(data?.overview?.roles?.active || {})[role] ?? 0}
+              </div>
+            </div>
+          ))}
+          {Object.keys(data?.overview?.roles?.total || {}).length === 0 && (
+            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>暂无账号数据</div>
+          )}
+        </div>
+      </Card>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
         {/* L2 页面价值排行 */}
@@ -169,7 +200,7 @@ export default function UserAnalyticsTab() {
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
           <thead>
             <tr style={{ color: 'var(--text-muted)', textAlign: 'left' }}>
-              {['用户', '访问次数', '活跃天数', '会话数', '消息数', '最后活跃'].map((h) => (
+              {['用户', '角色', '访问次数', '活跃天数', '会话数', '消息数', '最后活跃'].map((h) => (
                 <th key={h} style={{ padding: '6px 8px', borderBottom: '1px solid var(--border)' }}>{h}</th>
               ))}
             </tr>
@@ -178,6 +209,9 @@ export default function UserAnalyticsTab() {
             {(data?.users || []).map((u: any) => (
               <tr key={u.user_id} style={{ color: 'var(--text-primary)' }}>
                 <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-light)' }}>{u.username}</td>
+                <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-light)', fontSize: 11, color: 'var(--text-muted)' }}>
+                  {u.role === 'admin' ? '管理员' : '普通用户'}
+                </td>
                 <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-light)' }}>{u.visits}</td>
                 <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-light)' }}>{u.active_days}</td>
                 <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-light)' }}>{u.sessions}</td>
@@ -186,7 +220,7 @@ export default function UserAnalyticsTab() {
               </tr>
             ))}
             {(data?.users || []).length === 0 && (
-              <tr><td colSpan={6} style={{ padding: 20, textAlign: 'center', color: 'var(--text-muted)', fontSize: 12 }}>暂无登录用户访问记录</td></tr>
+              <tr><td colSpan={7} style={{ padding: 20, textAlign: 'center', color: 'var(--text-muted)', fontSize: 12 }}>暂无登录用户访问记录</td></tr>
             )}
           </tbody>
         </table>

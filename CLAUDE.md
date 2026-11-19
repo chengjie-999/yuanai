@@ -319,7 +319,7 @@ data/                   数据目录
 
 | 分组 | 页面 | 路由 | 内容 |
 |------|------|------|------|
-| 概览 | 仪表盘 | `/admin/dashboard` | 用户数/会话数/消息数/在线Agent + 30天消息量图 |
+| 概览 | 仪表盘 | `/admin/dashboard` | 用户数/会话数/消息数/在线Agent + 30天消息量图 + **账号监控卡（2026-11-19）：今日注册/冻结中账号名单含原因/今日登录成败/最近登录失败锁定事件** |
 | 用户维度 | 用户管理 | `/admin/users` | 创建/冻结/删除用户 + **重置密码**（`POST /admin/users/{id}/reset-password`，bcrypt 单向哈希不可反解显示，忘记密码直接重置 + token_version+1 吊销旧会话） |
 | 用户维度 | 会话记录 | `/admin/sessions` | 历史会话查询 |
 | Agent 维度 | Agent 状态 | `/admin/agents` | 在线状态 + 能力矩阵卡片 + 实时活动记录 |
@@ -613,6 +613,7 @@ skills/
 - JWT 鉴权中间件统一验证
 - API 全局限流：Redis 优先 + 内存降级（`api/v1/ratelimit.py`）
 - 登录限流 5次/60s，通用 API 60次/60s，上传 10次/60s
+- **登录失败锁定（2026-11-19 窗口化 + 审计，迁移 0036）**：15 分钟窗口内连续失败 5 次锁定 15 分钟——锁后计数清零、过期惰性清理（此前实现是「累计 5 次」：计数只在成功登录时清零，几天前的失误永久攒着，任何知道用户名的人 5 次错误密码即可近似永久锁死账号 = DoS 向量）；每次登录尝试落 `login_attempts` 审计表（result: success/fail/locked/frozen + IP/UA/原因）——后台仪表盘「账号监控」卡可见，冻结排查不再靠猜
 - Nginx 层安全响应头（CSP/HSTS/X-Frame-Options 等）
 - 知识库 zip 上传三道闸（条目数/总体积/压缩比/单成员上限 + 逐成员解压 + 路径校验 + 流式写盘 300MB 上限，`api/v1/knowledge/router.py` `_safe_extract_zip`；测试别用 admin/admin123 撞登录——连跑 5 轮会把本地 admin 锁死 15 分钟，conftest 已改自建测试账号）
 - **S2 部署面（2026-09-25）**：nginx 安全头收口到 `deploy/snippets/security-headers.conf`（CSP 先 Report-Only）+ `sandbox-headers.conf`（iframe 端点无 XFO）；80 默认块改 301；MySQL 3307 只绑 127.0.0.1（公网关闭，db/merge.py 走 SSH 隧道）；Milvus 不发布端口；Redis requirepass（REDIS_PASSWORD，`db/redis_client.py` + `settings.REDIS_CONFIG` 两处连接点）；应用账号改最小权限（S3.5 随部署执行）

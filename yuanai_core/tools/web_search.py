@@ -10,7 +10,10 @@ def search_web(query: str, max_results: int = 8) -> str:
     词间加空格分词（不要截取单个字，也不要把整句口语原样传入），如用户问「最新的
     AI 大模型动态」→ query 写「AI 大模型 最新进展」。max_results: 1-8 (default 8).
     Returns title/link/domain/snippet list. For full content of a result, use fetch_url
-    + parse_html with the returned url."""
+    + parse_html with the returned url.
+    引用规范（2026-11-19 借鉴成熟产品）：回答中引用搜索结果的事实/数据时，在句尾
+    标注 [N]（N 与结果列表序号一致，如「……[1][2]」）；回答末尾不要重复罗列链接——
+    界面会在回答下方自动展示来源网站列表。"""
     from yuanai_core.pure.web_search import web_search, format_search_results
 
     q = (query or "").strip()

@@ -13,6 +13,7 @@ import { BarChartIcon, BotIcon, ClipboardIcon, PlanetIcon, LinkIcon, CheckIcon, 
 import { ZoomViewer, isZoomViewerOpen } from './ZoomableImage'
 import MobileSheetMenu from './MobileSheetMenu'
 import BlockLongPress from './BlockLongPress'
+import SourcesBlock from './SourcesBlock'
 
 /* 统一下载（2026-11-14 收敛）：downloadBlob/downloadTs/svgToPngBlob 在 helpers.tsx
    单一实现点——HTML/SVG/PNG/聊天记录同款 Blob + a[download] 链路 */
@@ -1207,7 +1208,16 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
             {/* 流式打字光标（通用 AI 对话方案，2026-10-25）：生成中文本末尾闪烁 */}
             {loading && isLast && !!msg.content && !msg.error && (
               <span className="stream-cursor" aria-hidden="true" />
-            )}            {msg.error && (
+            )}
+            {/* 来源网站列表（2026-11-19 用户需求「搜索的网站显示在下面」，
+                借鉴豆包/Perplexity 成熟形态）：search_web 工具调用的结果
+                解析出 title/url 显示在回答下方；流式期间不渲染（完成才全量） */}
+            {!isUser && !loading && (
+              <SourcesBlock toolCalls={(msg.toolCalls || []).map((tc) => ({
+                name: tc.name, result: tc.result,
+              }))} />
+            )}
+            {msg.error && (
               <div style={{
                 marginTop: 8, padding: '8px 12px', borderRadius: 8,
                 background: 'var(--bg-tertiary)', border: '1px solid var(--border)',

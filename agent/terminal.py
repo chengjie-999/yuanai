@@ -121,7 +121,7 @@ def _plan_item_head(i: int, p: dict) -> Text:
 # 新增命令只改这里 + dispatch_command；2026-11-15 审查后收敛）
 SLASH_COMMANDS = ["/claude", "/chat", "/local", "/new", "/web", "/sessions",
                   "/history", "/clear", "/quit", "/help", "/plan", "/status",
-                  "/panel", "/pet", "/theme"]
+                  "/panel", "/pet", "/theme", "/mcp"]
 
 
 def _normalize_mode(mode: str) -> str:
@@ -1763,6 +1763,23 @@ async def dispatch_command(line: str, ctx: ReplContext) -> str | None:
         want_on = arg.lower() not in ("off", "stop", "0")
         ok, msg = launch_pet() if want_on else stop_pet()
         render.info(msg)
+    elif cmd == "/mcp":
+        # T13-A3（2026-11-20 大方向收尾）：MCP 注册引导——显示一行注册命令 +
+        # 探测 claude mcp list 给出当前注册状态（不自建 CC 安装分发：安装走
+        # DeepSeek 官方集成指南，见 docs/terminal-guide.md §2.1）
+        render.info("小元AI MCP（Claude Code 发现与调用本地智能体）注册：")
+        render.info("  claude mcp add xiaoyuan -- venv\\Scripts\\python.exe -m agent.mcp_server")
+        render.info("  （安装包形态：claude mcp add xiaoyuan -- <安装目录>\\小元AI Agent.exe --run-mcp）")
+        try:
+            import subprocess
+            out = subprocess.run(["claude", "mcp", "list"], capture_output=True,
+                                 text=True, timeout=10)
+            if out.returncode == 0 and "xiaoyuan" in out.stdout:
+                render.info("当前状态：xiaoyuan 已注册 ✔")
+            else:
+                render.info("当前状态：未检测到注册（或 claude 命令不在 PATH）")
+        except Exception:
+            pass
     elif cmd == "/theme":
         # T2 品牌对齐（2026-11-18）：明暗切换 /theme [dark|light]（无参=翻转）。
         # 写本地缓存 + 回推云端 my-theme（与网站 ThemeContext 同一列——

@@ -198,6 +198,26 @@ class ScriptCall(Base):
     create_time = Column(TIMESTAMP, server_default=func.now())
 
 
+class CandidateNote(Base):
+    """对话沉淀候选笔记（0038，T6-P1，2026-11-20；设计
+    plans/planet-candidates-2026-11.md）。AI 写回提案制：AI 生成的候选
+    独立存储（pending），人确认晋升星球笔记（accepted）/拒绝（rejected，
+    保留可反悔）/过期归档（archived，只归档不删除）。"""
+    __tablename__ = 'candidate_notes'
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    session_id = Column(String(36), nullable=False, index=True, server_default="")
+    title = Column(String(200), nullable=False, server_default="")
+    summary = Column(Text, nullable=False)
+    source_refs = Column(Text, nullable=False)   # JSON 来源引用（TEXT 无 server_default，1101）
+    suggest_planet = Column(String(100), nullable=False, server_default="")
+    suggest_map = Column(String(100), nullable=False, server_default="")
+    status = Column(String(16), nullable=False, index=True, server_default="pending")
+    accepted_planet_id = Column(Integer, nullable=True)
+    accepted_note_id = Column(Integer, nullable=True)
+    create_time = Column(TIMESTAMP, server_default=func.now())
+
+
 class User(Base):
     """用户表"""
     __tablename__ = 'users'
@@ -2870,6 +2890,99 @@ class AgentDatabase:
                 sess.rollback()
             except Exception:
                 pass
+        finally:
+            sess.close()
+
+    # ===================== 对话沉淀候选区（0038，T6-P1） =====================
+
+    def add_candidate_note(self, user_id: int, session_id: str, title: str,
+                           summary: str, source_refs: str = "",
+                           suggest_planet: str = "", suggest_map: str = "") -> int:
+        """新增候选笔记（pending）；返回 id。异常静默（生成链不炸主链路）"""
+        sess = self.Session()
+        try:
+            c = CandidateNote(user_id=user_id, session_id=str(session_id or "")[:36],
+                              title=str(title or "")[:200], summary=summary or "",
+                              source_refs=source_refs or "",
+                              suggest_planet=str(suggest_planet or "")[:100],
+                              suggest_map=str(suggest_map or "")[:100],
+                              status="pending")
+            sess.add(c)
+            sess.commit()
+            return int(c.id)
+        except Exception:
+            try:
+                sess.rollback()
+            except Exception:
+                pass
+            return 0
+        finally:
+            sess.close()
+
+    def list_candidate_notes(self, user_id: int, status: str = "pending",
+                             limit: int = 50) -> list:
+        """候选列表（默认 pending；新→旧）"""
+        sess = self.Session()
+        try:
+            rows = (sess.query(CandidateNote)
+                    .filter(CandidateNote.user_id == user_id,
+                            CandidateNote.status == status)
+                    .order_by(CandidateNote.id.desc()).limit(limit).all())
+            return [{"id": c.id, "session_id": c.session_id, "title": c.title,
+                     "summary": c.summary, "source_refs": c.source_refs,
+                     "suggest_planet": c.suggest_planet, "suggest_map": c.suggest_map,
+                     "status": c.status, "create_time": str(c.create_time)[:16]}
+                    for c in rows]
+        finally:
+            sess.close()
+
+    def accept_candidate_note(self, user_id: int, candidate_id: int,
+                              planet_id: int, note_id: int) -> bool:
+        """人确认晋升：pending → accepted + 回填晋升产物 id（归属校验）"""
+        sess = self.Session()
+        try:
+            c = (sess.query(CandidateNote)
+                 .filter(CandidateNote.id == candidate_id,
+                         CandidateNote.user_id == user_id,
+                         CandidateNote.status == "pending").first())
+            if not c:
+                return False
+            c.status = "accepted"
+            c.accepted_planet_id = int(planet_id)
+            c.accepted_note_id = int(note_id)
+            sess.commit()
+            return True
+        finally:
+            sess.close()
+
+    def reject_candidate_note(self, user_id: int, candidate_id: int) -> bool:
+        """拒绝：pending → rejected（保留可见，可反悔重采）"""
+        sess = self.Session()
+        try:
+            c = (sess.query(CandidateNote)
+                 .filter(CandidateNote.id == candidate_id,
+                         CandidateNote.user_id == user_id,
+                         CandidateNote.status == "pending").first())
+            if not c:
+                return False
+            c.status = "rejected"
+            sess.commit()
+            return True
+        finally:
+            sess.close()
+
+    def archive_expired_candidates(self, days: int = 30) -> int:
+        """过期归档：pending 超 N 天 → archived（只归档不删除；懒触发）"""
+        from sqlalchemy import text as _text
+        sess = self.Session()
+        try:
+            rows = (sess.query(CandidateNote)
+                    .filter(CandidateNote.status == "pending",
+                            CandidateNote.create_time < _text(
+                                f"DATE_SUB(CURDATE(), INTERVAL {int(days)} DAY)"))
+                    .update({"status": "archived"}, synchronize_session=False))
+            sess.commit()
+            return int(rows)
         finally:
             sess.close()
 

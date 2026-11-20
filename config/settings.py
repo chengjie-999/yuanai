@@ -300,6 +300,51 @@ def reload_agent_models() -> None:
     PLANET_ARTICLE_MODEL = _model_with_override(
         "PLANET_ARTICLE_MODEL", "planet_article", "deepseek-flash")
 
+
+# ==================== 分析技能包计费（0037，2026-11-19 盈利第一批） ====================
+# 存储：models.json `_billing` 键（GET/PUT /admin/billing 热更新
+# reload_script_billing；env 兜底 SCRIPT_BILLING_*）。原则：免费额度
+# 「刚好不够用」、按次定价、绝不给无限量。
+_DEFAULT_SCRIPT_BILLING = {"enabled": True, "free_quota": 2, "price": 9.9}
+
+
+def _load_script_billing() -> dict:
+    """env 优先 → models.json _billing → 默认（enabled/free_quota/price）"""
+    result = dict(_DEFAULT_SCRIPT_BILLING)
+    try:
+        result["enabled"] = os.getenv("SCRIPT_BILLING_ENABLED", "1") == "1"
+        result["free_quota"] = int(os.getenv("SCRIPT_FREE_QUOTA", result["free_quota"]))
+        result["price"] = float(os.getenv("SCRIPT_PRICE", result["price"]))
+    except Exception:
+        pass
+    try:
+        from utils.data_path import root_path as _root_path
+        custom_path = _Path(_root_path()) / "data" / "models.json"
+        if custom_path.exists():
+            with open(custom_path, "r", encoding="utf-8") as f:
+                data = _json.load(f)
+            if isinstance(data, dict):
+                custom = data.get("_billing", {})
+                if isinstance(custom, dict):
+                    if "enabled" in custom:
+                        result["enabled"] = bool(custom["enabled"])
+                    if "free_quota" in custom:
+                        result["free_quota"] = int(custom["free_quota"])
+                    if "price" in custom:
+                        result["price"] = float(custom["price"])
+    except Exception:
+        pass
+    return result
+
+
+SCRIPT_BILLING = _load_script_billing()
+
+
+def reload_script_billing() -> None:
+    """后台计费配置改动后热更新（原地替换，引用方取模块属性即时生效）"""
+    SCRIPT_BILLING.clear()
+    SCRIPT_BILLING.update(_load_script_billing())
+
 # ===================== 记忆机制（短期工作记忆 / 长期条目化记忆） =====================
 # 决策：最近 N 条原样保留；超出部分豆包 lite 后台异步折叠成条目化事实存 users.memory；
 # 设置页「我的记忆」透明可编辑；点踩内容不进记忆。选择链：env 优先 → 后台设定中心

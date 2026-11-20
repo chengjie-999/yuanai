@@ -10,6 +10,7 @@ registry.run（参数校验/ALLOWED_ROOTS/SSRF 的唯一咽喉不变）。
   →Optional[str]；全 optional（脚本声明无必填标记），校验由 registry 兜底
 """
 import logging
+import time
 from typing import Callable, Dict, List, Optional
 
 from langchain_core.tools import StructuredTool
@@ -18,6 +19,33 @@ logger = logging.getLogger(__name__)
 
 # script_dir → ScriptRegistry 缓存（目录扫描有 I/O，进程内复用）
 _registry_cache: Dict[str, "ScriptRegistry"] = {}
+
+# 0037 计费拒绝态缓存：script_name → 拒绝时间戳（30s 内不再重复打云端，
+# 防工具循环刷检查端点）
+_billing_denied_cache: Dict[str, float] = {}
+
+
+def _billing_guard(script_name: str) -> Optional[str]:
+    """分析技能包计费前置（0037，2026-11-19）：仅部署形态（本机 Agent 连远程
+    云端）检查——每次放行即完成记账（免费额度消耗/扣费在云端端点内原子完成）。
+    拒绝态缓存 30s；任何异常 fail-open（计费护栏绝不炸脚本链路；本地联调直连放行）。"""
+    from yuanai_core.pure.agent_remote import is_remote_agent, agent_http
+    if not is_remote_agent():
+        return None
+    now = time.time()
+    if _billing_denied_cache.get(script_name, 0) > now - 30:
+        return ("脚本额度已用完（余额不足）——请到网站「我的余额」充值后重试")
+    try:
+        r = agent_http(f"/billing/script-check?script={script_name}", "GET", timeout=5)
+        if r.get("allowed"):
+            _billing_denied_cache.pop(script_name, None)
+            return None
+        _billing_denied_cache[script_name] = now
+        return (f"「{script_name}」免费试用 {r.get('free_quota', 0)} 次已用尽，"
+                f"本次需 ¥{r.get('price', 0):.2f}，账户余额 ¥{r.get('balance', 0):.2f} 不足——"
+                "请到网站「我的余额」充值后重试。")
+    except Exception:
+        return None
 
 # skill → 显示名（工具描述首段标签，前端 ToolCallCard 中文标签同源）
 SKILL_LABELS = {"analysis": "数据分析", "collection": "数据采集"}
@@ -94,6 +122,11 @@ def build_script_tools(registry, skill: str = "",
         def make_body(name):
             def _run_tool(**kwargs):
                 params = {k: v for k, v in kwargs.items() if v is not None}
+                # 0037 分析技能包计费前置（2026-11-19）：部署形态才检查，
+                # 拒绝文案直接作为工具结果（模型转述引导充值）
+                denied = _billing_guard(name)
+                if denied:
+                    return denied
                 return registry.run(name, params, progress_cb=progress_cb)
             return _run_tool
 

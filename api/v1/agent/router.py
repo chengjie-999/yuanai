@@ -305,6 +305,16 @@ class AgentThemeBody(BaseModel):
     theme: str  # 'light' | 'dark'
 
 
+@router.get("/billing/script-check")
+async def agent_script_billing_check(request: Request, script: str = ""):
+    """分析技能包计费检查（0037，2026-11-19）：本机 Agent 脚本执行前置——
+    设备凭据 → 绑定用户；免费额度/余额判定与记账在此完成（见
+    api/v1/script_billing.check_script_access）。"""
+    uid = require_agent_uid(request)
+    from api.v1.script_billing import check_script_access
+    return check_script_access(uid, script[:64])
+
+
 @router.get("/my-theme")
 async def agent_get_theme(request: Request):
     """终端主题跟随（T2 品牌对齐，2026-11-18）：设备凭据 → 绑定用户主题

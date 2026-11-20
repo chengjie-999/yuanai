@@ -186,6 +186,18 @@ class LoginAttempt(Base):
     create_time = Column(TIMESTAMP, server_default=func.now(), index=True)
 
 
+class ScriptCall(Base):
+    """脚本调用计费（0037，2026-11-19「分析技能包付费档」）：
+    每次脚本执行落一行（免费额度内 price=0；付费=按次售价）。
+    billed 口径并入 query_user_cost——欠费阈值自动涵盖脚本消费。"""
+    __tablename__ = 'script_calls'
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    script_name = Column(String(64), nullable=False, server_default="")
+    price = Column(Numeric(8, 2), nullable=False, server_default=text("0"))
+    create_time = Column(TIMESTAMP, server_default=func.now())
+
+
 class User(Base):
     """用户表"""
     __tablename__ = 'users'
@@ -2846,11 +2858,29 @@ class AgentDatabase:
         finally:
             sess.close()
 
+    def record_script_call(self, user_id: int, script_name: str, price: float) -> None:
+        """脚本调用记账（0037）：失败静默——计费异常绝不能炸脚本执行链路"""
+        sess = self.Session()
+        try:
+            sess.add(ScriptCall(user_id=user_id, script_name=str(script_name)[:64],
+                                price=round(float(price or 0), 2)))
+            sess.commit()
+        except Exception:
+            try:
+                sess.rollback()
+            except Exception:
+                pass
+        finally:
+            sess.close()
+
     def query_user_cost(self, user_id: int) -> dict:
         """用户本人 API 成本（2026-10-30，用户侧用量展示）：
         本月 30 天 + 累计成本、调用次数（真实成本口径）。
         盈利系数快照（2026-10-30）：按 (model, multiplier) 分组——
-        历史消费按写入时系数锁定，改系数只影响新消费。"""
+        历史消费按写入时系数锁定，改系数只影响新消费。
+        0037（2026-11-19）：billed 口径并入 script_calls 按次售价
+        （脚本本机执行无上游 token 成本——cost 侧不加，billed 加售价；
+        calls 计入调用次数）。"""
         from sqlalchemy import func as _func, text as _text
         from yuanai_core.usage import model_cost
         from config.settings import COST_PROFIT_MULTIPLIER
@@ -2885,8 +2915,25 @@ class AgentDatabase:
                           .group_by(TokenUsage.model, TokenUsage.multiplier).all())
             month_cost, month_billed, month_calls = _agg(month_rows)
             total_cost, total_billed, total_calls = _agg(total_rows)
-            return {"month_cost": month_cost, "month_calls": month_calls,
-                    "total_cost": total_cost, "total_calls": total_calls,
+
+            # 0037：脚本调用售价并入 billed 与 calls（月/累计同口径）
+            def _script_agg(since_sql):
+                q = sess.query(_func.sum(ScriptCall.price),
+                               _func.count(ScriptCall.id)).filter(
+                    ScriptCall.user_id == user_id)
+                if since_sql is not None:
+                    q = q.filter(ScriptCall.create_time >= since_sql)
+                row = q.first()
+                return (float(row[0] or 0), int(row[1] or 0))
+
+            s_month_billed, s_month_calls = _script_agg(
+                _text("DATE_SUB(CURDATE(), INTERVAL 29 DAY)"))
+            s_total_billed, s_total_calls = _script_agg(None)
+            month_billed = round(month_billed + s_month_billed, 6)
+            total_billed = round(total_billed + s_total_billed, 6)
+
+            return {"month_cost": month_cost, "month_calls": month_calls + s_month_calls,
+                    "total_cost": total_cost, "total_calls": total_calls + s_total_calls,
                     "billed_month": month_billed, "billed_total": total_billed}
         finally:
             sess.close()

@@ -389,6 +389,41 @@ async def get_agent_models(request: Request):
     return {"agent_models": dict(AGENT_MODEL_MAP)}
 
 
+# ===================== 分析技能包计费（0037，2026-11-19 盈利第一批） =====================
+
+
+class BillingUpdate(BaseModel):
+    enabled: bool = True
+    free_quota: int = 2
+    price: float = 9.9
+
+
+@router.get("/billing")
+async def get_billing(request: Request):
+    """分析技能包计费配置（当前生效值）"""
+    require_admin(request)
+    from config.settings import SCRIPT_BILLING
+    return {"billing": dict(SCRIPT_BILLING)}
+
+
+@router.put("/billing")
+async def update_billing(req: BillingUpdate, request: Request):
+    """更新计费配置：写 models.json _billing + 热更新（无需重启）"""
+    require_admin(request)
+    if req.free_quota < 0 or req.free_quota > 1000:
+        raise HTTPException(status_code=400, detail="免费次数须在 0-1000 之间")
+    if req.price < 0 or req.price > 10000:
+        raise HTTPException(status_code=400, detail="单价须在 0-10000 之间")
+    data = _read_models_file()
+    data["_billing"] = {"enabled": bool(req.enabled),
+                        "free_quota": int(req.free_quota),
+                        "price": round(float(req.price), 2)}
+    _write_models_file(data)
+    from config.settings import reload_script_billing
+    reload_script_billing()
+    return {"ok": True}
+
+
 @router.put("/agent-models")
 async def update_agent_models(req: AgentModelsUpdate, request: Request):
     """更新 Agent 模型分配：写 models.json _agent_models + 热更新（无需重启）"""

@@ -166,7 +166,7 @@ export default function UserPage({ user, onLogout }: { user: any; onLogout: () =
           <div style={{ ...C.row, flexWrap: 'wrap', gap: 10 }}>
             <div style={{ flex: 1, minWidth: 120 }}>
               <div style={C.label}>显示名称</div>
-              <div style={C.hint}>对话中显示的名称（随时可改）</div>
+              <div style={C.hint}>对话中显示的名称</div>
             </div>
             {/* 窄屏换行防横向溢出遮挡（2026-11-19 用户实测「功能有遮挡」）：
                 输入框 flex:1 自适应，保存按钮固定不动 */}
@@ -182,7 +182,7 @@ export default function UserPage({ user, onLogout }: { user: any; onLogout: () =
           <div style={C.row}>
             <div>
               <div style={C.label}>本机 Agent</div>
-              <div style={C.hint}>旧命令 --agent-id 已淘汰——安装请到「Agent 页」顶部下载安装包并粘贴安装码（自动绑定本账号）；终端（开发者）用 <code style={{ fontSize: 11 }}>yuan --install &lt;安装码&gt;</code></div>
+              <div style={C.hint}>安装请到「Agent 页」下载并粘贴安装码；开发者见终端指南</div>
             </div>
           </div>
         </div>

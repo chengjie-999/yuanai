@@ -59,7 +59,7 @@ export default function PwaInstallCard() {
             2. 在菜单中选择<b>「添加到主屏幕」</b><br />
             3. 点右上角「添加」——完成。从桌面图标打开即为全屏 App。
           </div>
-          <div style={{ ...muted, marginTop: 6 }}>iOS 系统没有「一键安装」接口，走系统分享引导即可。</div>
+
         </div>
       ) : (
         <div style={{ padding: '14px 20px' }}>

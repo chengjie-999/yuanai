@@ -119,7 +119,7 @@ export default function DashboardTab({ isAdmin }: { isAdmin: boolean }) {
         <Card style={{ marginBottom: 24, padding: '20px 24px' }}>
           <h3 style={{ fontSize: 14, fontWeight: 600, margin: '0 0 4px', color: 'var(--text-primary)' }}>账号监控</h3>
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 16 }}>
-            注册 / 冻结 / 登录审计（0036 起登录尝试落库，锁定与冻结触发可见可查）
+            注册 · 冻结 · 登录
           </div>
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 16 }}>
             <div>

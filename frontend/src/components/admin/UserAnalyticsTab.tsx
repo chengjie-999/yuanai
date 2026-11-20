@@ -96,7 +96,7 @@ export default function UserAnalyticsTab() {
         <Card style={{ marginBottom: 24, padding: '20px 24px' }}>
           <h3 style={{ fontSize: 14, fontWeight: 600, margin: '0 0 4px', color: 'var(--text-primary)' }}>PV / UV 趋势（近{days}天）</h3>
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 12 }}>
-            PV 左轴 · UV 右轴（独立纵坐标——UV 量级远小于 PV，同轴会被挤压成直线）
+            PV 左轴 · UV 右轴
           </div>
           <ResponsiveContainer width="100%" height={180}>
             <AreaChart data={trend} margin={{ top: 4, right: -12, left: -20, bottom: 0 }}>
@@ -122,7 +122,7 @@ export default function UserAnalyticsTab() {
       <Card style={{ marginBottom: 24, padding: '20px 24px' }}>
         <h3 style={{ fontSize: 14, fontWeight: 600, margin: '0 0 4px', color: 'var(--text-primary)' }}>角色分布</h3>
         <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 12 }}>
-          统计口径：admin 不参与用户维度统计；PV/UV 为站点 IP 流量口径（保持全量）
+          admin 不参与统计
         </div>
         <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
           {(Object.entries((data?.overview?.roles?.total) || {}) as [string, number][]).map(([role, n]) => (

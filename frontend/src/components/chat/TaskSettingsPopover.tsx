@@ -104,9 +104,7 @@ export default function TaskSettingsPopover({ anchorRef, entMode, flashTip, onIn
           关闭
         </button>
       </div>
-      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
-        一般不用管——直接说需求即可，平台会自动路由
-      </div>
+
 
       <div style={{ ...row, flexWrap: 'wrap' }}>
         <div>
@@ -142,7 +140,7 @@ export default function TaskSettingsPopover({ anchorRef, entMode, flashTip, onIn
         <div style={label}>数据集引用</div>
         {dsList.length === 0 ? (
           <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-            暂无数据集——用输入区回形针上传（csv/xlsx），或到「数据集」页管理
+            暂无数据集（输入区回形针可上传）
           </div>
         ) : (
           <div style={{ maxHeight: 132, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>

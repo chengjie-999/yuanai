@@ -301,16 +301,24 @@ def reload_agent_models() -> None:
         "PLANET_ARTICLE_MODEL", "planet_article", "deepseek-flash")
 
 
-# ==================== 分析技能包计费（0037，2026-11-19 盈利第一批） ====================
+# ==================== 分析技能包计费（0037，2026-11-19 盈利第一批；订阅档 0039） ====================
 # 存储：models.json `_billing` 键（GET/PUT /admin/billing 热更新
 # reload_script_billing；env 兜底 SCRIPT_BILLING_*）。原则：免费额度
 # 「刚好不够用」、按次定价、绝不给无限量。
-_DEFAULT_SCRIPT_BILLING = {"enabled": True, "free_quota": 2, "price": 9.9}
+# 订阅档（0039，方案 plans/monetization-2026-11.md 第二步「订阅+用量混合」）：
+# active 订阅优先消耗额度（included_calls 内免费），超额/过期回落按次。
+_DEFAULT_SUBSCRIPTION_TIERS = [
+    {"key": "pro_month", "name": "专业月卡", "price": 29, "included_calls": 60, "duration_days": 30},
+    {"key": "biz_month", "name": "企业月卡", "price": 199, "included_calls": 600, "duration_days": 30},
+]
+_DEFAULT_SCRIPT_BILLING = {"enabled": True, "free_quota": 2, "price": 9.9,
+                           "subscriptions": _DEFAULT_SUBSCRIPTION_TIERS}
 
 
 def _load_script_billing() -> dict:
-    """env 优先 → models.json _billing → 默认（enabled/free_quota/price）"""
+    """env 优先 → models.json _billing → 默认（enabled/free_quota/price/subscriptions）"""
     result = dict(_DEFAULT_SCRIPT_BILLING)
+    result["subscriptions"] = [dict(t) for t in _DEFAULT_SUBSCRIPTION_TIERS]
     try:
         result["enabled"] = os.getenv("SCRIPT_BILLING_ENABLED", "1") == "1"
         result["free_quota"] = int(os.getenv("SCRIPT_FREE_QUOTA", result["free_quota"]))
@@ -332,6 +340,19 @@ def _load_script_billing() -> dict:
                         result["free_quota"] = int(custom["free_quota"])
                     if "price" in custom:
                         result["price"] = float(custom["price"])
+                    if "subscriptions" in custom:
+                        tiers = []
+                        for t in custom["subscriptions"]:
+                            if isinstance(t, dict) and t.get("key"):
+                                tiers.append({
+                                    "key": str(t["key"])[:32],
+                                    "name": str(t.get("name", t["key"]))[:64],
+                                    "price": round(float(t.get("price", 0)), 2),
+                                    "included_calls": int(t.get("included_calls", 0)),
+                                    "duration_days": int(t.get("duration_days", 30)),
+                                })
+                        if tiers:
+                            result["subscriptions"] = tiers
     except Exception:
         pass
     return result
@@ -344,6 +365,14 @@ def reload_script_billing() -> None:
     """后台计费配置改动后热更新（原地替换，引用方取模块属性即时生效）"""
     SCRIPT_BILLING.clear()
     SCRIPT_BILLING.update(_load_script_billing())
+
+
+def subscription_tiers() -> list:
+    """订阅档位清单（热配置实时读；异常回落默认档）"""
+    tiers = SCRIPT_BILLING.get("subscriptions")
+    if not isinstance(tiers, list) or not tiers:
+        return [dict(t) for t in _DEFAULT_SUBSCRIPTION_TIERS]
+    return [dict(t) for t in tiers]
 
 # ===================== 记忆机制（短期工作记忆 / 长期条目化记忆） =====================
 # 决策：最近 N 条原样保留；超出部分豆包 lite 后台异步折叠成条目化事实存 users.memory；

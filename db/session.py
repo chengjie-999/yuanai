@@ -218,6 +218,35 @@ class CandidateNote(Base):
     create_time = Column(TIMESTAMP, server_default=func.now())
 
 
+class UserSubscription(Base):
+    """用户订阅（0039，2026-11-21「订阅档」；方案 plans/monetization-2026-11.md
+    第二步：订阅 + 用量混合）——active 且未过期时脚本调用优先消耗订阅额度；
+    续费/换档 = expire_time 顺延 + included_calls 累加；过期回落按次扣费。"""
+    __tablename__ = 'user_subscriptions'
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    plan_key = Column(String(32), nullable=False, server_default="")
+    plan_name = Column(String(64), nullable=False, server_default="")
+    price_paid = Column(Numeric(8, 2), nullable=False, server_default=text("0"))
+    included_calls = Column(Integer, nullable=False, server_default=text("0"))
+    calls_used = Column(Integer, nullable=False, server_default=text("0"))
+    start_time = Column(TIMESTAMP, server_default=func.now())
+    expire_time = Column(TIMESTAMP, nullable=True, index=True)
+    status = Column(String(16), nullable=False, server_default="active")
+
+
+class SubscriptionPurchase(Base):
+    """订阅购买账单（0039）：订阅费进 billed 口径（余额=收款−billed，
+    不记账订阅费就扣不动余额）——query_user_cost 并入此表。"""
+    __tablename__ = 'subscription_purchases'
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    plan_key = Column(String(32), nullable=False, server_default="")
+    plan_name = Column(String(64), nullable=False, server_default="")
+    price = Column(Numeric(8, 2), nullable=False, server_default=text("0"))
+    create_time = Column(TIMESTAMP, server_default=func.now())
+
+
 class User(Base):
     """用户表"""
     __tablename__ = 'users'
@@ -2893,6 +2922,133 @@ class AgentDatabase:
         finally:
             sess.close()
 
+    # ===================== 订阅档（0039，2026-11-21 盈利第二批） =====================
+
+    def get_active_subscription(self, user_id: int) -> dict:
+        """当前生效订阅（status=active 且未过期；读到过期行顺手惰性标
+        expired——不引入定时器）。无订阅/异常 → None"""
+        sess = self.Session()
+        try:
+            row = (sess.query(UserSubscription)
+                   .filter(UserSubscription.user_id == user_id,
+                           UserSubscription.status == "active")
+                   .order_by(UserSubscription.id.desc()).first())
+            if not row:
+                return None
+            if row.expire_time and row.expire_time < datetime.now():
+                row.status = "expired"
+                sess.commit()
+                return None
+            return {"id": row.id, "plan_key": row.plan_key, "plan_name": row.plan_name,
+                    "price_paid": float(row.price_paid or 0),
+                    "included_calls": int(row.included_calls or 0),
+                    "calls_used": int(row.calls_used or 0),
+                    "start_time": row.start_time, "expire_time": row.expire_time}
+        except Exception:
+            return None
+        finally:
+            sess.close()
+
+    def consume_subscription_call(self, user_id: int) -> dict:
+        """消耗一次订阅额度（CAS 原子：UPDATE ... WHERE 条件 + rowcount==1
+        判定，与计划执行器认领同款防并发超卖）。成功返回剩余额度，
+        无有效订阅/额度耗尽 → None。"""
+        sess = self.Session()
+        try:
+            rows = sess.query(UserSubscription).filter(
+                UserSubscription.user_id == user_id,
+                UserSubscription.status == "active",
+                UserSubscription.expire_time >= datetime.now(),
+                UserSubscription.calls_used < UserSubscription.included_calls,
+            ).update(
+                {UserSubscription.calls_used: UserSubscription.calls_used + 1},
+                synchronize_session=False)
+            sess.commit()
+            if rows < 1:
+                return None
+            sub = sess.query(UserSubscription).filter(
+                UserSubscription.user_id == user_id,
+                UserSubscription.status == "active",
+                UserSubscription.expire_time >= datetime.now(),
+            ).order_by(UserSubscription.id.desc()).first()
+            if not sub:
+                return None
+            return {"included": int(sub.included_calls or 0),
+                    "used": int(sub.calls_used or 0),
+                    "remaining": max(0, int(sub.included_calls or 0) - int(sub.calls_used or 0)),
+                    "expire_time": sub.expire_time}
+        except Exception:
+            try:
+                sess.rollback()
+            except Exception:
+                pass
+            return None
+        finally:
+            sess.close()
+
+    def purchase_subscription(self, user_id: int, plan: dict, duration_days: int) -> dict:
+        """购买/续费订阅：落购买账单（billed 口径）+ 订阅行 upsert——已有
+        active 订阅（同档或换档）→ 到期时间顺延 + 额度累加；否则新建。
+        返回购买后的订阅状态。"""
+        sess = self.Session()
+        try:
+            sess.add(SubscriptionPurchase(
+                user_id=user_id, plan_key=str(plan.get("key", ""))[:32],
+                plan_name=str(plan.get("name", ""))[:64],
+                price=round(float(plan.get("price", 0)), 2)))
+            sub = sess.query(UserSubscription).filter(
+                UserSubscription.user_id == user_id,
+                UserSubscription.status == "active",
+                UserSubscription.expire_time >= datetime.now(),
+            ).order_by(UserSubscription.id.desc()).first()
+            now = datetime.now()
+            new_expire = now + timedelta(days=int(duration_days or 30))
+            if sub:
+                if sub.expire_time and sub.expire_time > now:
+                    new_expire = sub.expire_time + timedelta(days=int(duration_days or 30))
+                sub.plan_key = str(plan.get("key", ""))[:32]
+                sub.plan_name = str(plan.get("name", ""))[:64]
+                sub.included_calls = int(sub.included_calls or 0) + int(plan.get("included_calls", 0))
+                sub.price_paid = round(float(sub.price_paid or 0) + float(plan.get("price", 0)), 2)
+                sub.expire_time = new_expire
+            else:
+                sub = UserSubscription(
+                    user_id=user_id, plan_key=str(plan.get("key", ""))[:32],
+                    plan_name=str(plan.get("name", ""))[:64],
+                    price_paid=round(float(plan.get("price", 0)), 2),
+                    included_calls=int(plan.get("included_calls", 0)),
+                    calls_used=0, start_time=now, expire_time=new_expire)
+                sess.add(sub)
+            sess.commit()
+            return {"plan_key": sub.plan_key, "plan_name": sub.plan_name,
+                    "price_paid": float(sub.price_paid or 0),
+                    "included_calls": int(sub.included_calls or 0),
+                    "calls_used": int(sub.calls_used or 0),
+                    "expire_time": sub.expire_time}
+        except Exception:
+            try:
+                sess.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            sess.close()
+
+    def list_subscription_purchases(self, user_id: int, limit: int = 20) -> list:
+        """订阅购买记录（用户侧展示；新在前）"""
+        sess = self.Session()
+        try:
+            rows = (sess.query(SubscriptionPurchase)
+                    .filter(SubscriptionPurchase.user_id == user_id)
+                    .order_by(SubscriptionPurchase.id.desc()).limit(limit).all())
+            return [{"id": r.id, "plan_key": r.plan_key, "plan_name": r.plan_name,
+                     "price": float(r.price or 0), "create_time": r.create_time}
+                    for r in rows]
+        except Exception:
+            return []
+        finally:
+            sess.close()
+
     # ===================== 对话沉淀候选区（0038，T6-P1） =====================
 
     def add_candidate_note(self, user_id: int, session_id: str, title: str,
@@ -3044,6 +3200,18 @@ class AgentDatabase:
             s_total_billed, s_total_calls = _script_agg(None)
             month_billed = round(month_billed + s_month_billed, 6)
             total_billed = round(total_billed + s_total_billed, 6)
+
+            # 0039：订阅费并入 billed（余额=收款−billed，订阅费不记账则扣不动余额）
+            def _sub_agg(since_sql):
+                q = sess.query(_func.sum(SubscriptionPurchase.price)).filter(
+                    SubscriptionPurchase.user_id == user_id)
+                if since_sql is not None:
+                    q = q.filter(SubscriptionPurchase.create_time >= since_sql)
+                return float(q.scalar() or 0)
+
+            month_billed = round(month_billed + _sub_agg(
+                _text("DATE_SUB(CURDATE(), INTERVAL 29 DAY)")), 6)
+            total_billed = round(total_billed + _sub_agg(None), 6)
 
             return {"month_cost": month_cost, "month_calls": month_calls + s_month_calls,
                     "total_cost": total_cost, "total_calls": total_calls + s_total_calls,

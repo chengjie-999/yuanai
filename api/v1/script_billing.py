@@ -1,9 +1,11 @@
-"""分析技能包计费（0037，2026-11-19 盈利第一批）。
+"""分析技能包计费（0037，2026-11-19 盈利第一批；订阅档 0039，2026-11-21）。
 
 规则（settings.SCRIPT_BILLING 热配置）：
 - enabled=False → 全量放行（免费期/回滚开关）
+- 订阅优先（0039）：active 订阅额度内（included_calls）→ 免费消耗（CAS
+  原子递增，记账 price=0，source=subscription）——订阅期内不动免费额度
 - 免费额度内（累计 free_quota 次，Redis INCR 计数）→ 放行 + 记账 price=0
-- 额度用尽 → 余额（收款 − 系数成本，与欠费口径同源）≥ 单价 → 扣费放行 + 记账
+- 额度用尽 → 余额（收款 − billed，与欠费口径同源；订阅费并入 billed）≥ 单价 → 扣费放行 + 记账
 - 余额不足 → 拒绝（人话 reason，Agent 侧转述给模型引导充值）
 原则：免费额度「刚好不够用」、绝不给无限量、失败不影响链路（Redis 异常放行）。
 """
@@ -34,15 +36,25 @@ def _user_balance(db, uid: int) -> float:
 def check_script_access(uid: int, script_name: str = "") -> dict:
     """脚本执行前的额度/计费检查（记账在本函数内完成——调用方拿到
     allowed=True 即已扣费/扣额度）。返回字段：
-    {allowed, reason, enabled, free_quota, free_used, price, balance}"""
+    {allowed, reason, enabled, free_quota, free_used, price, balance,
+     source: subscription|free|pay|open, subscription}"""
     from db.session import get_db
 
     db = get_db()
     cfg = _billing_cfg()
     base = {"enabled": cfg["enabled"], "free_quota": cfg["free_quota"],
-            "price": cfg["price"], "free_used": 0, "balance": 0.0, "reason": ""}
+            "price": cfg["price"], "free_used": 0, "balance": 0.0,
+            "reason": "", "source": "open", "subscription": None}
     if not cfg["enabled"]:
         base["allowed"] = True
+        return base
+
+    # 0039 订阅优先：active 订阅额度内免费消耗（CAS 防并发超卖）；
+    # 订阅期内不动免费额度——过期/超额自然回落下层
+    sub = db.consume_subscription_call(uid)
+    if sub:
+        db.record_script_call(uid, script_name, 0.0)
+        base.update(allowed=True, source="subscription", subscription=sub)
         return base
 
     # 免费额度：Redis INCR 原子消耗（Redis 异常 → 放行，计费护栏不炸链路）
@@ -54,11 +66,12 @@ def check_script_access(uid: int, script_name: str = "") -> dict:
     except Exception:
         base["allowed"] = True
         base["reason"] = "redis_unavailable_fail_open"
+        base["source"] = "open"
         return base
 
     if free_used <= cfg["free_quota"]:
         db.record_script_call(uid, script_name, 0.0)  # 免费调用也记账（后台可看用量）
-        base.update(allowed=True, free_used=free_used)
+        base.update(allowed=True, free_used=free_used, source="free")
         return base
 
     # 超额度：回退这次免费计数（不消耗），走付费
@@ -71,7 +84,8 @@ def check_script_access(uid: int, script_name: str = "") -> dict:
     base.update(free_used=cfg["free_quota"], balance=balance)
     if balance >= cfg["price"]:
         db.record_script_call(uid, script_name, cfg["price"])
-        base.update(allowed=True, balance=round(balance - cfg["price"], 2))
+        base.update(allowed=True, balance=round(balance - cfg["price"], 2),
+                    source="pay")
         return base
-    base.update(allowed=False, reason="insufficient")
+    base.update(allowed=False, reason="insufficient", source="pay")
     return base

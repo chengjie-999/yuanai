@@ -24,6 +24,7 @@ from api.v1.agent.llm_proxy import router as llm_proxy_router
 from api.v1.agent_docs import router as agent_docs_router  # T22 智能体面（2026-11-20）
 from api.v1.chat.share import router as share_router
 from api.v1.payments import router as payments_router
+from api.v1.subscriptions import router as subscriptions_router  # 0039 订阅档（2026-11-21）
 from api.v1.analysis.rfm import router as rfm_router
 from api.v1.monitor.router import router as monitor_router
 from api.v1.medical.router import router as medical_router
@@ -95,6 +96,7 @@ app.include_router(plan_sync_router, tags=["agent-plan"])
 app.include_router(llm_proxy_router, tags=["agent-llm"])  # T5：用户 Agent LLM 云端代理
 app.include_router(share_router, tags=["share"])  # V1-4 会话分享（公开 GET /share）
 app.include_router(payments_router, tags=["payments"])  # 盈利 MVP 充值链路
+app.include_router(subscriptions_router, tags=["subscriptions"])  # 0039 订阅档（2026-11-21）
 app.include_router(agent_docs_router)  # T22：网站智能体面 /agents/{name}.md（2026-11-20）
 
 app.middleware("http")(rate_limit_middleware)  # 先限流

@@ -177,6 +177,49 @@ export default function SettingsTab() {
     setTestSending(false)
   }
 
+  // ============ 分析技能包计费卡（0037 按次 + 0039 订阅档，2026-11-21） ============
+  const [billing, setBilling] = useState<any>(null)
+  const [billingMsg, setBillingMsg] = useState('')
+  const [billingSaving, setBillingSaving] = useState(false)
+  const [subRows, setSubRows] = useState<any[]>([])
+
+  const loadBilling = () => {
+    fetch(`${API_BASE}/admin/billing`, { headers: headers() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.billing) {
+          setBilling(d.billing)
+          setSubRows((d.billing.subscriptions || []).map((t: any, i: number) => ({ ...t, _i: i })))
+        }
+      })
+      .catch(() => {})
+  }
+  useEffect(() => { loadBilling() }, [])
+
+  const saveBilling = async () => {
+    setBillingSaving(true)
+    setBillingMsg('')
+    try {
+      const res = await fetch(`${API_BASE}/admin/billing`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json', ...headers() },
+        body: JSON.stringify({
+          enabled: !!billing?.enabled,
+          free_quota: Number(billing?.free_quota ?? 2),
+          price: Number(billing?.price ?? 9.9),
+          subscriptions: subRows.map(({ _i, ...t }) => t),
+        }),
+      })
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) { setBillingMsg(d.detail || '保存失败'); return }
+      setBillingMsg('已保存（热生效，无需重启）')
+      loadBilling()
+    } catch { setBillingMsg('保存失败') }
+    finally { setBillingSaving(false) }
+  }
+
+  const setSubRow = (i: number, k: string, v: any) =>
+    setSubRows((p) => p.map((r, j) => (j === i ? { ...r, [k]: v } : r)))
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* 更新公告（2026-10-31）：发布/列表/删除；部署与 Agent 版本更新会自动发布 */}
@@ -244,6 +287,73 @@ export default function SettingsTab() {
             onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
             style={{ width: 100, height: 100, borderRadius: 8, border: '1px solid var(--border)', background: '#fff' }} />
           <span style={{ fontSize: 12, color: testMsg.includes('失败') ? 'var(--danger)' : 'var(--success)' }}>{testMsg}</span>
+        </div>
+      </Card>
+
+      {/* 分析技能包计费卡（0037 按次 + 0039 订阅档）：热配置零重启；
+          订阅档=用户充值页可购（扣余额），active 订阅优先消耗额度 */}
+      <Card>
+        <CardHeader title="分析技能包计费" />
+        <div style={row}>
+          <div style={label}>计费开关</div>
+          <Toggle checked={!!billing?.enabled} onChange={(v) => setBilling((p: any) => ({ ...p, enabled: v }))} />
+        </div>
+        <div style={row}>
+          <div style={label}>免费次数</div>
+          <input type="number" min={0} max={1000} value={billing?.free_quota ?? 2}
+            onChange={(e) => setBilling((p: any) => ({ ...p, free_quota: e.target.value }))}
+            style={{ ...input, width: 90 }} />
+          <div style={hint}>每用户累计免费调用脚本次数（0-1000）</div>
+        </div>
+        <div style={row}>
+          <div style={label}>单次价格</div>
+          <input type="number" min={0} max={10000} step={0.1} value={billing?.price ?? 9.9}
+            onChange={(e) => setBilling((p: any) => ({ ...p, price: e.target.value }))}
+            style={{ ...input, width: 90 }} />
+          <div style={hint}>¥ 元/次（免费额度用尽后按次扣余额）</div>
+        </div>
+
+        <div style={{ ...row, flexDirection: 'column', alignItems: 'stretch' }}>
+          <div style={{ ...label, marginBottom: 8 }}>订阅档位</div>
+          {subRows.map((t, i) => (
+            <div key={i} style={{ display: 'flex', gap: 6, marginBottom: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input value={t.key} placeholder="key" maxLength={32}
+                onChange={(e) => setSubRow(i, 'key', e.target.value)}
+                style={{ ...input, width: 90, fontFamily: 'monospace' }} />
+              <input value={t.name} placeholder="名称" maxLength={64}
+                onChange={(e) => setSubRow(i, 'name', e.target.value)}
+                style={{ ...input, width: 90 }} />
+              <input type="number" min={0} step={0.1} value={t.price}
+                onChange={(e) => setSubRow(i, 'price', e.target.value)}
+                title="价格（元/期）" className="yuan-tip" data-tip="价格（元）" style={{ ...input, width: 64 }} />
+              <input type="number" min={1} value={t.included_calls}
+                onChange={(e) => setSubRow(i, 'included_calls', e.target.value)}
+                title="期内包含次数" className="yuan-tip" data-tip="期内包含次数" style={{ ...input, width: 64 }} />
+              <input type="number" min={1} value={t.duration_days}
+                onChange={(e) => setSubRow(i, 'duration_days', e.target.value)}
+                title="时长（天）" className="yuan-tip" data-tip="时长（天）" style={{ ...input, width: 60 }} />
+              <button onClick={() => setSubRows((p) => p.filter((_, j) => j !== i))}
+                title="删除此档" className="yuan-tip" data-tip="删除此档" aria-label="删除此档"
+                style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'none', color: 'var(--danger)', cursor: 'pointer', fontSize: 12 }}>
+                删除
+              </button>
+            </div>
+          ))}
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <button onClick={() => setSubRows((p) => [...p, { key: '', name: '', price: 29, included_calls: 60, duration_days: 30 }])}
+              style={{ padding: '6px 12px', borderRadius: 6, border: '1px solid var(--border)', background: 'none', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 12 }}>
+              添加档位
+            </button>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>用户充值页可购（扣余额）；续费=到期顺延+额度累加</span>
+          </div>
+        </div>
+
+        <div style={{ padding: '14px 20px', display: 'flex', gap: 10, alignItems: 'center' }}>
+          <button onClick={saveBilling} disabled={billingSaving}
+            style={{ padding: '8px 18px', borderRadius: 6, border: 'none', background: 'var(--accent)', color: '#fff', cursor: 'pointer', fontSize: 13, opacity: billingSaving ? 0.6 : 1 }}>
+            保存计费配置
+          </button>
+          <span style={{ fontSize: 12, color: billingMsg.includes('失败') ? 'var(--danger)' : 'var(--success)' }}>{billingMsg}</span>
         </div>
       </Card>
 

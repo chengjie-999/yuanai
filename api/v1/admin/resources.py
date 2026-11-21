@@ -389,13 +389,51 @@ async def get_agent_models(request: Request):
     return {"agent_models": dict(AGENT_MODEL_MAP)}
 
 
-# ===================== 分析技能包计费（0037，2026-11-19 盈利第一批） =====================
+# ===================== 分析技能包计费（0037，2026-11-19 盈利第一批；订阅档 0039） =====================
+
+
+class SubscriptionTierIn(BaseModel):
+    key: str = ""
+    name: str = ""
+    price: float = 0
+    included_calls: int = 0
+    duration_days: int = 30
 
 
 class BillingUpdate(BaseModel):
     enabled: bool = True
     free_quota: int = 2
     price: float = 9.9
+    subscriptions: list = None  # 0039：订阅档位清单（None=不动）
+
+
+def _validate_subscriptions(subs) -> list:
+    """档位清单校验（fail-closed：任何一档不合法整单拒绝）"""
+    if not isinstance(subs, list) or not subs:
+        raise HTTPException(status_code=400, detail="订阅档位不能为空")
+    if len(subs) > 10:
+        raise HTTPException(status_code=400, detail="订阅档位最多 10 档")
+    keys, tiers = set(), []
+    for t in subs:
+        if not isinstance(t, dict) or not str(t.get("key", "")).strip():
+            raise HTTPException(status_code=400, detail="档位 key 必填")
+        key = str(t["key"]).strip()[:32]
+        if key in keys:
+            raise HTTPException(status_code=400, detail=f"档位 key 重复：{key}")
+        keys.add(key)
+        price = float(t.get("price", 0))
+        calls = int(t.get("included_calls", 0))
+        days = int(t.get("duration_days", 30))
+        if price <= 0 or price > 100000:
+            raise HTTPException(status_code=400, detail=f"档位 {key} 价格须在 0-100000 之间")
+        if calls <= 0 or calls > 100000:
+            raise HTTPException(status_code=400, detail=f"档位 {key} 包含次数须在 1-100000 之间")
+        if days <= 0 or days > 3650:
+            raise HTTPException(status_code=400, detail=f"档位 {key} 时长须在 1-3650 天之间")
+        tiers.append({"key": key, "name": str(t.get("name", key))[:64],
+                      "price": round(price, 2), "included_calls": calls,
+                      "duration_days": days})
+    return tiers
 
 
 @router.get("/billing")
@@ -415,9 +453,14 @@ async def update_billing(req: BillingUpdate, request: Request):
     if req.price < 0 or req.price > 10000:
         raise HTTPException(status_code=400, detail="单价须在 0-10000 之间")
     data = _read_models_file()
-    data["_billing"] = {"enabled": bool(req.enabled),
-                        "free_quota": int(req.free_quota),
-                        "price": round(float(req.price), 2)}
+    billing = {"enabled": bool(req.enabled),
+               "free_quota": int(req.free_quota),
+               "price": round(float(req.price), 2)}
+    if req.subscriptions is not None:
+        billing["subscriptions"] = _validate_subscriptions(req.subscriptions)
+    elif isinstance(data.get("_billing", {}).get("subscriptions"), list):
+        billing["subscriptions"] = data["_billing"]["subscriptions"]
+    data["_billing"] = billing
     _write_models_file(data)
     from config.settings import reload_script_billing
     reload_script_billing()

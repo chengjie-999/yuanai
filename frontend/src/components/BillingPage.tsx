@@ -96,7 +96,7 @@ export default function BillingPage() {
                 <div style={{ flex: 1 }}>
                   <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>{t.name}</div>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3 }}>
-                    {t.included_calls} 次脚本调用 · {t.duration_days} 天{active && `（续费顺延+额度累加）`}
+                    {t.included_calls} 次脚本调用 · {t.duration_days} 天
                   </div>
                 </div>
                 <div style={{ fontSize: 16, fontWeight: 800, color: 'var(--accent)' }}>¥{t.price}</div>

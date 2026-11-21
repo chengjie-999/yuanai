@@ -1606,12 +1606,9 @@ ${full}
           }}>
             <SparklesIcon size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             <span onClick={() => handleOpenPanel('/chat/planet')} className="yuan-tip"
-              data-tip="打开知识星球候选区" aria-label="打开知识星球候选区"
+              data-tip="AI 生成的候选笔记待确认——采纳后进入知识星球" aria-label="打开知识星球候选区"
               style={{ cursor: 'pointer', color: 'var(--accent)', whiteSpace: 'nowrap' }}>
               已生成 {candHint} 条候选笔记
-            </span>
-            <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              对话沉淀待你确认——采纳后进入知识星球
             </span>
           </div>
         )}

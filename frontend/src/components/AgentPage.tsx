@@ -172,8 +172,7 @@ function AgentDownloadCard() {
             都能通过 MCP 调用本机的小元AI 智能体 */}
         <div style={{ marginTop: 4, fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
           进阶玩法：装了 <b>Claude Code</b> 或 <b>dsh（DeepSeek Harness）</b> 终端的用户，
-          可以把小元AI 本地智能体接进自己的终端——发现与调用分析/采集脚本、跨系统执行。
-          接入指引见{' '}
+          可把小元AI 本地智能体接进自己的终端。接入指引见{' '}
           <a href="/api-docs?d=doc-terminal-guide" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>
             说明书「CC 终端 / dsh」两节
           </a>。

@@ -314,7 +314,8 @@ export default function SettingsTab() {
         </div>
 
         <div style={{ ...row, flexDirection: 'column', alignItems: 'stretch' }}>
-          <div style={{ ...label, marginBottom: 8 }}>订阅档位</div>
+          <div style={{ ...label, marginBottom: 8 }} className="yuan-tip"
+            data-tip="用户充值页可购（扣余额）；续费=到期顺延+额度累加">订阅档位</div>
           {subRows.map((t, i) => (
             <div key={i} style={{ display: 'flex', gap: 6, marginBottom: 6, flexWrap: 'wrap', alignItems: 'center' }}>
               <input value={t.key} placeholder="key" maxLength={32}
@@ -344,7 +345,6 @@ export default function SettingsTab() {
               style={{ padding: '6px 12px', borderRadius: 6, border: '1px solid var(--border)', background: 'none', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 12 }}>
               添加档位
             </button>
-            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>用户充值页可购（扣余额）；续费=到期顺延+额度累加</span>
           </div>
         </div>
 

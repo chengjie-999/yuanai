@@ -97,7 +97,7 @@ export default function RechargePanel({ onSubmitted }: { onSubmitted?: (order: a
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* 充值卡 */}
       <div style={C.card}>
-        <div style={C.title}>充值 <span style={C.sub}>— 微信/支付宝扫码转账，管理员确认后到账</span></div>
+        <div style={C.title}>充值 <span style={C.sub}>— 扫码转账，管理员确认后到账</span></div>
         <div style={{ padding: '16px 20px' }}>
           {phase === 'pick' && (
             <>
@@ -131,7 +131,6 @@ export default function RechargePanel({ onSubmitted }: { onSubmitted?: (order: a
                     style={{ width: 200, maxWidth: '100%', height: 200, objectFit: 'contain',
                       borderRadius: 10, border: '1px solid var(--border)', background: '#fff',
                       cursor: 'zoom-in' }} />
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>点击收款码可放大</div>
                 </div>
               ) : (
                 <div style={{ fontSize: 12.5, color: 'var(--warning)', textAlign: 'center', padding: '12px' }}>
@@ -161,8 +160,7 @@ export default function RechargePanel({ onSubmitted }: { onSubmitted?: (order: a
                 <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 999, color: 'var(--warning)', background: 'var(--bg-tertiary)' }}>待确认</span>
               </div>
               <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.8 }}>
-                已提交并通知管理员对账，确认后额度自动到账（通常几分钟内）。
-                期间可取消订单（会告知管理员）；管理员确认后交易达成，不可取消。
+                已通知管理员对账，确认后到账；期间可取消。
               </div>
               <button onClick={() => cancelOrder(order.id)}
                 style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid var(--border)', background: 'none', color: 'var(--text-secondary)', fontSize: 13, cursor: 'pointer', alignSelf: 'flex-start' }}>
@@ -177,7 +175,7 @@ export default function RechargePanel({ onSubmitted }: { onSubmitted?: (order: a
 
       {/* 充值记录（可点击查看订单详情） */}
       <div style={C.card}>
-        <div style={C.title}>充值记录 <span style={C.sub}>— 点击可查看订单详情</span></div>
+        <div style={C.title}>充值记录</div>
         {records.length === 0 ? (
           <div style={{ padding: 20, textAlign: 'center', fontSize: 12.5, color: 'var(--text-muted)' }}>暂无记录</div>
         ) : records.map((r) => {

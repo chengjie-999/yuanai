@@ -13,7 +13,9 @@
 - 调用（A2，2026-11-18）：`run_automation`（浏览器自动化 react Agent）/
   `create_plan`/`execute_plan`/`plan_status`（计划闭环）/`get_memory`/
   `remember`（长期记忆）/`retrieve_planet_knowledge`（知识星球）/
-  `cloud_chat`（云端小元AI——与网站同一主对话，桥接云端统筹）
+  `cloud_chat`（云端小元AI——与网站同一主对话，桥接云端统筹）/
+  `project_docs`/`project_todo`（T22 网站双面接口：项目文档与开发待办，
+  单事实源=仓库文件，端点只是渲染面；todo 需绑定管理员）
 - 云端依赖工具（计划/记忆/星球/云端对话）需本机 Agent 设备凭据
   （data/agent_identity.json，双路径判定与 Agent 工具同一咽喉）；
   离线能力（脚本/自动化/发现）无凭据可用
@@ -263,9 +265,60 @@ async def cloud_chat(message: str, session_id: str = "", backend: str = "auto") 
         return f"云端对话失败：{type(e).__name__}: {str(e)[:300]}"
 
 
+async def _fetch_site_doc(name: str) -> str:
+    """从云端站点智能体面拉文档原文（T22，2026-11-20：单事实源=仓库文件，
+    端点只是渲染面）。公开文档不需要凭据；todo 带设备凭据由端点校验（绑定
+    admin 才给）。"""
+    import urllib.error
+    import urllib.request
+
+    ident = _check_identity()
+    server = str(ident.get("server_url") or "http://localhost:8000")
+    server = server.replace("ws://", "http://").replace("wss://", "https://")
+    url = server.rstrip("/") + f"/api/v1/agents/{name}.md"
+    headers = {"X-Agent-Id": str(ident.get("agent_id", "")),
+               "X-Agent-Secret": str(ident.get("agent_secret", ""))}
+
+    def _get() -> str:
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return resp.read().decode("utf-8")
+
+    try:
+        text = await asyncio.to_thread(_get)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403) and name == "todo":
+            return "待办看板需管理员权限：本机 Agent 绑定的账号不是管理员。项目公开文档请用 project_docs 读取。"
+        return f"文档读取失败：HTTP {e.code}（{server}）"
+    except Exception as e:
+        return f"文档读取失败：{type(e).__name__}: {str(e)[:200]}"
+    if len(text) > MAX_OUTPUT:
+        text = text[:MAX_OUTPUT] + "\n...(文档过长已截断)"
+    return text
+
+
+async def project_docs(kind: str = "readme") -> str:
+    """读取小元AI 项目文档（网站智能体面，单事实源=仓库文件，改仓库即改智能体面）。
+    kind: readme=项目说明 / claude=开发规范与经验教训 / terminal-guide=终端指南。"""
+    if kind not in ("readme", "claude", "terminal-guide"):
+        return "kind 仅支持：readme（项目说明）/ claude（开发规范与经验教训）/ terminal-guide（终端指南）"
+    ident = _check_identity()
+    if ident is None:
+        return _identity_hint("项目文档")
+    return await _fetch_site_doc(kind)
+
+
+async def project_todo() -> str:
+    """读取开发待办看板（需本机 Agent 已注册且绑定管理员账号）。"""
+    ident = _check_identity()
+    if ident is None:
+        return _identity_hint("开发待办看板")
+    return await _fetch_site_doc("todo")
+
+
 def build_server() -> MCPServer:
     """组装小元AI 本地 MCP：发现 + 脚本调用 + A2 调用面"""
-    server = MCPServer(name="xiaoyuan", description="小元AI 本地智能体——发现与调用（脚本/自动化/计划/记忆/知识星球/云端对话），跨系统执行")
+    server = MCPServer(name="xiaoyuan", description="小元AI 本地智能体——发现与调用（脚本/自动化/计划/记忆/知识星球/云端对话/项目文档），跨系统执行")
 
     def list_local_agents() -> str:
         """发现本地智能体清单：统筹/自动化/脚本/计划/记忆/知识星球/云端对话/桌宠状态。"""
@@ -286,6 +339,8 @@ def build_server() -> MCPServer:
         lines.append("  - get_memory / remember：用户长期记忆")
         lines.append("  - retrieve_planet_knowledge：个人知识星球检索")
         lines.append("  - cloud_chat：与小元AI 云端对话（与网站同一主对话）")
+        lines.append("  - project_docs：项目文档（readme 项目说明 / claude 规范与教训 / terminal-guide 终端指南）")
+        lines.append("  - project_todo：开发待办看板（需绑定管理员账号）")
         if _check_identity() is None:
             lines.append("  注：本机尚未注册 Agent（上述工具需设备凭据），离线能力不受影响")
         try:
@@ -311,6 +366,8 @@ def build_server() -> MCPServer:
     server.add_tool(remember, description="追加一条用户长期记忆（事实性信息，追加不覆盖）")
     server.add_tool(retrieve_planet_knowledge, description="检索用户个人知识星球（思维导图与线性笔记，只读）。planet 可选限定星球名")
     server.add_tool(cloud_chat, description="与小元AI 云端对话（与网站同一主对话，消息两边同步可见）。session_id 可选指定会话；backend: auto/cloud/local")
+    server.add_tool(project_docs, description="读取小元AI 项目文档（网站智能体面，单事实源=仓库文件）：kind=readme 项目说明 / claude 开发规范与经验教训 / terminal-guide 终端指南。默认 readme")
+    server.add_tool(project_todo, description="读取开发待办看板（需本机 Agent 已注册且绑定管理员账号）")
     return server
 
 

@@ -261,6 +261,16 @@ skills/
 /api/v1/auth/register  注册（返回关闭提示）
 ```
 
+### 智能体面（T22，2026-11-20 立项：给人看 + 给智能体看）
+
+```
+/llms.txt                    智能体索引（llmstxt.org 标准；待办只标注「需凭据」不公开内容）
+/api/v1/agents/readme.md     项目说明（公开，markdown 直链，单事实源=仓库 README.md）
+/api/v1/agents/claude.md     开发规范与经验教训（公开，单事实源=CLAUDE.md）
+/api/v1/agents/terminal-guide.md  终端指南（公开）
+/api/v1/agents/todo.md       开发待办看板（需凭据：admin JWT 或设备凭据绑定管理员）
+```
+
 ---
 
 ## API 概览

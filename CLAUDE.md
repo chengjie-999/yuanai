@@ -24,7 +24,11 @@
 
 ## 本地 MCP（T13 大方向核心，2026-11-15 A1 落地，2026-11-18 A2 落地）
 
-`agent/mcp_server.py`——小元AI 本地 MCP 服务器（mcp SDK 2.x stdio）：CC 终端发现+调用本地智能体。发现=`list_local_agents`（统筹/自动化/脚本清单/桌宠状态/平台能力清单）；调用=`script_*`（10 个工具，签名与参数校验从 ScriptRegistry 动态生成——与统筹 function calling 同一咽喉）+ **A2 调用面 8 工具**（`run_automation` 本机 react Agent / `create_plan`/`execute_plan`/`plan_status` 计划闭环 / `get_memory`/`remember` 长期记忆 / `retrieve_planet_knowledge` 知识星球 / `cloud_chat` 云端小元AI——与网站同一主对话）。云端依赖工具经 `_check_identity` 前置检查（设备凭据），内部复用 Agent 工具同一双路径咽喉；无凭据给注册引导、离线能力不受影响；cloud_chat 审批默认拒绝（fail-closed）。跨系统=脚本子进程/看板产物/桌宠六态联动一个入口。注册：`claude mcp add xiaoyuan -- venv\Scripts\python.exe -m agent.mcp_server`（真机握手 ✔）。A3 挂账：注册分发（CC 安装指引链 DeepSeek 官方集成指南 + 一行注册）；冻结 exe --run-mcp 入口随打包批次。测试 test_mcp_server.py 11 项。
+`agent/mcp_server.py`——小元AI 本地 MCP 服务器（mcp SDK 2.x stdio）：CC 终端发现+调用本地智能体。发现=`list_local_agents`（统筹/自动化/脚本清单/桌宠状态/平台能力清单）；调用=`script_*`（10 个工具，签名与参数校验从 ScriptRegistry 动态生成——与统筹 function calling 同一咽喉）+ **A2 调用面 8 工具**（`run_automation` 本机 react Agent / `create_plan`/`execute_plan`/`plan_status` 计划闭环 / `get_memory`/`remember` 长期记忆 / `retrieve_planet_knowledge` 知识星球 / `cloud_chat` 云端小元AI——与网站同一主对话）+ **T22 双面接口 2 工具**（`project_docs` 项目文档 / `project_todo` 开发待办——CC 一句话拉云端文档/待办，todo 需绑定管理员）。云端依赖工具经 `_check_identity` 前置检查（设备凭据），内部复用 Agent 工具同一双路径咽喉；无凭据给注册引导、离线能力不受影响；cloud_chat 审批默认拒绝（fail-closed）。跨系统=脚本子进程/看板产物/桌宠六态联动一个入口。注册：`claude mcp add xiaoyuan -- venv\Scripts\python.exe -m agent.mcp_server`（真机握手 ✔）。A3 挂账：注册分发（CC 安装指引链 DeepSeek 官方集成指南 + 一行注册）；冻结 exe --run-mcp 入口随打包批次。测试 test_mcp_server.py 15 项。
+
+## 网站双面接口（T22，2026-11-20 用户立项：给人看 + 给智能体看，2026-11-21 落地）
+
+智能体爬虫阅读面（llmstxt.org 标准，AI 爬虫事实标准）：站点根 **`/llms.txt`** 静态索引（frontend/public/，构建随前端部署）→ 链接指 **`/api/v1/agents/{name}.md`** markdown 直链端点（`api/v1/agent_docs.py`——FastAPI 读仓库文件，白名单查表防路径穿越：readme=README.md / claude=CLAUDE.md / terminal-guide=docs/terminal-guide.md 公开无鉴权；**todo=开发待办看板需凭据**：admin JWT 或设备凭据 X-Agent-Id/Secret 绑定管理员，二选一，403 附需什么凭据；白名单外一律 404 不泄露存在性）。middleware PUBLIC_PATHS 已放行 `/api/v1/agents`（端点自鉴权）。MCP 闭环=`project_docs(kind)`/`project_todo()` 两工具直读站点端点（见上节）。**单事实源纪律**：规范/教训/待办的唯一事实源仍是仓库文件——智能体端点只是「读同一份文件的另一个渲染面」，改仓库即改智能体面，不复制不漂移。挂账：todo 增量 diff（初期全量即可）。测试 test_agent_docs.py 8 项。
 
 ## 开发待办看板
 

@@ -28,6 +28,9 @@ def test_build_server_tool_inventory():
                     "plan_status", "get_memory", "remember",
                     "retrieve_planet_knowledge", "cloud_chat"):
             assert key in names
+        # T22 网站双面接口（2026-11-20）
+        for key in ("project_docs", "project_todo"):
+            assert key in names
     asyncio.run(_run())
 
 
@@ -70,11 +73,67 @@ def test_cloud_tools_without_identity_give_hint(monkeypatch):
                            (m.get_memory, {}),
                            (m.remember, {"info": "x"}),
                            (m.retrieve_planet_knowledge, {"query": "q"}),
-                           (m.cloud_chat, {"message": "hi"})):
+                           (m.cloud_chat, {"message": "hi"}),
+                           (m.project_docs, {}),
+                           (m.project_todo, {})):
             out = await fn(**kwargs)
             assert "本机未注册小元AI Agent" in out, out
             assert "本地 Agent 下载" in out
     asyncio.run(_run())
+
+
+def test_project_docs_fetches_from_site(monkeypatch):
+    """project_docs 经站点智能体面拉文档原文（单事实源=仓库文件）"""
+    import urllib.request
+    from yuanai_core.pure import agent_remote
+    monkeypatch.setattr(agent_remote, "read_identity",
+                        lambda: {"agent_id": "1", "server_url": "wss://cjyuanai.cn",
+                                 "agent_secret": "s"})
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return "# 小元AI".encode("utf-8")
+
+    seen = {}
+
+    def _fake_open(req, timeout=None):
+        seen["url"] = req.full_url
+        return _Resp()
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_open)
+    out = asyncio.run(m.project_docs(kind="readme"))
+    assert out == "# 小元AI"
+    assert seen["url"] == "https://cjyuanai.cn/api/v1/agents/readme.md"
+
+
+def test_project_todo_403_administrator_hint(monkeypatch):
+    """todo 越权（403）→ 人话说明需管理员 + 引导 project_docs"""
+    import urllib.error
+    import urllib.request
+    from yuanai_core.pure import agent_remote
+    monkeypatch.setattr(agent_remote, "read_identity",
+                        lambda: {"agent_id": "1", "server_url": "wss://cjyuanai.cn",
+                                 "agent_secret": "s"})
+
+    def _fake_open(req, timeout=None):
+        raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_open)
+    out = asyncio.run(m.project_todo())
+    assert "管理员" in out
+    assert "project_docs" in out
+
+
+def test_project_docs_bad_kind():
+    """未知 kind → 人话列出合法取值（不炸）"""
+    out = asyncio.run(m.project_docs(kind="secret"))
+    assert "readme" in out and "claude" in out
 
 
 def test_memory_tool_passthrough(monkeypatch):

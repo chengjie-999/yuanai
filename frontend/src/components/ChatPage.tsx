@@ -201,6 +201,9 @@ export default function ChatPage({ user }: { user?: any }) {
   agentKindRef.current = agentKind
   // T6-P1 候选区轻提示（2026-11-21）：本会话 pending 候选数 >0 时输入区上方小字链接
   const [candHint, setCandHint] = useState(0)
+  // T3 任务卡双流（2026-11-21）：本轮流中委派实时状态（task_event 驱动）——
+  // 指示条按智能体分组展示「CC/自动化 执行中」
+  const [liveDelegates, setLiveDelegates] = useState<Record<string, string>>({})
 
   // T6-P1：进入/切换会话时查一次本会话 pending 候选数（上次对话生成的候选
   // 在此刻已就绪）；执行窗口不查（候选只在对话窗口生成）
@@ -427,6 +430,7 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     const s = streamRef.current
     if (!s) return
     streamRef.current = null
+    setLiveDelegates({})  // T3：停止生成清委派实时状态
     try { s.controller.abort() } catch { /* 忽略 */ }
     // 2026-10-19 修复：此前 setMessages 后用 messagesRef 落库——ref 仍是旧快照，
     // stopped 标记从未持久化。先算好数组同时用于渲染与保存。
@@ -891,6 +895,21 @@ ${full}
         setMessages((prev) => { const last = [...prev]; const i = last.length - 1; if (i >= 0) last[i] = { ...last[i], complianceWarning: true }; return last })
         return
       }
+      if (event.type === 'task_event') {
+        // T3 任务卡双流（2026-11-21）：云端委派起止事件 → 实时委派状态——
+        // 指示条按智能体分组（CC/自动化 执行中）；done/stopped 清除
+        const d = event.data || {}
+        const agent = (d.agent === 'claude' || d.agent === 'automation') ? d.agent : null
+        if (agent) {
+          setLiveDelegates((p) => {
+            const next = { ...p }
+            if (d.status === 'done' || d.status === 'stopped') delete next[agent]
+            else next[agent] = String(d.status || 'running')
+            return next
+          })
+        }
+        return
+      }
       if (event.type === 'suggestions') {
         // 追问预测（2026-10-31）：AI 预测用户接下来可能问的问题 → 挂气泡下可点追问
         const items = (event.data?.items || []).filter((x: any) => typeof x === 'string').slice(0, 3)
@@ -1276,6 +1295,7 @@ ${full}
         // 会话切换守卫兜底：流结束时 sid 已变（异常路径）→ 不写库、不处理
         if (s && s.sid !== sid) { setLoading(false); return }
         setLoading(false)
+        setLiveDelegates({})  // T3：流结束清委派实时状态（task_event 未发 done 的兜底）
         if (autoRead) setAutoReadTick((t) => t + 1)  // 触发最后一条 AI 气泡自动朗读
         // 重新生成回挂：其后消息接回后再落库（全量替换，顺序错了就是数据丢失）
         const restored = restoreAfterRegenerate(messagesRef.current, sid)
@@ -1558,7 +1578,8 @@ ${full}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         {/* 后台执行中指示条（多窗口 P3 升级：按智能体分组——计划队列 + CC 执行；
             只显示不动手，点击切到对应执行面） */}
-        {(activePlans.length > 0 || (ccBusy && agentKind === 'chat')) && (
+        {(activePlans.length > 0 || (ccBusy && agentKind === 'chat')
+          || (Object.keys(liveDelegates).length > 0 && agentKind === 'chat')) && (
           <div style={{
             margin: '8px 16px 0', display: 'flex', alignItems: 'center', gap: 8,
             padding: '6px 12px', borderRadius: 8,
@@ -1588,6 +1609,15 @@ ${full}
                 CC 执行中
               </span>
             )}
+            {agentKind === 'chat' && Object.entries(liveDelegates).map(([agent]) => (
+              <span key={agent} onClick={() => handleSwitchKind(agent as any)} className="yuan-tip"
+                data-tip={`切到 ${AGENT_CONFIG[agent as 'claude' | 'automation']?.label || agent} 执行窗口`}
+                aria-label="切到执行窗口"
+                style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap', borderRadius: 999, padding: '1px 9px', border: `1px solid ${AGENT_CONFIG[agent as 'claude' | 'automation']?.color || 'var(--border)'}`, color: AGENT_CONFIG[agent as 'claude' | 'automation']?.color || 'var(--text-secondary)', lineHeight: 1.7 }}>
+                <span style={{ width: 6, height: 6, borderRadius: '50%', background: AGENT_CONFIG[agent as 'claude' | 'automation']?.color || 'var(--text-secondary)', animation: 'pulse 1.2s ease-in-out infinite' }} />
+                {AGENT_CONFIG[agent as 'claude' | 'automation']?.label || agent} 委派中
+              </span>
+            ))}
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
               {activePlans.length > 0
                 ? activePlans.map((p) => `「${p.title}」${p.done_steps}/${p.total_steps}`).join(' · ')

@@ -291,6 +291,7 @@ async def _bridge_sse(queue: asyncio.Queue, request_id: str, user_id: int = 0,
     from api.v1.agent.router import cleanup_pending
     full_text = []   # C6：输出全文缓冲
     had_tools = False
+    open_delegates = set()  # T3 任务卡双流（2026-11-21）：未收尾的委派（异常终止 → stopped）
     try:
         for _pe in (prefix_events or []):
             if _pe:
@@ -317,9 +318,16 @@ async def _bridge_sse(queue: asyncio.Queue, request_id: str, user_id: int = 0,
                         items = await _followup_suggestions("".join(full_text))
                         if items:
                             yield f"data: {_sse({'type': 'suggestions', 'data': {'items': items}})}\n\n"
+                # T3：流异常收尾（done 前还有未收尾委派 → stopped 任务卡终态）
+                for _pe in _task_events({"type": "stream_end"}, open_delegates):
+                    yield f"data: {_sse(_pe)}\n\n"
                 yield f"data: {_sse(event)}\n\n"
                 break
 
+            # T3 任务卡双流：委派工具起止 → task_event（执行窗口维度事件，
+            # 主对话渲染任务卡状态；与 tool 事件并行不互斥）
+            for te in _task_events(event, open_delegates):
+                yield f"data: {_sse(te)}\n\n"
             for ui in _ui_events(event):
                 yield f"data: {_sse(ui)}\n\n"
             yield f"data: {_sse(event)}\n\n"
@@ -347,6 +355,45 @@ def _ui_events(event: dict) -> list:
                 and args.get("backend") in ("auto", "cloud", "local"):
             return [{"type": "backend_event", "data": {"backend": args["backend"]}}]
     return []
+
+
+# T3/T4 执行窗口后端面（2026-11-21，方案 multi-agent-windows §6 事件双流）：
+# 委派工具（delegate_to_xxx_agent）起止 → task_event（running/done/stopped）——
+# 主对话任务卡状态推进的专门事件流，与 tool 事件并行；执行窗口会话维度由
+# 前端 persistSession 双写承载（15s 增量轮询已覆盖跨端可见性，真·多流推送挂账）。
+_DELEGATE_TOOLS = {
+    "delegate_to_claude_agent": "claude",
+    "delegate_to_automation_agent": "automation",
+}
+
+
+def _task_events(event: dict, open_delegates: set) -> list:
+    """委派工具起止 → task_event 列表（调用方在每事件处调用；open_delegates
+    追踪未收尾委派，流异常终止时 stream_end 事件补 stopped 终态）。"""
+    out = []
+    etype = event.get("type")
+    data = event.get("data") or {}
+    if not isinstance(data, dict):
+        data = {}  # token 等事件的 data 是字符串
+    name = str(data.get("name") or "")
+    if etype == "tool_start" and name in _DELEGATE_TOOLS:
+        agent = _DELEGATE_TOOLS[name]
+        open_delegates.add(agent)
+        out.append({"type": "task_event",
+                    "data": {"status": "running", "agent": agent,
+                             "tool": name, "args": data.get("args") or {}}})
+    elif etype == "tool_end" and name in _DELEGATE_TOOLS:
+        agent = _DELEGATE_TOOLS[name]
+        if agent in open_delegates:
+            open_delegates.discard(agent)
+        out.append({"type": "task_event",
+                    "data": {"status": "done", "agent": agent, "tool": name}})
+    elif etype == "stream_end":
+        for agent in list(open_delegates):
+            open_delegates.discard(agent)
+            out.append({"type": "task_event",
+                        "data": {"status": "stopped", "agent": agent}})
+    return out
 
 
 # C6 输出侧审核（2026-10-29）：流结束时对全文做关键词审核——命中即审计留痕 +

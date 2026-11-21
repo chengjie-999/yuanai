@@ -1576,6 +1576,17 @@ async def save_messages(req: SaveMessagesRequest, request: Request):
             except Exception:
                 logger.warning("标题生成调度失败（不影响保存）", exc_info=True)
 
+            # 对话沉淀候选区（T6-P1，2026-11-21）：对话后生成候选笔记
+            # （写回提案制——AI 永不直写正文）；护栏同折叠 worker
+            try:
+                from api.v1.chat.candidate_worker import maybe_schedule_candidate
+                maybe_schedule_candidate(
+                    req.session_id, user_id, len(req.messages),
+                    sum(len(m.get("content") or "") for m in req.messages),
+                )
+            except Exception:
+                logger.warning("候选生成调度失败（不影响保存）", exc_info=True)
+
         return {"saved": count}
     except HTTPException:
         raise

@@ -3076,14 +3076,15 @@ class AgentDatabase:
             sess.close()
 
     def list_candidate_notes(self, user_id: int, status: str = "pending",
-                             limit: int = 50) -> list:
-        """候选列表（默认 pending；新→旧）"""
+                             limit: int = 50, session_id: str = "") -> list:
+        """候选列表（默认 pending；新→旧；session_id 可选按会话过滤）"""
         sess = self.Session()
         try:
-            rows = (sess.query(CandidateNote)
-                    .filter(CandidateNote.user_id == user_id,
-                            CandidateNote.status == status)
-                    .order_by(CandidateNote.id.desc()).limit(limit).all())
+            q = sess.query(CandidateNote).filter(CandidateNote.user_id == user_id,
+                                                 CandidateNote.status == status)
+            if session_id:
+                q = q.filter(CandidateNote.session_id == session_id)
+            rows = q.order_by(CandidateNote.id.desc()).limit(limit).all()
             return [{"id": c.id, "session_id": c.session_id, "title": c.title,
                      "summary": c.summary, "source_refs": c.source_refs,
                      "suggest_planet": c.suggest_planet, "suggest_map": c.suggest_map,
@@ -3124,6 +3125,45 @@ class AgentDatabase:
             c.status = "rejected"
             sess.commit()
             return True
+        finally:
+            sess.close()
+
+    def get_candidate_note(self, user_id: int, candidate_id: int) -> dict:
+        """单条候选（归属校验；端点操作前用）"""
+        sess = self.Session()
+        try:
+            c = (sess.query(CandidateNote)
+                 .filter(CandidateNote.id == candidate_id,
+                         CandidateNote.user_id == user_id).first())
+            if not c:
+                return None
+            return {"id": c.id, "session_id": c.session_id, "title": c.title,
+                    "summary": c.summary, "source_refs": c.source_refs,
+                    "suggest_planet": c.suggest_planet, "suggest_map": c.suggest_map,
+                    "status": c.status,
+                    "accepted_planet_id": c.accepted_planet_id,
+                    "accepted_note_id": c.accepted_note_id,
+                    "create_time": str(c.create_time)[:16]}
+        finally:
+            sess.close()
+
+    def rollback_candidate_note(self, user_id: int, candidate_id: int) -> dict:
+        """回滚（用户明确反向操作，写回提案制的例外）：accepted → pending +
+        清空晋升回填，返回被晋升的笔记 id（调用方删除笔记与索引）。"""
+        sess = self.Session()
+        try:
+            c = (sess.query(CandidateNote)
+                 .filter(CandidateNote.id == candidate_id,
+                         CandidateNote.user_id == user_id,
+                         CandidateNote.status == "accepted").first())
+            if not c:
+                return None
+            nid = int(c.accepted_note_id or 0)
+            c.status = "pending"
+            c.accepted_planet_id = None
+            c.accepted_note_id = None
+            sess.commit()
+            return {"note_id": nid} if nid else {"note_id": 0}
         finally:
             sess.close()
 

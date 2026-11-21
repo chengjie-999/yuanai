@@ -79,6 +79,13 @@ _DEFAULT_SYSTEM_CONFIG = {
     "memory_fold_timeout_s": 120,
     "memory_fold_daily_max": 50,
     "memory_organize_delete_daily_max": 3,
+    # 对话沉淀候选区（T6-P1，2026-11-21）：护栏同折叠 worker
+    "candidate_enabled": True,
+    "candidate_trigger_msgs": 6,
+    "candidate_trigger_chars": 1200,
+    "candidate_input_max_chars": 8000,
+    "candidate_daily_max": 5,
+    "candidate_timeout_s": 120,
     # 推理强度（DeepSeek 系列；low/medium/high）
     "reasoning_effort": "low",
     # 成本护栏
@@ -138,6 +145,13 @@ _SYS_CONFIG_ENV_MAP = {
     "cost_profit_multiplier": "COST_PROFIT_MULTIPLIER",
     "arrears_limit": "ARREARS_LIMIT",
     "gift_amount": "GIFT_AMOUNT",
+    # 对话沉淀候选区（T6-P1，2026-11-21）
+    "candidate_enabled": "CANDIDATE_ENABLED",
+    "candidate_trigger_msgs": "CANDIDATE_TRIGGER_MSGS",
+    "candidate_trigger_chars": "CANDIDATE_TRIGGER_CHARS",
+    "candidate_input_max_chars": "CANDIDATE_INPUT_MAX_CHARS",
+    "candidate_daily_max": "CANDIDATE_DAILY_MAX",
+    "candidate_timeout_s": "CANDIDATE_TIMEOUT_S",
 }
 
 
@@ -398,6 +412,18 @@ MEMORY_MAX_ITEMS = int(_syscfg("memory_max_items"))                       # 长�
 MEMORY_MAX_CHARS = int(_syscfg("memory_max_chars"))                       # 长期记忆字数上限（每轮注入，别开大）
 MEMORY_FOLD_TIMEOUT_S = int(_syscfg("memory_fold_timeout_s"))
 MEMORY_FOLD_DAILY_MAX = int(_syscfg("memory_fold_daily_max"))             # 每用户每日折叠次数上限
+
+# ==================== 对话沉淀候选区（T6-P1，2026-11-21） ====================
+# 设计 plans/planet-candidates-2026-11.md：对话后 AI 生成候选笔记进入候选区，
+# 人确认晋升星球笔记（写回提案制）。护栏同折叠 worker：阈值/每日限额/
+# in-flight 防重/异常全吞。
+CANDIDATE_MODEL = _model_with_override("CANDIDATE_MODEL", "candidate_gen", "deepseek-flash")
+CANDIDATE_ENABLED = bool(_syscfg("candidate_enabled"))                    # 候选生成总开关
+CANDIDATE_TRIGGER_MSGS = int(_syscfg("candidate_trigger_msgs"))           # 触发阈值：会话条数 ≥N
+CANDIDATE_TRIGGER_CHARS = int(_syscfg("candidate_trigger_chars"))         # 触发阈值：会话字数
+CANDIDATE_INPUT_MAX_CHARS = int(_syscfg("candidate_input_max_chars"))     # 单次生成输入上限
+CANDIDATE_DAILY_MAX = int(_syscfg("candidate_daily_max"))                 # 每用户每日候选上限
+CANDIDATE_TIMEOUT_S = int(_syscfg("candidate_timeout_s"))                 # LLM 硬超时
 MEMORY_ORGANIZE_DELETE_DAILY_MAX = int(_syscfg("memory_organize_delete_daily_max"))  # 自整理删除：每用户每日删条数上限（安全事故教训后设的硬护栏）
 # 记忆定期自动整理（2026-10-25）：系统节流调度模型整理记忆——与 organize 工具护栏并存
 MEMORY_ORGANIZE_AUTO_ENABLED = os.getenv("MEMORY_ORGANIZE_AUTO_ENABLED", "1") == "1"     # 自动整理开关
@@ -700,6 +726,8 @@ def reload_system_config() -> None:
     global MEMORY_FOLD_MIN_MESSAGES, MEMORY_FOLD_MIN_CHARS, MEMORY_FOLD_INPUT_MAX_CHARS
     global MEMORY_MAX_ITEMS, MEMORY_MAX_CHARS, MEMORY_FOLD_TIMEOUT_S
     global MEMORY_FOLD_DAILY_MAX, MEMORY_ORGANIZE_DELETE_DAILY_MAX
+    global CANDIDATE_ENABLED, CANDIDATE_TRIGGER_MSGS, CANDIDATE_TRIGGER_CHARS
+    global CANDIDATE_INPUT_MAX_CHARS, CANDIDATE_DAILY_MAX, CANDIDATE_TIMEOUT_S
     global REGISTER_OPEN, DAILY_MESSAGE_QUOTA, VOICE_ENABLED, MODEL_PRICING
     global COST_PROFIT_MULTIPLIER, ARREARS_LIMIT, GIFT_AMOUNT
 
@@ -720,6 +748,12 @@ def reload_system_config() -> None:
     MEMORY_FOLD_TIMEOUT_S = int(_syscfg("memory_fold_timeout_s"))
     MEMORY_FOLD_DAILY_MAX = int(_syscfg("memory_fold_daily_max"))
     MEMORY_ORGANIZE_DELETE_DAILY_MAX = int(_syscfg("memory_organize_delete_daily_max"))
+    CANDIDATE_ENABLED = bool(_syscfg("candidate_enabled"))
+    CANDIDATE_TRIGGER_MSGS = int(_syscfg("candidate_trigger_msgs"))
+    CANDIDATE_TRIGGER_CHARS = int(_syscfg("candidate_trigger_chars"))
+    CANDIDATE_INPUT_MAX_CHARS = int(_syscfg("candidate_input_max_chars"))
+    CANDIDATE_DAILY_MAX = int(_syscfg("candidate_daily_max"))
+    CANDIDATE_TIMEOUT_S = int(_syscfg("candidate_timeout_s"))
     REGISTER_OPEN = bool(_syscfg("register_open"))
     DAILY_MESSAGE_QUOTA = int(_syscfg("daily_message_quota"))
     VOICE_ENABLED = bool(_syscfg("voice_enabled"))

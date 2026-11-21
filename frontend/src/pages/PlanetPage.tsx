@@ -8,6 +8,7 @@ import PlanetTree from '../components/planet/PlanetTree'
 import PlanetReader from '../components/planet/PlanetReader'
 import ImportDialog from '../components/planet/ImportDialog'
 import Starfield from '../components/planet/Starfield'
+import CandidatePanel from '../components/planet/CandidatePanel'
 import { API_BASE, authHeaders } from '../api'
 import { usePlanetJob } from '../components/planet/ConvertProgress'
 import { ArrowLeftIcon, GalaxyIcon, MenuIcon } from '../components/icons'
@@ -246,18 +247,22 @@ export default function PlanetPage({ onClose, hideBack }: { onClose?: () => void
               onNoteChanged={() => { if (note) loadNote(note.id) }}
             />
           ) : (
-            <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, color: 'var(--text-muted)' }}>
-              <GalaxyIcon size={46} style={{ opacity: 0.45, color: 'var(--accent)' }} />
-              <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)' }}>知识星球</div>
-              <div style={{ fontSize: 13, lineHeight: 1.8, textAlign: 'center' }}>
-                把万兴脑图的整个文件夹拖进来，自动归星并择优解析<br />
-                再用 AI 把导图重写为一篇连贯的线性笔记
+            <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 14, overflowY: 'auto' }}>
+              {/* 对话沉淀候选区（T6-P1）：AI 提议、人确认——写回提案制入口 */}
+              <CandidatePanel onChanged={refreshPlanets} />
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, color: 'var(--text-muted)', padding: '20px 0' }}>
+                <GalaxyIcon size={46} style={{ opacity: 0.45, color: 'var(--accent)' }} />
+                <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)' }}>知识星球</div>
+                <div style={{ fontSize: 13, lineHeight: 1.8, textAlign: 'center' }}>
+                  把万兴脑图的整个文件夹拖进来，自动归星并择优解析<br />
+                  再用 AI 把导图重写为一篇连贯的线性笔记
+                </div>
+                {planets.length > 0 && selectedPid && (
+                  <button onClick={() => setImportPid(selectedPid)} className="btn btn-primary btn-sm" style={{ marginTop: 8 }}>
+                    导入导图
+                  </button>
+                )}
               </div>
-              {planets.length > 0 && selectedPid && (
-                <button onClick={() => setImportPid(selectedPid)} className="btn btn-primary btn-sm" style={{ marginTop: 8 }}>
-                  导入导图
-                </button>
-              )}
             </div>
           )}
         </div>

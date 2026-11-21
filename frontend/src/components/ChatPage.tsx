@@ -14,7 +14,7 @@ import { useVoiceCall } from './chat/useVoiceCall'
 import { useAutoRead, setAutoReadValue } from '../hooks/useAutoRead'
 import { useAnswerTone, playAnswerTone } from '../hooks/useAnswerTone'
 import { useTheme } from '../contexts/ThemeContext'
-import { ChevronLeftIcon, ChevronRightIcon, ArrowLeftIcon, LinkIcon } from './icons'
+import { ChevronLeftIcon, ChevronRightIcon, ArrowLeftIcon, LinkIcon, SparklesIcon } from './icons'
 
 // 子页面懒加载（对话内浮窗/浮层宿主，统一入口形态 2026-10-17）
 const PlanPageLazy = lazy(() => import('../pages/PlanPage'))
@@ -199,6 +199,21 @@ export default function ChatPage({ user }: { user?: any }) {
   const [agentKind, setAgentKind] = useState<'chat' | 'claude' | 'automation'>('chat')
   const agentKindRef = useRef<'chat' | 'claude' | 'automation'>('chat')
   agentKindRef.current = agentKind
+  // T6-P1 候选区轻提示（2026-11-21）：本会话 pending 候选数 >0 时输入区上方小字链接
+  const [candHint, setCandHint] = useState(0)
+
+  // T6-P1：进入/切换会话时查一次本会话 pending 候选数（上次对话生成的候选
+  // 在此刻已就绪）；执行窗口不查（候选只在对话窗口生成）
+  useEffect(() => {
+    if (!currentSid || agentKind !== 'chat') { setCandHint(0); return }
+    setCandHint(0)
+    let alive = true
+    fetch(`${API_BASE}/planet/candidates?status=pending&session_id=${currentSid}`, { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (alive) setCandHint(d?.items?.length || 0) })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [currentSid, agentKind])
   // 每窗口记住最后打开的会话：切换回来落回原会话（localStorage 持久化）
   const [lastSidByKind, setLastSidByKind] = useState<Record<string, string>>(() => {
     try { return JSON.parse(localStorage.getItem('agentLastSid') || '{}') } catch { return {} }
@@ -1289,6 +1304,14 @@ ${full}
           // 此前未 await，列表查询先于保存提交返回旧 update_time，旧对话日期永不更新
           refreshSessions()
           window.dispatchEvent(new Event('yuan-ctx-refresh'))  // 上下文用量徽标即时刷新
+          // T6-P1 候选区轻提示：/chat/save 后候选 worker 异步生成（数秒内）——
+          // 延迟查一次本会话 pending 数，>0 显示小字链接（不打扰，文字最小化规范）
+          window.setTimeout(() => {
+            fetch(`${API_BASE}/planet/candidates?status=pending&session_id=${sid}`, { headers: authHeaders() })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((d) => { if (d?.items?.length && sidRef.current === sid) setCandHint(d.items.length) })
+              .catch(() => {})
+          }, 6000)
         })()
       },
       false,
@@ -1569,6 +1592,26 @@ ${full}
               {activePlans.length > 0
                 ? activePlans.map((p) => `「${p.title}」${p.done_steps}/${p.total_steps}`).join(' · ')
                 : (ccActivity?.latest?.message || '')}
+            </span>
+          </div>
+        )}
+        {/* T6-P1 候选区轻提示：AI 生成候选笔记待确认（只小字链接，不打扰） */}
+        {candHint > 0 && agentKind === 'chat' && (
+          <div style={{
+            margin: '8px 16px 0', display: 'flex', alignItems: 'center', gap: 6,
+            padding: '6px 12px', borderRadius: 8,
+            background: 'var(--bg-primary)', border: '1px solid var(--border)',
+            fontSize: 12, color: 'var(--text-secondary)',
+            boxShadow: '0 1px 3px var(--shadow-sm)',
+          }}>
+            <SparklesIcon size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+            <span onClick={() => handleOpenPanel('/chat/planet')} className="yuan-tip"
+              data-tip="打开知识星球候选区" aria-label="打开知识星球候选区"
+              style={{ cursor: 'pointer', color: 'var(--accent)', whiteSpace: 'nowrap' }}>
+              已生成 {candHint} 条候选笔记
+            </span>
+            <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              对话沉淀待你确认——采纳后进入知识星球
             </span>
           </div>
         )}

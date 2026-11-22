@@ -40,6 +40,7 @@ _L1 = {
     "save_data_csv",        # CSV 落盘（verified_write 校验）
     "set_theme",            # UI 偏好，可逆
     "set_chat_backend",     # N3 执行后端偏好，可逆
+    "set_reasoning_effort",  # T10 推理强度偏好，可逆（2026-11-22 收尾登记）
     "transform_dataset",    # 生成新数据集，可删
 }
 

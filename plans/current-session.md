@@ -4,15 +4,17 @@
 
 ## 当前任务
 
-T23-P0 安全止血六项全部落地并提交（16 files），**本批收尾；T23-P1 待新会话开工**。
+T23-P0 + T23-P1 全部落地并提交（本会话两批），**本会话收尾；T23-P2 待新会话开工**。
 
 ## 最近改动
 
-- T23-P0 六项（commit `P0 安全止血`，本会话）：① PUT /auth/agent-models + /agent-voices 加 require_admin + MODELS 白名单（用户侧设置页两张分配卡移除）② /agent/usage user_id 强制设备绑定推导 ③ svgSanitize.ts 直渲前清洗 + 真机验证脚本（抓出 XML querySelector 大小写敏感真 bug）④ /knowledge/img 私有源归属校验 + SVG attachment/CSP 头 ⑤ get_client_ip 内网直连方采信 XFF + TRUST_PROXY_HEADERS 开关 ⑥ LLM 代理输入审核/每日配额 300/输出审核
-- 测试：test_audit_fix_p0_2026_11.py 17 项 + 存量回归；全量 1067 过（既有 flaky drain_buffer 与本次无关，干净 HEAD 同败已对照验证）；tsc + build + eslint（svgSanitize 干净）过
-- 待办队列：#9 T23-P1 正确性 / #10 T23-P2 技术债 / #11 T24 CLAUDE.md 瘦身
+- T23-P0（`3e66098`）：安全止血六项（模型分配/音色 require_admin、/agent/usage 绑定推导、svgSanitize.ts + 真机验证脚本、知识库图片归属、XFF 内网采信、LLM 代理审核+配额 300/天）
+- T23-P1（`a0fee54`）：正确性五项（资金锁行原子化 purchase_subscription_atomic/record_script_call_charged、级联补四表、候选 claim/finish/revert 状态机 + accepting 10 分钟惰性恢复、流竞态 controller 双重校验 + drain 后移、订阅/verified 北京墙钟）
+- 测试：P0 17 项 + P1 10 项（三连跑幂等）；全量 1076 过（仅既有 flaky drain_buffer，基线同败已对照）；tsc + build 过
+- 本地服务：后端 8000 已重启加载新代码；前端 5173 已拉起
 
 ## 下一步
 
-- **T23-P1 正确性**（方案 `plans/audit-fix-2026-11.md` §P1 五项：资金原子性/注销级联/候选事务/前端流竞态/时区）——新会话开工，一会话一批纪律
-- 之后 T23-P2 技术债 → T24 CLAUDE.md 瘦身（T25 委派借鉴待 T23 全清后评估）
+- **T23-P2 技术债**（方案 `plans/audit-fix-2026-11.md` §P2 十一项：SYSTEM_PROMPT_BASE 死代码/鉴权收口/agent_remote 统一/pubmed RFM 双份收口/_preflight 抽取/models.json 写锁/冻结态缓存/分层倒置/候选归档接线/Ruff+import-linter+Semgrep）——新会话开工
+- 之后 T24 CLAUDE.md 瘦身（745→≤200 行）；T25 委派借鉴待 T23 全清后评估
+- 前端 dev server（5173）在跑，重启/关闭按用户需要

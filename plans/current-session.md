@@ -4,17 +4,18 @@
 
 ## 当前任务
 
-T23-P0 + T23-P1 全部落地并提交（本会话两批），**本会话收尾；T23-P2 待新会话开工**。
+T23（P0+P1+P2）+ T24 + T25 全部完成并提交（本会话），**看板审计线清零**。
 
 ## 最近改动
 
-- T23-P0（`3e66098`）：安全止血六项（模型分配/音色 require_admin、/agent/usage 绑定推导、svgSanitize.ts + 真机验证脚本、知识库图片归属、XFF 内网采信、LLM 代理审核+配额 300/天）
-- T23-P1（`a0fee54`）：正确性五项（资金锁行原子化 purchase_subscription_atomic/record_script_call_charged、级联补四表、候选 claim/finish/revert 状态机 + accepting 10 分钟惰性恢复、流竞态 controller 双重校验 + drain 后移、订阅/verified 北京墙钟）
-- 测试：P0 17 项 + P1 10 项（三连跑幂等）；全量 1076 过（仅既有 flaky drain_buffer，基线同败已对照）；tsc + build 过
-- 本地服务：后端 8000 已重启加载新代码；前端 5173 已拉起
+- T23-P0（`3e66098`）安全止血六项；T23-P1（`a0fee54`）正确性五项；T23-P2+T24+T25（`4a41572`）技术债十项+CLAUDE.md 瘦身 746→90 行（细节拆 docs/ 五文件）+ T25 排期评估定稿
+- 本批新增工具链：ruff.toml + .pre-commit-config.yaml + scripts/audit_sweep.py（四维扫描 A-F 防回流，全绿基线）；ruff 安全修复 161 处，剩余 238 存量渐进清零
+- 踩坑登记：ruff --fix 删函数内 root_path 导入=测试 monkeypatch 注入点（已恢复加 noqa）；notebook 按 cell 判定会误删跨 cell import（已排除）
+- 测试：全量 1076 过（仅既有 flaky drain_buffer，基线同败）；tsc + build 过
+- 本地服务：后端 8000 在跑（需重启加载 P2 代码）；前端 5173 在跑
 
 ## 下一步
 
-- **T23-P2 技术债**（方案 `plans/audit-fix-2026-11.md` §P2 十一项：SYSTEM_PROMPT_BASE 死代码/鉴权收口/agent_remote 统一/pubmed RFM 双份收口/_preflight 抽取/models.json 写锁/冻结态缓存/分层倒置/候选归档接线/Ruff+import-linter+Semgrep）——新会话开工
-- 之后 T24 CLAUDE.md 瘦身（745→≤200 行）；T25 委派借鉴待 T23 全清后评估
-- 前端 dev server（5173）在跑，重启/关闭按用户需要
+- 看板剩余线（用户拍板优先级）：T7 娱乐生图（需确认方舟账号+限额护栏同日上线）/ T12 合规运营（运营侧）/ T1 打包批次真机验证（需打包批次）
+- T25 委派四缺口已评估排期（③→①+②→④），待用户拍板立项
+- 既有 flaky drain_buffer（token_usage 同源）挂账：共享 usage 缓冲跨测试残留，全量跑时偶发，单跑过

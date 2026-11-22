@@ -62,12 +62,13 @@ def test_candidate_crud_and_state_machine(db):
         assert len(rows) == 2 and rows[0]["title"] == "候选B"  # 新→旧
         assert rows[0]["status"] == "pending"
 
-        # accept：pending → accepted + 产物 id 回填（从 accepted 列表查）
-        assert db.accept_candidate_note(uid, cid1, planet_id=7, note_id=9) is True
+        # accept（T23-P1 状态机：claim 占位 → finish 回填）
+        assert db.claim_candidate_note(uid, cid1) is True
+        assert db.finish_candidate_note(uid, cid1, planet_id=7, note_id=9) is True
         accepted_rows = db.list_candidate_notes(uid, status="accepted")
         assert len(accepted_rows) == 1 and accepted_rows[0]["id"] == cid1
-        # 已接受的不可重复 accept
-        assert db.accept_candidate_note(uid, cid1, 8, 10) is False
+        # 已接受的不可重复 claim（占位只认 pending）
+        assert db.claim_candidate_note(uid, cid1) is False
 
         # reject：pending → rejected（保留可见）
         assert db.reject_candidate_note(uid, cid2) is True
@@ -78,7 +79,7 @@ def test_candidate_crud_and_state_machine(db):
         # 归属校验：他人 user_id 操作 → False
         other = _mk_user(db, "__cand_other__")
         try:
-            assert db.accept_candidate_note(other["id"], cid1, 1, 1) is False
+            assert db.claim_candidate_note(other["id"], cid1) is False
             assert db.reject_candidate_note(other["id"], cid2) is False
         finally:
             _cleanup(db, "__cand_other__")

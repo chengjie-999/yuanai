@@ -43,8 +43,9 @@ async def my_subscriptions(request: Request):
 
 @router.post("/auth/subscriptions/purchase")
 async def purchase_subscription(body: PurchaseBody, request: Request):
-    """购买/续费订阅：校验档位 → 余额充足 → 落账单（billed 口径）+ 订阅
-    upsert（续费顺延+额度累加）。余额不足 402（前端引导去充值）。"""
+    """购买/续费订阅（T23-P1 2026-11-22 原子化）：锁行 → 事务内校验余额 →
+    落账单 + 订阅 upsert 一次提交——并发购买不再双双通过校验超额扣款。
+    余额不足 402（前端引导去充值）。"""
     uid = getattr(request.state, "user_id", None)
     from config.settings import subscription_tiers
     from db.session import get_db
@@ -54,18 +55,18 @@ async def purchase_subscription(body: PurchaseBody, request: Request):
     if tier is None:
         raise HTTPException(status_code=400, detail="订阅档位不存在")
 
-    balance = _balance(db, uid)
     price = float(tier.get("price", 0))
     if price <= 0:
         raise HTTPException(status_code=400, detail="档位定价异常")
-    if balance < price:
-        raise HTTPException(status_code=402,
-                            detail=f"余额不足：本档需 ¥{price:.2f}，当前余额 ¥{balance:.2f}——请先充值")
 
     try:
-        sub = db.purchase_subscription(uid, tier, int(tier.get("duration_days", 30)))
+        sub, balance = db.purchase_subscription_atomic(
+            uid, tier, int(tier.get("duration_days", 30)), price)
     except Exception:
         raise HTTPException(status_code=500, detail="订阅购买失败，余额未扣——请稍后重试")
 
-    return {"active": sub,
-            "balance": round(_balance(db, uid), 2)}
+    if sub is None:
+        raise HTTPException(status_code=402,
+                            detail=f"余额不足：本档需 ¥{price:.2f}，当前余额 ¥{balance:.2f}——请先充值")
+
+    return {"active": sub, "balance": round(balance, 2)}

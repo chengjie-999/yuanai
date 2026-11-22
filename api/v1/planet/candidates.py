@@ -38,7 +38,12 @@ async def list_candidates(request: Request, status: str = "pending",
 @router.post("/candidates/{cid}/accept")
 async def accept_candidate(cid: int, request: Request):
     """采纳：候选晋升星球笔记（调既有创建链 planet_notes + 归属校验；v1 只做
-    线性笔记挂星球，导图节点晋升挂账）。source=ai（AI 生成标识）。"""
+    线性笔记挂星球，导图节点晋升挂账）。source=ai（AI 生成标识）。
+
+    T23-P1（2026-11-22 事务化）：pending → accepting 占位（CAS）→ 建笔记 →
+    accepting → accepted 回填；建笔记失败补偿回 pending（可再次采纳），
+    回填失败补偿删笔记——任一步失败不留孤儿笔记、不锁死候选。
+    """
     from api.v1.planet import store
     from db.session import get_db
 
@@ -49,15 +54,24 @@ async def accept_candidate(cid: int, request: Request):
         raise HTTPException(status_code=404, detail="候选不存在")
     if cand["status"] != "pending":
         raise HTTPException(status_code=400, detail="仅 pending 候选可采纳")
+    if not db.claim_candidate_note(uid, cid):
+        raise HTTPException(status_code=400, detail="候选状态已变化，请刷新后重试")
 
     pid = store._resolve_planet(db, uid, cand["suggest_planet"] or "收件箱")
     try:
         nid = db.add_note(uid, pid, 0, cand["title"] or "未命名笔记",
                           cand["summary"], source="ai", model="candidate_gen")
     except Exception:
+        db.revert_candidate_note(uid, cid)  # 补偿：占位回 pending
         raise HTTPException(status_code=500, detail="晋升失败，请稍后重试")
-    if not db.accept_candidate_note(uid, cid, pid, nid):
-        raise HTTPException(status_code=500, detail="晋升状态回写失败")
+    if not db.finish_candidate_note(uid, cid, pid, nid):
+        # 补偿：回填失败 → 删掉刚建的笔记（防孤儿）+ 候选回 pending
+        try:
+            db.delete_note(nid, uid)
+        except Exception:
+            pass
+        db.revert_candidate_note(uid, cid)
+        raise HTTPException(status_code=500, detail="晋升状态回写失败，请重试")
     return {"ok": True, "planet_id": pid, "note_id": nid}
 
 
@@ -75,13 +89,18 @@ async def reject_candidate(cid: int, request: Request):
 @router.post("/candidates/{cid}/rollback")
 async def rollback_candidate(cid: int, request: Request):
     """回滚：accepted → 删除晋升的星球笔记 + 候选回 pending（用户明确反向
-    操作——「只归档不删除」纪律的例外）"""
+    操作——「只归档不删除」纪律的例外）。
+
+    T23-P1（2026-11-22 顺序修复）：先删笔记（+索引）→ 再 CAS 状态回写——
+    原实现先改状态再删笔记，删除失败会留下「已回 pending 但笔记还在」的
+    孤儿（再次采纳又晋升出第二条重复笔记）。
+    """
     from api.v1.planet import store
     from db.session import get_db
 
     db = get_db()
     uid = _uid(request)
-    r = db.rollback_candidate_note(uid, cid)
+    r = db.get_accepted_candidate(uid, cid)
     if not r:
         raise HTTPException(status_code=404, detail="候选不存在或非已采纳状态")
     nid = r.get("note_id", 0)
@@ -94,4 +113,5 @@ async def rollback_candidate(cid: int, request: Request):
                               user_id=uid)
             except Exception:
                 pass
+    db.rollback_candidate_note(uid, cid)  # CAS 回写（失败=被并发处理，已删笔记是用户意图）
     return {"ok": True}

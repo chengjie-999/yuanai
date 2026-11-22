@@ -86,7 +86,9 @@ export default function BillingPage() {
                 剩余 {active.included_calls - active.calls_used} 次调用
               </span>
               <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                {new Date(active.expire_time).toLocaleDateString('zh-CN')} 到期
+                {/* T23-P1：后端已存北京墙钟——直接切片显示（toLocaleDateString
+                    按浏览者本地时区解析 naive 时间，非 +8 用户会偏） */}
+                {(active.expire_time || '').slice(0, 10)} 到期
               </span>
             </div>
           )}

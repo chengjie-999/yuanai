@@ -80,12 +80,13 @@ def check_script_access(uid: int, script_name: str = "") -> dict:
         get_redis().decr(f"script_free:{uid}")
     except Exception:
         pass
-    balance = _user_balance(db, uid)
-    base.update(free_used=cfg["free_quota"], balance=balance)
-    if balance >= cfg["price"]:
-        db.record_script_call(uid, script_name, cfg["price"])
-        base.update(allowed=True, balance=round(balance - cfg["price"], 2),
-                    source="pay")
+    # T23-P1（2026-11-22）：按次扣费原子化——锁行 + 事务内校验余额 + 条件记账
+    # 一次提交（此前「读余额≥单价→记账」两步无锁，并发调用可打穿余额为负）。
+    # DB 异常放行（fail-open，与计费护栏口径一致），余额不足拒绝。
+    ok, balance_after = db.record_script_call_charged(uid, script_name, cfg["price"])
+    base.update(free_used=cfg["free_quota"], balance=round(balance_after, 2))
+    if ok:
+        base.update(allowed=True, source="pay")
         return base
     base.update(allowed=False, reason="insufficient", source="pay")
     return base

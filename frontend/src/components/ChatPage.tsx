@@ -299,6 +299,9 @@ export default function ChatPage({ user }: { user?: any }) {
     if (!sid || streamRef.current) return  // 流式进行中不合并
     try {
       const history = await loadMessages(sid)
+      // T23-P1：await 后复核——期间用户可能切会话（sid 变了，合入串会话）
+      // 或新流已开（合入打断流式态）
+      if (sidRef.current !== sid || streamRef.current) return
       if (!history) return  // 加载失败（网络/500）：本轮跳过，下轮再试
       const tailMsg = history[history.length - 1]
       const sig = { sid, count: history.length, tail: String(tailMsg?.content || '') }
@@ -1075,8 +1078,13 @@ ${full}
         setLoading(false)
       }
     }
-    const onError = (msg?: string) => {
+    const onError = (msg?: string, ctrl?: AbortController) => {
       const errText = msg || '网络异常，请检查连接'
+      // T23-P1：controller 双重校验——旧流的 error 晚到（停止生成后或新流已开）
+      // 不得打断新流；只认「仍由本流持有」的收尾
+      const s = streamRef.current
+      if (!s || (ctrl && s.controller !== ctrl)) return
+      streamRef.current = null
       // 2026-10-19 修复：与 stopStream 同病——setMessages 后读 messagesRef 是旧
       // 快照，error 文案从未持久化；先算好数组再渲染+保存
       const errMsgs = (() => {
@@ -1093,8 +1101,6 @@ ${full}
         return last
       })()
       // 重新生成失败同样回挂其后消息（数据不丢）
-      const s = streamRef.current
-      streamRef.current = null
       const restored = s ? restoreAfterRegenerate(errMsgs, s.sid) : errMsgs
       setMessages(restored)
       setLoading(false)
@@ -1287,13 +1293,14 @@ ${full}
         // 把执行位置设为云端后，执行窗口发送不得被云端兜底冒充智能体
         chat_backend: entMode ? 'cloud' : (agentKindRef.current !== 'chat' ? 'local' : chatBackend) },
       onEvent, onError,
-      () => {
+      (ctrl: AbortController) => {
         const s = streamRef.current
+        // T23-P1：controller + sid 双重校验——旧流的 done 晚到（停止生成后或
+        // 新流已开）不打断新流；只认「仍由本流持有」的收尾
+        if (!s || s.controller !== ctrl) return
         streamRef.current = null
-        // T16 批次 2：流结束 AI 空闲 → 排队消息自动发送（切会话已清队列，空转无害）
-        drainPendingQueue()
         // 会话切换守卫兜底：流结束时 sid 已变（异常路径）→ 不写库、不处理
-        if (s && s.sid !== sid) { setLoading(false); return }
+        if (s.sid !== sid) { setLoading(false); return }
         setLoading(false)
         setLiveDelegates({})  // T3：流结束清委派实时状态（task_event 未发 done 的兜底）
         if (autoRead) setAutoReadTick((t) => t + 1)  // 触发最后一条 AI 气泡自动朗读
@@ -1333,6 +1340,10 @@ ${full}
               .catch(() => {})
           }, 6000)
         })()
+        // T23-P1：drain 移到最后——排队消息发送会 setLoading(true) 开新流，
+        // 此前 drain 在 setLoading(false) 之前执行，新流的 loading 被本函数
+        // 末尾的 setLoading(false) 覆盖（生成中可再发消息的竞态根因）
+        drainPendingQueue()
       },
       false,
       // #28（2026-11-14）：SSE 自动重连——重试前重置占位气泡（新流从头续显，

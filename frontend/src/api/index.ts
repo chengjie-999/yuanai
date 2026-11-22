@@ -801,8 +801,8 @@ export function streamChat(
     chat_backend?: 'auto' | 'cloud' | 'local'  // N3 执行后端三态
   },
   onEvent: (event: any) => void,
-  onError: (error: string) => void,
-  onDone: () => void,
+  onError: (error: string, controller: AbortController) => void,
+  onDone: (controller: AbortController) => void,
   browserContext: boolean = false,
   onRetry?: () => void,  // #28（2026-11-14）：SSE 自动重连——重试前回调（UI 重置占位气泡）
 ): AbortController {
@@ -836,7 +836,7 @@ export function streamChat(
         if (retryResp) {
           response = retryResp
         } else {
-          onError('服务暂时不可用，请稍后重试')
+          onError('服务暂时不可用，请稍后重试', controller)
           return
         }
       }
@@ -848,7 +848,7 @@ export function streamChat(
           const data = JSON.parse(text)
           if (data?.detail) msg = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail)
         } catch { /* 非 JSON 用原文 */ }
-        onError(msg)
+        onError(msg, controller)
         return
       }
       const reader = response.body?.getReader()
@@ -874,7 +874,9 @@ export function streamChat(
                 // U4 继续生成：回答被 max_tokens 截断时后端带 truncated 标志
                 if (event.data?.truncated) onEvent({ type: 'truncated' })
                 gotDone = true
-                onDone()
+                // T23-P1：done 回调带自己的 controller——调用方据此判定
+                // 「是否仍由本流持有」，旧流的 done/error 晚到不打断新流
+                onDone(controller)
               } else {
                 onEvent(event)
               }
@@ -885,12 +887,12 @@ export function streamChat(
       // 2026-10-19 修复：服务端 EOF/断流且无 done 帧时循环直接结束，loading 永久
       // 卡住——按「异常中断」走 onError 落库（有已收内容则保存），有 done 帧则跳过
       if (!gotDone) {
-        onError('响应中断：服务端提前结束（未收到完成信号）')
+        onError('响应中断：服务端提前结束（未收到完成信号）', controller)
       }
     })
     .catch((err) => {
       if (err.name !== 'AbortError') {
-        onError(String(err))
+        onError(String(err), controller)
       }
     })
 

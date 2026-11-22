@@ -1405,6 +1405,12 @@ class AgentDatabase:
             sess.query(VisitLog).filter_by(user_id=user_id).delete(synchronize_session=False)
             sess.query(TokenUsage).filter_by(user_id=user_id).delete(synchronize_session=False)
             sess.query(CrawlRecord).filter_by(user_id=user_id).delete(synchronize_session=False)
+            # T23-P1（2026-11-22）：新表补齐（合规注销即抹除——此前这四张
+            # 盈利/候选表注销后残留，PIPL 删除权不完整）
+            sess.query(CandidateNote).filter_by(user_id=user_id).delete(synchronize_session=False)
+            sess.query(ScriptCall).filter_by(user_id=user_id).delete(synchronize_session=False)
+            sess.query(UserSubscription).filter_by(user_id=user_id).delete(synchronize_session=False)
+            sess.query(SubscriptionPurchase).filter_by(user_id=user_id).delete(synchronize_session=False)
 
             # 4) 知识星球：先记星球 id（行删后再级联文件与 Milvus）
             planet_ids = [r[0] for r in sess.query(Planet.id).filter_by(user_id=user_id).all()]
@@ -2463,14 +2469,17 @@ class AgentDatabase:
             sess.close()
 
     def verify_note(self, nid: int, user_id: int, verified: bool) -> dict:
-        """复审徽章：人确认/撤销「已验证」；返回最新状态（归属校验）"""
+        """复审徽章：人确认/撤销「已验证」；返回最新状态（归属校验）。
+        T23-P1（2026-11-22）：verified_at 改北京墙钟——func.now() 是服务器
+        UTC 时钟，显示早 8 小时。"""
         sess = self.Session()
         try:
+            from yuanai_core.pure.beijing_time import beijing_now
             r = sess.query(PlanetNote).filter_by(id=nid, user_id=user_id).first()
             if not r:
                 return None
             r.verified = bool(verified)
-            r.verified_at = func.now() if verified else None
+            r.verified_at = beijing_now() if verified else None
             sess.commit()
             return {"verified": bool(r.verified), "verified_at": r.verified_at}
         finally:
@@ -2974,16 +2983,19 @@ class AgentDatabase:
 
     def get_active_subscription(self, user_id: int) -> dict:
         """当前生效订阅（status=active 且未过期；读到过期行顺手惰性标
-        expired——不引入定时器）。无订阅/异常 → None"""
+        expired——不引入定时器）。无订阅/异常 → None。
+        T23-P1（2026-11-22）：到期比较改北京墙钟——expire_time 存北京时间，
+        服务器 UTC 时钟直接比较会提前 8 小时判过期。"""
         sess = self.Session()
         try:
+            from yuanai_core.pure.beijing_time import beijing_now
             row = (sess.query(UserSubscription)
                    .filter(UserSubscription.user_id == user_id,
                            UserSubscription.status == "active")
                    .order_by(UserSubscription.id.desc()).first())
             if not row:
                 return None
-            if row.expire_time and row.expire_time < datetime.now():
+            if row.expire_time and row.expire_time < beijing_now():
                 row.status = "expired"
                 sess.commit()
                 return None
@@ -3000,13 +3012,14 @@ class AgentDatabase:
     def consume_subscription_call(self, user_id: int) -> dict:
         """消耗一次订阅额度（CAS 原子：UPDATE ... WHERE 条件 + rowcount==1
         判定，与计划执行器认领同款防并发超卖）。成功返回剩余额度，
-        无有效订阅/额度耗尽 → None。"""
+        无有效订阅/额度耗尽 → None。到期比较=北京墙钟（T23-P1）。"""
         sess = self.Session()
         try:
+            from yuanai_core.pure.beijing_time import beijing_now
             rows = sess.query(UserSubscription).filter(
                 UserSubscription.user_id == user_id,
                 UserSubscription.status == "active",
-                UserSubscription.expire_time >= datetime.now(),
+                UserSubscription.expire_time >= beijing_now(),
                 UserSubscription.calls_used < UserSubscription.included_calls,
             ).update(
                 {UserSubscription.calls_used: UserSubscription.calls_used + 1},
@@ -3017,7 +3030,7 @@ class AgentDatabase:
             sub = sess.query(UserSubscription).filter(
                 UserSubscription.user_id == user_id,
                 UserSubscription.status == "active",
-                UserSubscription.expire_time >= datetime.now(),
+                UserSubscription.expire_time >= beijing_now(),
             ).order_by(UserSubscription.id.desc()).first()
             if not sub:
                 return None
@@ -3034,22 +3047,34 @@ class AgentDatabase:
         finally:
             sess.close()
 
-    def purchase_subscription(self, user_id: int, plan: dict, duration_days: int) -> dict:
-        """购买/续费订阅：落购买账单（billed 口径）+ 订阅行 upsert——已有
-        active 订阅（同档或换档）→ 到期时间顺延 + 额度累加；否则新建。
-        返回购买后的订阅状态。"""
+    def purchase_subscription_atomic(self, user_id: int, plan: dict,
+                                     duration_days: int, price: float) -> tuple:
+        """购买/续费订阅（T23-P1 2026-11-22 原子化）：锁 users 行（FOR UPDATE）
+        → 事务内重算余额 → 校验 → 落账单 + 订阅 upsert 一次提交。此前
+        「读余额→校验→落账单」三步无锁——并发购买双双通过校验超额扣款。
+        到期时间用北京墙钟（⑤ 时区修复同批）。
+
+        返回 (sub_dict, balance_after)；余额不足 → (None, balance)。
+        异常上抛（事务已回滚），调用方兜底 500。
+        """
+        from yuanai_core.pure.beijing_time import beijing_now
         sess = self.Session()
         try:
+            sess.execute(text("SELECT id FROM users WHERE id = :uid FOR UPDATE"),
+                         {"uid": int(user_id)})
+            balance = self._money_in_session(sess, user_id)
+            if balance < price:
+                return None, balance
             sess.add(SubscriptionPurchase(
                 user_id=user_id, plan_key=str(plan.get("key", ""))[:32],
                 plan_name=str(plan.get("name", ""))[:64],
-                price=round(float(plan.get("price", 0)), 2)))
+                price=round(float(price or 0), 2)))
             sub = sess.query(UserSubscription).filter(
                 UserSubscription.user_id == user_id,
                 UserSubscription.status == "active",
-                UserSubscription.expire_time >= datetime.now(),
+                UserSubscription.expire_time >= beijing_now(),
             ).order_by(UserSubscription.id.desc()).first()
-            now = datetime.now()
+            now = beijing_now()
             new_expire = now + timedelta(days=int(duration_days or 30))
             if sub:
                 if sub.expire_time and sub.expire_time > now:
@@ -3072,7 +3097,7 @@ class AgentDatabase:
                     "price_paid": float(sub.price_paid or 0),
                     "included_calls": int(sub.included_calls or 0),
                     "calls_used": int(sub.calls_used or 0),
-                    "expire_time": sub.expire_time}
+                    "expire_time": sub.expire_time}, round(balance - price, 6)
         except Exception:
             try:
                 sess.rollback()
@@ -3081,6 +3106,59 @@ class AgentDatabase:
             raise
         finally:
             sess.close()
+
+    def _money_in_session(self, sess, user_id: int) -> float:
+        """事务内重算余额 = 收款 − billed（与 query_user_cost/_user_balance 同口径）：
+        token_usage 按模型定价 × 系数快照折算 + script_calls + subscription_purchases。
+        必须在 FOR UPDATE 锁用户行之后调用——同一把锁保证「校验+记账」原子。"""
+        from sqlalchemy import func as _func
+        from yuanai_core.usage import model_cost
+        from config.settings import COST_PROFIT_MULTIPLIER
+        rows = (sess.query(TokenUsage.model, _func.sum(TokenUsage.prompt_tokens),
+                           _func.sum(TokenUsage.completion_tokens),
+                           _func.count(TokenUsage.id), TokenUsage.multiplier)
+                .filter(TokenUsage.user_id == user_id)
+                .group_by(TokenUsage.model, TokenUsage.multiplier).all())
+        billed = sum(model_cost(r[0], int(r[1] or 0), int(r[2] or 0),
+                                calls=int(r[3] or 1))
+                     * (float(r[4]) if r[4] is not None else COST_PROFIT_MULTIPLIER)
+                     for r in rows)
+        billed += float(sess.query(_func.sum(ScriptCall.price))
+                        .filter(ScriptCall.user_id == user_id).scalar() or 0)
+        billed += float(sess.query(_func.sum(SubscriptionPurchase.price))
+                        .filter(SubscriptionPurchase.user_id == user_id).scalar() or 0)
+        paid = float(sess.query(_func.sum(PaymentRecord.amount))
+                     .filter(PaymentRecord.user_id == user_id,
+                             PaymentRecord.status == "confirmed").scalar() or 0)
+        return round(paid - billed, 6)
+
+    def record_script_call_charged(self, user_id: int, script_name: str,
+                                   price: float) -> tuple:
+        """按次扣费原子化（T23-P1 2026-11-22）：锁行 → 事务内校验余额 → 条件
+        记账一次提交。此前「读余额≥单价→记账」两步无锁——并发调用双双通过
+        校验，余额可被打穿为负。返回 (ok, balance_after)。
+        DB 异常 → (True, 0) 放行——计费护栏绝不炸脚本链路（与既有口径一致）。"""
+        sess = None
+        try:
+            sess = self.Session()
+            sess.execute(text("SELECT id FROM users WHERE id = :uid FOR UPDATE"),
+                         {"uid": int(user_id)})
+            balance = self._money_in_session(sess, user_id)
+            if balance < price:
+                return False, balance
+            sess.add(ScriptCall(user_id=user_id, script_name=str(script_name)[:64],
+                                price=round(float(price or 0), 2)))
+            sess.commit()
+            return True, round(balance - price, 6)
+        except Exception:
+            try:
+                sess.rollback()
+            except Exception:
+                pass
+            return True, 0.0  # 计费故障放行（记账失败不阻断脚本）
+        finally:
+            if sess is not None:
+                sess.close()
 
     def list_subscription_purchases(self, user_id: int, limit: int = 20) -> list:
         """订阅购买记录（用户侧展示；新在前）"""
@@ -3125,38 +3203,97 @@ class AgentDatabase:
 
     def list_candidate_notes(self, user_id: int, status: str = "pending",
                              limit: int = 50, session_id: str = "") -> list:
-        """候选列表（默认 pending；新→旧；session_id 可选按会话过滤）"""
+        """候选列表（默认 pending；新→旧；session_id 可选按会话过滤）。
+        T23-P1：先惰性恢复卡死候选——accepting 超 10 分钟（晋升链路秒级，
+        超时=进程中断残留）回 pending，否则候选永久不可见不可操作。"""
         sess = self.Session()
         try:
+            from sqlalchemy import text as _text
+            (sess.query(CandidateNote)
+             .filter(CandidateNote.user_id == user_id,
+                     CandidateNote.status == "accepting",
+                     CandidateNote.create_time < _text(
+                         "DATE_SUB(NOW(), INTERVAL 10 MINUTE)"))
+             .update({"status": "pending"}, synchronize_session=False))
+            sess.commit()
             q = sess.query(CandidateNote).filter(CandidateNote.user_id == user_id,
                                                  CandidateNote.status == status)
             if session_id:
                 q = q.filter(CandidateNote.session_id == session_id)
             rows = q.order_by(CandidateNote.id.desc()).limit(limit).all()
+            # T23-P1（2026-11-22）：create_time 是服务器 UTC 时钟——转北京墙钟
+            # 字符串（beijing_str 自校准偏移，与 chats 列表同口径）
+            from yuanai_core.pure.beijing_time import beijing_str
             return [{"id": c.id, "session_id": c.session_id, "title": c.title,
                      "summary": c.summary, "source_refs": c.source_refs,
                      "suggest_planet": c.suggest_planet, "suggest_map": c.suggest_map,
-                     "status": c.status, "create_time": str(c.create_time)[:16]}
+                     "status": c.status, "create_time": beijing_str(c.create_time)[:16]}
                     for c in rows]
         finally:
             sess.close()
 
-    def accept_candidate_note(self, user_id: int, candidate_id: int,
-                              planet_id: int, note_id: int) -> bool:
-        """人确认晋升：pending → accepted + 回填晋升产物 id（归属校验）"""
+    def claim_candidate_note(self, user_id: int, candidate_id: int) -> bool:
+        """T23-P1（2026-11-22）：pending → accepting 占位（CAS，只认 pending）——
+        并发采纳/回滚互斥，防止同一候选被重复晋升出两条笔记"""
         sess = self.Session()
         try:
-            c = (sess.query(CandidateNote)
-                 .filter(CandidateNote.id == candidate_id,
-                         CandidateNote.user_id == user_id,
-                         CandidateNote.status == "pending").first())
-            if not c:
-                return False
-            c.status = "accepted"
-            c.accepted_planet_id = int(planet_id)
-            c.accepted_note_id = int(note_id)
+            rows = (sess.query(CandidateNote)
+                    .filter(CandidateNote.id == candidate_id,
+                            CandidateNote.user_id == user_id,
+                            CandidateNote.status == "pending")
+                    .update({"status": "accepting"}, synchronize_session=False))
             sess.commit()
-            return True
+            return rows == 1
+        except Exception:
+            try:
+                sess.rollback()
+            except Exception:
+                pass
+            return False
+        finally:
+            sess.close()
+
+    def finish_candidate_note(self, user_id: int, candidate_id: int,
+                              planet_id: int, note_id: int) -> bool:
+        """accepting → accepted + 回填晋升产物 id（晋升成功后的最终确认）"""
+        sess = self.Session()
+        try:
+            rows = (sess.query(CandidateNote)
+                    .filter(CandidateNote.id == candidate_id,
+                            CandidateNote.user_id == user_id,
+                            CandidateNote.status == "accepting")
+                    .update({"status": "accepted",
+                             "accepted_planet_id": int(planet_id),
+                             "accepted_note_id": int(note_id)},
+                            synchronize_session=False))
+            sess.commit()
+            return rows == 1
+        except Exception:
+            try:
+                sess.rollback()
+            except Exception:
+                pass
+            return False
+        finally:
+            sess.close()
+
+    def revert_candidate_note(self, user_id: int, candidate_id: int) -> bool:
+        """accepting → pending（晋升失败补偿，候选可再次采纳）"""
+        sess = self.Session()
+        try:
+            rows = (sess.query(CandidateNote)
+                    .filter(CandidateNote.id == candidate_id,
+                            CandidateNote.user_id == user_id,
+                            CandidateNote.status == "accepting")
+                    .update({"status": "pending"}, synchronize_session=False))
+            sess.commit()
+            return rows == 1
+        except Exception:
+            try:
+                sess.rollback()
+            except Exception:
+                pass
+            return False
         finally:
             sess.close()
 
@@ -3195,9 +3332,9 @@ class AgentDatabase:
         finally:
             sess.close()
 
-    def rollback_candidate_note(self, user_id: int, candidate_id: int) -> dict:
-        """回滚（用户明确反向操作，写回提案制的例外）：accepted → pending +
-        清空晋升回填，返回被晋升的笔记 id（调用方删除笔记与索引）。"""
+    def get_accepted_candidate(self, user_id: int, candidate_id: int) -> dict:
+        """读 accepted 候选的晋升产物 id（只读不改状态——回滚第一步「先删
+        笔记」用；T23-P1 拆分，原实现先改状态再删笔记，删失败留下孤儿笔记）"""
         sess = self.Session()
         try:
             c = (sess.query(CandidateNote)
@@ -3206,12 +3343,29 @@ class AgentDatabase:
                          CandidateNote.status == "accepted").first())
             if not c:
                 return None
-            nid = int(c.accepted_note_id or 0)
-            c.status = "pending"
-            c.accepted_planet_id = None
-            c.accepted_note_id = None
+            return {"note_id": int(c.accepted_note_id or 0)}
+        finally:
+            sess.close()
+
+    def rollback_candidate_note(self, user_id: int, candidate_id: int) -> bool:
+        """回滚状态变更（T23-P1）：CAS accepted → pending + 清空晋升回填——
+        在晋升笔记删除成功之后调用；CAS 失败说明被并发处理，放弃改状态"""
+        sess = self.Session()
+        try:
+            rows = (sess.query(CandidateNote)
+                    .filter(CandidateNote.id == candidate_id,
+                            CandidateNote.user_id == user_id,
+                            CandidateNote.status == "accepted")
+                    .update({"status": "pending", "accepted_planet_id": None,
+                             "accepted_note_id": None}, synchronize_session=False))
             sess.commit()
-            return {"note_id": nid} if nid else {"note_id": 0}
+            return rows == 1
+        except Exception:
+            try:
+                sess.rollback()
+            except Exception:
+                pass
+            return False
         finally:
             sess.close()
 

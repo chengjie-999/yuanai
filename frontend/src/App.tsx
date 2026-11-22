@@ -32,6 +32,7 @@ const AnalysisDashboard = lazy(() => import('./pages/AnalysisDashboard'))
 const DashboardBoardPage = lazy(() => import('./pages/DashboardBoardPage'))
 const MedicalPage = lazy(() => import('./components/MedicalPage'))
 const CollectionRecordsPage = lazy(() => import('./components/CollectionRecordsPage'))
+const WorkspacePage = lazy(() => import('./components/chat/panels/WorkspacePanel'))  // T26 工作台（2026-11-23）
 const PlanetPage = lazy(() => import('./pages/PlanetPage'))
 const PlanPage = lazy(() => import('./pages/PlanPage'))
 
@@ -232,6 +233,8 @@ function AppLayout() {
             <Route path="/agent/board/:key" element={<DashboardBoardPage />} />
             <Route path="/agent/medical" element={<MedicalPage />} />
             <Route path="/agent/records" element={<CollectionRecordsPage />} />
+            {/* T26（2026-11-23）：工作台文件浏览器——独立路由（ChatPage resolvePanel 已同步注册浮窗形态） */}
+            <Route path="/agent/workspace" element={<WorkspacePage />} />
             <Route path="/planet" element={isAdmin ? <PlanetPage /> : <Navigate to="/chat" replace />} />
             <Route path="/plan" element={<PlanPage />} />
             <Route path="/admin/*" element={

@@ -1084,3 +1084,19 @@ export async function saveCustomModels(
     return { ok: true }
   } catch { return { ok: false, error: '网络错误' } }
 }
+
+// ---- T26 工作台文件浏览器（2026-11-23）----
+export async function workspaceCall(op: string, payload: Record<string, unknown> = {}): Promise<any> {
+  try {
+    const res = await fetch(`${API_BASE}/agent/workspace/call`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ op, payload }),
+    })
+    const data = await safeJson(res)
+    if (!res.ok) throw Object.assign(new Error(data?.detail || '请求失败'), { detail: data?.detail })
+    return data
+  } catch (e: any) {
+    throw Object.assign(new Error(e?.message || '网络错误'), { detail: e?.detail })
+  }
+}

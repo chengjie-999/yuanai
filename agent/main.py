@@ -335,6 +335,9 @@ async def run_agent(*, server_url: str, agent_id: str, agent_token: str,
     client.on_chat_request(route)
     # B1-12 停止联动：云端 stop 事件 → 终止该请求的脚本子进程
     client.on_stop_request(lambda rid: orchestrator.cancel_request(rid))
+    # T26（2026-11-23）：工作台文件浏览器——本机三区数据 WS 入口
+    from agent.workspace import handle_workspace_request
+    client.on_workspace_request(handle_workspace_request)
 
     # 把 orchestrator 的活动事件通过 WebSocket 实时上报
     orchestrator._on_activity = lambda ev: client.send_activity(ev)

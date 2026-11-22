@@ -224,6 +224,18 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
                   （本窗口消息不进入主对话与长期记忆）
                 </div>
               )}
+              {/* T26（2026-11-23）：CC 窗口「工作台」入口——看本机智能体文件/代码监控/成品 */}
+              {agentKind === 'claude' && (
+                <button onClick={() => onOpenPanel('/chat/agent/workspace')}
+                  style={{ marginTop: 10, padding: '6px 18px', borderRadius: 999, border: '1px solid var(--border)',
+                           background: 'var(--bg-input)', color: 'var(--text-primary)', cursor: 'pointer',
+                           fontSize: 12.5, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+                  </svg>
+                  打开工作台
+                </button>
+              )}
             </div>
           )}
           {isEmpty && !loading && agentKind === 'chat' && (

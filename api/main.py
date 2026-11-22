@@ -34,6 +34,7 @@ from api.v1.planet.candidates import router as candidates_router  # T6-P1 候选
 from api.v1.agent.planet_sync import router as planet_sync_router
 from api.v1.plan.router import router as plan_router
 from api.v1.agent.plan_sync import router as plan_sync_router
+from api.v1.agent.workspace import router as agent_workspace_router  # T26 工作台（2026-11-23）
 from api.v1.middleware import auth_middleware, rate_limit_middleware
 from api.v1.exceptions import AppError, app_error_handler
 from api.v1.announcements import router as announcements_router, auto_deploy_announcement
@@ -95,6 +96,7 @@ app.include_router(candidates_router, tags=["planet-candidates"])  # T6-P1 候�
 app.include_router(planet_sync_router, tags=["agent-planet"])
 app.include_router(plan_router, prefix="", tags=["plan"])
 app.include_router(plan_sync_router, tags=["agent-plan"])
+app.include_router(agent_workspace_router, tags=["agent-workspace"])
 app.include_router(llm_proxy_router, tags=["agent-llm"])  # T5：用户 Agent LLM 云端代理
 app.include_router(share_router, tags=["share"])  # V1-4 会话分享（公开 GET /share）
 app.include_router(payments_router, tags=["payments"])  # 盈利 MVP 充值链路

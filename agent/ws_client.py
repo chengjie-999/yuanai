@@ -68,6 +68,10 @@ class AgentWSClient:
         """注册停止请求回调（request_id → 终止该请求的脚本子进程）"""
         self._on_stop_request = handler
 
+    def on_workspace_request(self, handler):
+        """注册工作台请求回调（T26 2026-11-23：op + payload → dict 响应）"""
+        self._on_workspace_request = handler
+
     def on_auth_rejected(self, handler: Callable[[str], None]):
         """注册凭据被拒回调（T3 注销兜底：账号注销/设备解绑/冻结 → 握手 401/403）
         ——云端凭据永久失效，盲重连无意义：通知托盘引导重新注册并停止连接循环"""
@@ -142,6 +146,27 @@ class AgentWSClient:
                                 self._on_stop_request(rid)
                             except Exception as e:
                                 logger.warning("stop 回调异常: %s", e)
+                    elif msg_type == "workspace_request":
+                        # T26（2026-11-23）：工作台文件浏览器——处理并回 workspace_response
+                        wid = msg.get("request_id", "")
+                        handler = getattr(self, "_on_workspace_request", None)
+                        try:
+                            result = handler(msg.get("op", ""), msg.get("payload") or {}) \
+                                if handler else {"ok": False, "detail": "本机未启用工作台能力"}
+                            await self._ws.send(json.dumps({
+                                "type": "workspace_response",
+                                "request_id": wid, "result": result or {},
+                            }))
+                        except Exception as e:
+                            logger.warning("workspace 回调异常: %s", e)
+                            try:
+                                await self._ws.send(json.dumps({
+                                    "type": "workspace_response",
+                                    "request_id": wid,
+                                    "result": {"ok": False, "detail": f"处理失败：{type(e).__name__}"},
+                                }))
+                            except Exception:
+                                pass
                     else:
                         logger.debug("未知消息类型: %s", msg_type)
 

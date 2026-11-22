@@ -36,9 +36,12 @@ def _project_root() -> str:
 
 
 PROJECT_ROOT = resolve_project_dir()
-SUBPROCESS_TIMEOUT = 600       # 单次任务最长 10 分钟
-HEARTBEAT_SECONDS = 30         # 心跳间隔（重置云端 SSE 300s 超时）
-MAX_OUTPUT_CHARS = 8000        # tool_end 输出上限（进入 LLM 上下文与聊天记录）
+# T25 ③（2026-11-22）：口径统一收敛 agent/delegation.py 常量（三处委派面单一事实源）
+from agent.delegation import (DELEGATE_HEARTBEAT_S, DELEGATE_MAX_BUDGET_USD,
+                              DELEGATE_OUTPUT_CAP)
+SUBPROCESS_TIMEOUT = 600       # 单次任务最长 10 分钟（保留：CC 子进程级超时）
+HEARTBEAT_SECONDS = DELEGATE_HEARTBEAT_S   # 心跳间隔（重置云端 SSE 300s 超时）
+MAX_OUTPUT_CHARS = DELEGATE_OUTPUT_CAP     # tool_end 输出上限（进入 LLM 上下文与聊天记录）
 
 _DISALLOWED_TOOLS = "WebFetch,WebSearch"
 # 委派静默化（P0）：Windows 下不弹空控制台窗口（0x08000000）；非 Windows 无此概念
@@ -67,7 +70,7 @@ def _build_command(claude_path: str, prompt: str) -> list:
         "--allowedTools", build_allowed_tools(),
         "--disallowedTools", _DISALLOWED_TOOLS,
         "--setting-sources", "project",
-        "--max-budget-usd", "10",
+        "--max-budget-usd", str(DELEGATE_MAX_BUDGET_USD),
         "--append-system-prompt", bridge_system_prompt(),
     ]
 
@@ -155,6 +158,11 @@ async def run_claude_once(
             pass
 
     register_spawned_proc(proc)  # P0 退出清子进程：托盘退出时 tree-kill
+    # T25 ③（2026-11-22）：委派取消登记——停止生成时 Orchestrator.cancel_request
+    # 经 DELEGATIONS 触发杀掉 CC 子进程（与脚本 registry 同级停止联动）
+    if request_id:
+        from agent.delegation import DELEGATIONS
+        DELEGATIONS.register(request_id, lambda: proc.kill() if proc.returncode is None else None)
     read_task = asyncio.create_task(_read_stdout())
     err_task = asyncio.create_task(_drain_stderr())
     hb_task = asyncio.create_task(_heartbeat())
@@ -172,6 +180,9 @@ async def run_claude_once(
         hb_task.cancel()
         err_task.cancel()
         unregister_spawned_proc(proc)
+        if request_id:
+            from agent.delegation import DELEGATIONS
+            DELEGATIONS.discard(request_id)
 
     if error_text:
         _audit(prompt, proc.returncode, len(final_text), "error")

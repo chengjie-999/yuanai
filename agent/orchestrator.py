@@ -80,14 +80,23 @@ class Orchestrator:
         return self._enabled_skills is None or name in self._enabled_skills
 
     def cancel_request(self, request_id: str):
-        """B1-12 停止生成联动：终止该请求正在运行的脚本子进程（云端 stop 事件到达时调用）"""
+        """停止生成联动（T25 ③ 2026-11-22 统一入口）：终止该请求名下全部委派
+        ——脚本子进程（registry 精细防护保留）+ 委派登记回调（CC/automation）。
+        云端 stop 事件到达时调用。"""
+        from agent.delegation import DELEGATIONS
         try:
             from agent.scripts.registry import cancel_running
             n = cancel_running(request_id)
             if n:
                 logger.info("停止联动：已终止 %d 个脚本子进程 (req=%s)", n, request_id[:8])
         except Exception as e:
-            logger.warning("cancel_request 失败: %s", e)
+            logger.warning("cancel_request 脚本段失败: %s", e)
+        try:
+            n2 = DELEGATIONS.cancel(request_id)
+            if n2:
+                logger.info("停止联动：已触发 %d 个委派取消回调 (req=%s)", n2, request_id[:8])
+        except Exception as e:
+            logger.warning("cancel_request 委派段失败: %s", e)
 
     @property
     def automation_agent(self):

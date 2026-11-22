@@ -551,7 +551,7 @@ class AgentTray:
             f"小元AI Agent - {self.agent_name}",
             menu=self._build_menu(),
         )
-        self._icon.title = f"小元AI Agent - 离线"
+        self._icon.title = "小元AI Agent - 离线"
 
         # 启动反馈（2026-11-09）：无窗口应用双击后解压加载需几秒，此前毫无
         # 动静，用户误判「没启动」而连点致多开——托盘就绪后弹一次气泡确认
@@ -756,7 +756,7 @@ class AgentTray:
             self._icon.stop()
         except Exception as e:
             logger.error("自动更新失败: %s", e)
-            self._icon.title = f"小元AI Agent - 更新失败"
+            self._icon.title = "小元AI Agent - 更新失败"
             try:
                 # P0 更新器自愈：人话报错 = 保留原失败原因（自身已人话）+
                 # 可行动指引（清理临时目录/重试/重新下载）；按原因分类前缀

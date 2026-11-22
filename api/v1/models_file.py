@@ -16,10 +16,15 @@ import json
 import logging
 import os
 import sys
+import threading
 
 from utils.data_path import root_path
 
 logger = logging.getLogger(__name__)
+
+# T23-P2（2026-11-22）并发写防护：RLock（可重入——update_models_file 锁内
+# 调 write）+ 唯一 tmp 文件名（.tmp.{pid}.{thread} 并发写不互踩 tmp）
+_models_lock = threading.RLock()
 
 _MODELS_PATH = os.path.join(root_path(), "data", "models.json")
 
@@ -67,33 +72,45 @@ def read_models_file() -> dict:
 
 def write_models_file(data: dict):
     """写 models.json；_apikeys 与 _smtp.password 明文在 ENCRYPTION_PASSWORD
-    存在时自动加密"""
-    d = dict(data)
-    keys = d.get("_apikeys")
-    if isinstance(keys, dict):
-        from utils.sensitive_data import encrypt_sensitive_data
-
-        if _pwd():
-            d["_apikeys"] = {
-                p: (encrypt_sensitive_data(v, _pwd()) if isinstance(v, str) else v)
-                for p, v in keys.items()
-            }
-        elif keys:
-            logger.warning("未设置 ENCRYPTION_PASSWORD，_apikeys 以明文写入（生产必须配置）")
-    smtp = d.get("_smtp")
-    if isinstance(smtp, dict) and isinstance(smtp.get("password"), str) and smtp.get("password"):
-        if _pwd():
+    存在时自动加密。T23-P2：线程锁 + 唯一 tmp 文件名（并发写不互踩不损坏）"""
+    with _models_lock:
+        d = dict(data)
+        keys = d.get("_apikeys")
+        if isinstance(keys, dict):
             from utils.sensitive_data import encrypt_sensitive_data
-            smtp = dict(smtp)
-            smtp["password"] = encrypt_sensitive_data(smtp["password"], _pwd())
-            d["_smtp"] = smtp
-        else:
-            logger.warning("未设置 ENCRYPTION_PASSWORD，_smtp.password 以明文写入（生产必须配置）")
-    os.makedirs(os.path.dirname(_MODELS_PATH), exist_ok=True)
-    tmp = _MODELS_PATH + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(d, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, _MODELS_PATH)
+
+            if _pwd():
+                d["_apikeys"] = {
+                    p: (encrypt_sensitive_data(v, _pwd()) if isinstance(v, str) else v)
+                    for p, v in keys.items()
+                }
+            elif keys:
+                logger.warning("未设置 ENCRYPTION_PASSWORD，_apikeys 以明文写入（生产必须配置）")
+        smtp = d.get("_smtp")
+        if isinstance(smtp, dict) and isinstance(smtp.get("password"), str) and smtp.get("password"):
+            if _pwd():
+                from utils.sensitive_data import encrypt_sensitive_data
+                smtp = dict(smtp)
+                smtp["password"] = encrypt_sensitive_data(smtp["password"], _pwd())
+                d["_smtp"] = smtp
+            else:
+                logger.warning("未设置 ENCRYPTION_PASSWORD，_smtp.password 以明文写入（生产必须配置）")
+        os.makedirs(os.path.dirname(_MODELS_PATH), exist_ok=True)
+        tmp = _MODELS_PATH + f".tmp.{os.getpid()}.{threading.get_ident()}"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, _MODELS_PATH)
+
+
+def update_models_file(mutator) -> dict:
+    """锁内读-改-写原子序列（T23-P2）：调用方把「读→改→写」三步换成
+    mutator(data)->data 一次调用——并发修改不丢更新。返回修改后的全量。"""
+    with _models_lock:
+        out = mutator(read_models_file())
+        if out is None:
+            out = {}
+        write_models_file(out)
+        return out
 
 
 # ---- API Key 端点共享逻辑（2026-10-21 清洁5：auth 与 admin 双实现合一；

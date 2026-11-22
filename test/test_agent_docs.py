@@ -73,7 +73,8 @@ def test_public_doc_no_auth(client):
 
     r = client.get("/api/v1/agents/claude.md")
     assert r.status_code == 200
-    assert "CLAUDE.md" in r.text or "项目概览" in r.text
+    # T24 瘦身后断言词更新（746→90 行；「不可妥协纪律」是骨架稳定标题）
+    assert "不可妥协纪律" in r.text or "项目概览" in r.text
 
 
 def test_unknown_name_404(client):

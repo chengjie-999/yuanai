@@ -2,7 +2,6 @@
 import os
 import logging
 from abc import ABC, abstractmethod
-from typing import List
 
 logger = logging.getLogger(__name__)
 

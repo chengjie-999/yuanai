@@ -54,7 +54,7 @@ def run_memory_fold(session_id: str, user_id: int,
                     msg_count: int = None, total_chars: int = None) -> dict:
     """工作线程执行体（同步，可测试）。返回 {"folded", "facts"} 或 {"skipped", "reason"}。"""
     from config.settings import (MEMORY_WORKING_WINDOW, MEMORY_TRIGGER_CHARS,
-                                 MEMORY_FOLD_INPUT_MAX_CHARS, MEMORY_MAX_ITEMS,
+                                 MEMORY_MAX_ITEMS,
                                  MEMORY_MAX_CHARS, MEMORY_FOLD_DAILY_MAX)
     from db.session import get_db
     from yuanai_core.memory import fold_material, should_fold

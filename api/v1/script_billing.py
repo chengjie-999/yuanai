@@ -24,13 +24,8 @@ def _billing_cfg() -> dict:
 
 
 def _user_balance(db, uid: int) -> float:
-    """余额 = 收款 − billed（与 _check_arrears 同口径；异常 → 0）"""
-    try:
-        paid = db.user_paid_totals([uid]).get(uid, 0.0)
-        cost = db.query_user_cost(uid)
-        return round(paid - float(cost.get("billed_total", 0)), 6)
-    except Exception:
-        return 0.0
+    """余额 = 收款 − billed（T23-P2 收口：单点=db.get_user_balance；异常 → 0）"""
+    return db.get_user_balance(uid)
 
 
 def check_script_access(uid: int, script_name: str = "") -> dict:

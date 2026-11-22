@@ -8,7 +8,8 @@ def take_screenshot(monitor: int = 0) -> str:
     参数 monitor: 显示器编号（0=所有显示器合并，1/2/3=单个显示器）
     """
     try:
-        import mss, base64
+        import mss
+        import base64
         from PIL import Image
         import io
         with mss.mss() as sct:

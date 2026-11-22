@@ -9,7 +9,6 @@
 
 import logging
 import os
-import re
 
 from utils.data_path import root_path
 

@@ -10,8 +10,7 @@
 落库格式：\x00META\x00{json}\x00正文（无信封且无附加 meta 时不加前缀）。
 """
 import json
-import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 META_PREFIX = "\x00META\x00"

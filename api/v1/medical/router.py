@@ -1,63 +1,27 @@
 """
 医学与生命科学 API — 物种导航 / PubMed 文献检索 / 药物可行性评估
 
-数据与 NCBI 调用逻辑复用自 yuanai_core/tools/pubmed_tools.py（LangChain 工具版），
-但不在 api 进程 import agent.tools：agent/tools/__init__.py 在模块级会扫描全部
-38 个专用工具（含 selenium 等重依赖），云端 API 进程不应加载。
-故此处按原样保留物种映射表与 eutils 调用实现，来源：yuanai_core/tools/pubmed_tools.py
+T23-P2（2026-11-22）：物种映射与 NCBI eutils 调用不再复制副本——统一
+import 自 yuanai_core/tools/pubmed_tools.py（LangChain 工具版，单一事实源；
+tools 包自动发现 19 个共享工具均为轻依赖，api 进程 import 无副作用）。
+此前复制原因注释的 agent/tools（38 个专用工具含 selenium）不涉及——本文件
+从未 import agent.tools。
 """
 import logging
-import time
-import urllib.parse
-import urllib.request
-import xml.etree.ElementTree as ET
 from typing import Dict, List
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+# T23-P2：单一事实源（原副本与源零漂移，diff 验证后替换；源版 timeout=15
+# + C10 合规 UA + webenv 字段，优于原副本）
+from yuanai_core.tools.pubmed_tools import (
+    SPECIES_MESH, _eutils_request, _parse_esearch, _parse_efetch,
+)
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/medical", tags=["medical"])
-
-PUBMED_BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
-REQUEST_DELAY = 0.34  # NCBI 限速：每秒最多 3 次请求
-EUTILS_TIMEOUT = 10  # 单次 NCBI 请求超时（秒）
-
-# ===================== 物种 → MeSH 术语映射 =====================
-# 来源: yuanai_core/tools/pubmed_tools.py SPECIES_MESH（原样保留）
-SPECIES_MESH: Dict[str, str] = {
-    "人类": "humans", "人": "humans", "human": "humans",
-    "小鼠": "mice", "mouse": "mice", "mice": "mice",
-    "大鼠": "rats", "rat": "rats", "rats": "rats",
-    "非人灵长类": "primates", "灵长类": "primates", "猴子": "primates",
-    "犬": "dogs", "狗": "dogs", "dog": "dogs", "dogs": "dogs",
-    "猫": "cats", "cat": "cats", "cats": "cats",
-    "猪": "swine", "pig": "swine", "swine": "swine",
-    "牛": "cattle", "cow": "cattle", "cattle": "cattle",
-    "羊": "sheep", "sheep": "sheep",
-    "兔": "rabbits", "rabbit": "rabbits", "rabbits": "rabbits",
-    "斑马鱼": "zebrafish", "zebrafish": "zebrafish",
-    "果蝇": "drosophila", "drosophila": "drosophila",
-    "线虫": "caenorhabditis elegans", "c elegans": "caenorhabditis elegans",
-    "酵母": "saccharomyces cerevisiae", "yeast": "saccharomyces cerevisiae",
-    "大肠杆菌": "escherichia coli", "e coli": "escherichia coli",
-    "拟南芥": "arabidopsis", "arabidopsis": "arabidopsis",
-    "斑胸草雀": "taeniopygia guttata",
-}
-
-# 常见物种的生物学/医学描述（来源同上 SPECIES_INFO，仅用于可行性评估 prompt 补充）
-SPECIES_INFO: Dict[str, str] = {
-    "人类": "Homo sapiens — 哺乳纲灵长目。基因组约3.2Gb，~20000个蛋白编码基因。模式生物，所有临床研究最终指向人类。常用细胞系：HeLa、HEK293、HUVEC。",
-    "小鼠": "Mus musculus — 啮齿目。最常用的哺乳动物模型。生命周期短(2-3年)，基因编辑成熟(CRISPR/Cas9)。常用品系：C57BL/6、BALB/c。免疫系统与人存在差异。",
-    "大鼠": "Rattus norvegicus — 啮齿目。体型大于小鼠，适合手术操作和生理学研究。常用品系：Sprague-Dawley、Wistar。心血管和神经科学研究首选。",
-    "斑马鱼": "Danio rerio — 鲤科。胚胎透明，适合发育生物学研究。高通量药物筛选模型。再生能力强(心脏、鳍)。",
-    "果蝇": "Drosophila melanogaster — 双翅目。经典遗传学模型。生命周期极短(~10天)。约75%人类疾病基因有果蝇同源基因。",
-    "线虫": "Caenorhabditis elegans — 线虫动物门。959个细胞，完整的细胞谱系图。RNAi筛选。寿命研究模型。",
-    "犬": "Canis lupus familiaris — 食肉目。与人类共享环境，自发疾病模型。常用于：肿瘤学、心脏病学。",
-    "猪": "Sus scrofa domesticus — 偶蹄目。器官大小和解剖结构接近人类。异种移植供体候选。常用：小型猪。",
-    "非人灵长类": "猕猴(Macaca mulatta)等 — 灵长目。最接近人类的模型。用于：神经科学、疫苗开发、药物安全性评价。伦理要求严格。",
-}
 
 
 def _canonical_species() -> List[Dict[str, str]]:
@@ -67,67 +31,6 @@ def _canonical_species() -> List[Dict[str, str]]:
         if mesh not in seen:
             seen[mesh] = name
     return [{"name": name, "mesh": mesh} for mesh, name in seen.items()]
-
-
-# ===================== NCBI E-utilities =====================
-# 实现逻辑复用 yuanai_core/tools/pubmed_tools.py（_eutils_request / _parse_esearch / _parse_efetch）
-
-
-def _eutils_request(endpoint: str, params: dict) -> str:
-    """发送 E-utilities API 请求，含限速保护与 10s 超时"""
-    params.setdefault("retmode", "xml")
-    url = f"{PUBMED_BASE}/{endpoint}?{urllib.parse.urlencode(params)}"
-    time.sleep(REQUEST_DELAY)  # 遵守 NCBI 限速
-    req = urllib.request.Request(url, headers={"User-Agent": "XiaoYuanAI/1.0"})
-    with urllib.request.urlopen(req, timeout=EUTILS_TIMEOUT) as resp:
-        return resp.read().decode("utf-8")
-
-
-def _parse_esearch(xml_str: str) -> Dict:
-    """解析 esearch 返回的 XML"""
-    root = ET.fromstring(xml_str)
-    count = int(root.findtext(".//Count", 0))
-    id_list = [e.text for e in root.findall(".//Id")]
-    return {"count": count, "ids": id_list}
-
-
-def _parse_efetch(xml_str: str) -> List[Dict]:
-    """解析 efetch 返回的 XML，提取文章信息"""
-    root = ET.fromstring(xml_str)
-    articles = []
-    for article_elem in root.findall(".//PubmedArticle"):
-        art = article_elem.find(".//Article")
-        if art is None:
-            continue
-        title = art.findtext(".//ArticleTitle", "")
-        abstract_elem = art.find(".//Abstract")
-        abstract = ""
-        if abstract_elem is not None:
-            parts = abstract_elem.findall(".//AbstractText")
-            abstract = " ".join(p.text or "" for p in parts)
-
-        pmid = article_elem.findtext(".//PMID", "")
-        journal = art.findtext(".//Journal/Title", "")
-        pub_date_elem = art.find(".//Journal/JournalIssue/PubDate")
-        year = pub_date_elem.findtext("Year", "") if pub_date_elem is not None else ""
-
-        authors = []
-        for au in art.findall(".//Author"):
-            last = au.findtext("LastName", "")
-            fore = au.findtext("ForeName", "")
-            if last:
-                authors.append(f"{last} {fore}".strip())
-
-        articles.append({
-            "pmid": pmid,
-            "title": title,
-            "journal": journal,
-            "year": year,
-            "authors": authors[:10],
-            "abstract": abstract[:2000] if abstract else "无摘要",
-            "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
-        })
-    return articles
 
 
 # ===================== 端点 =====================

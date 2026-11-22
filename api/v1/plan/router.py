@@ -9,17 +9,11 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from api.v1.middleware import get_user_id
+# T23-P2：_uid 收口 middleware.require_user（三份重复合一）
+from api.v1.middleware import require_user as _uid
 from api.v1.plan import store
 
 router = APIRouter(prefix="/api/v1/plan", tags=["plan"])
-
-
-def _uid(request: Request) -> int:
-    uid = get_user_id(request)
-    if not uid:
-        raise HTTPException(status_code=401, detail="未登录")
-    return uid
 
 
 class CreatePlanBody(BaseModel):

@@ -2,7 +2,6 @@
 import os
 import re
 import json as _json
-import numpy as np
 import pandas as pd
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse

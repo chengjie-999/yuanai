@@ -1,6 +1,6 @@
 """HTTP 请求和 HTML 解析 — 纯函数，无状态。"""
 import base64
-from typing import Dict, List
+from typing import Dict
 
 # fetch_url 响应上限（S1.4：parse_html 只用前段文本，防大响应打爆内存）
 FETCH_URL_MAX_BYTES = 5 * 1024 * 1024

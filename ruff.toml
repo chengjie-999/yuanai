@@ -1,0 +1,33 @@
+# Ruff 配置（T23-P2，2026-11-22 工具化防回流）——四维扫描沉淀为可执行护栏
+# 口径：基础正确性规则（F/E/W 核心），风格类规则渐进打开。
+# 安装：pip install ruff（国内镜像）；本地 venv 已装。
+# 用法：python -m ruff check .  /  python -m ruff check --fix .
+
+line-length = 120
+target-version = "py310"
+
+extend-exclude = [
+    # 演示资产（notebook 多 cell 共享 import，ruff 按 cell 判定 F401 会误删）
+    "agent/datanalysis/notebooks/**",
+]
+
+[lint]
+select = [
+    "E",      # pycodestyle 错误（缩进/语法级错误）
+    "F",      # pyflakes（未定义名/未用导入——跨文件复制必漏 import 教训的自动护栏）
+    "W",      # pycodestyle 警告（空白/换行）
+    "B",      # flake8-bugbear（常见 bug 模式：except 裸捕获可选、可变默认参数等）
+]
+ignore = [
+    "E501",   # 行长（项目注释含中文长行，行宽交给 formatter 治理）
+    "B008",   # FastAPI Depends 默认参数惯用法
+    "W605",   # 正则转义风格（存量较多）
+]
+
+[lint.per-file-ignores]
+# 数据库迁移（alembic 自动生成，不可动）
+"db/migrations/**" = ["E", "F", "W"]
+# 数据分析脚本（#%% 交互式脚本形态，中文变量是用户拍板的分析师习惯）
+"agent/datanalysis/**" = ["E", "F", "W", "B"]
+# 打包/部署辅助脚本
+"scripts/**" = ["E501"]

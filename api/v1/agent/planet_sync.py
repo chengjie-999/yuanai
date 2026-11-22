@@ -11,7 +11,6 @@ X-Agent-Id + X-Agent-Secret 头 → _verify_agent_secret → resolve_agent_uid
 - POST /push/delete         删除（含 Milvus 索引清理）
 - GET  /asset/{mid}/{name}  导图资产下载（vault 图片落盘用；无 ?token=）
 """
-from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel

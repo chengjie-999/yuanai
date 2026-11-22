@@ -106,7 +106,8 @@ class SaveRecordParams(BaseModel):
 async def save_record(params: SaveRecordParams, request: Request):
     """保存爬取记录到数据库（原始数据存文件，预览存数据库）"""
     try:
-        import os, uuid
+        import os
+        import uuid
         from utils.data_path import root_path
         from db.session import get_db
 

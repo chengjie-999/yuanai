@@ -5,7 +5,6 @@ from cryptography.hazmat.backends import default_backend
 import base64
 import os
 import logging
-from urllib.parse import quote_plus
 from typing import Tuple, Dict
 
 logger = logging.getLogger(__name__)

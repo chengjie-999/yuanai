@@ -107,12 +107,18 @@ async def auth_middleware(request: Request, call_next):
     # except 吞掉 → 冻结检查失效；统一改读 request.state.user_id）
     # S3.4：JWT 吊销——payload.tv 快照落后于用户 token_version 即 401
     #（老 token 无 tv 视作 0；sse 短期令牌跳过该检查）
+    # T23-P2（2026-11-22）：已冻结态 Redis 缓存 60s——此前每请求同步查库
+    #（冻结用户高频请求打 DB）；只缓存已冻结（冻结即时生效、解冻延迟 ≤60s）
     from db.session import get_db, User
     try:
+        uid = request.state.user_id
+        if _check_frozen_cached(uid):
+            return JSONResponse(status_code=403, content={"detail": "账号已被冻结"})
         db = get_db()
         with db.session() as sess:
-            user = sess.query(User).filter_by(id=request.state.user_id).first()
+            user = sess.query(User).filter_by(id=uid).first()
             if user and user.frozen_until and user.frozen_until > datetime.utcnow():
+                _cache_frozen(uid, user.frozen_until)
                 return JSONResponse(status_code=403, content={"detail": "账号已被冻结"})
             if payload and user and user.token_version and int(payload.get("tv") or 0) < user.token_version:
                 return JSONResponse(status_code=401, content={"detail": "token 已失效，请重新登录"})
@@ -121,7 +127,7 @@ async def auth_middleware(request: Request, call_next):
             # Redis 故障 fail-open（不限流）
             if payload and payload.get("sess") == 1:
                 from api.v1.auth.utils import is_login_session_valid
-                if not is_login_session_valid(request.state.user_id, payload.get("jti") or ""):
+                if not is_login_session_valid(uid, payload.get("jti") or ""):
                     return JSONResponse(status_code=401, content={"detail": "账号已在其他设备登录（最多 5 台），当前会话已下线，请重新登录"})
             # 2026-10-19 修复：admin 删除用户后 user 为 None 仍放行——JWT 过期前
             # 可以已删用户身份继续工作；补 401 收口
@@ -131,6 +137,34 @@ async def auth_middleware(request: Request, call_next):
         logger.exception("冻结检查时数据库异常")
 
     return await call_next(request)
+
+
+def _check_frozen_cached(uid: int) -> bool:
+    """冻结态缓存读（T23-P2）：命中且未过期 → True（免查库）；过期惰性清。
+    Redis 故障 → False 回落查库路径。"""
+    try:
+        from db.redis_client import get_redis
+        rds = get_redis()
+        v = rds.get(f"freeze:{uid}")
+        if v is not None:
+            if str(v) > datetime.utcnow().isoformat():
+                return True
+            try:
+                rds.delete(f"freeze:{uid}")
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return False
+
+
+def _cache_frozen(uid: int, frozen_until) -> None:
+    """冻结态缓存写（T23-P2）：TTL 60s；失败静默（缓存是优化面）"""
+    try:
+        from db.redis_client import get_redis
+        get_redis().set(f"freeze:{uid}", frozen_until.isoformat(), ex=60)
+    except Exception:
+        pass
 
 
 async def rate_limit_middleware(request: Request, call_next):
@@ -179,6 +213,15 @@ async def rate_limit_middleware(request: Request, call_next):
 def get_user_id(request: Request) -> int:
     """从 request.state 获取当前用户 ID，未认证返回 0"""
     return getattr(request.state, "user_id", 0)
+
+
+def require_user(request: Request) -> int:
+    """登录用户 ID 统一入口（T23-P2 2026-11-22）：`getattr(user_id)+401 样板`
+    散落 35+ 处、_uid 三份重复——收口到此一处；未登录 401。"""
+    uid = getattr(request.state, "user_id", None)
+    if not uid:
+        raise Unauthorized("未登录")
+    return uid
 
 
 def require_admin(request: Request):

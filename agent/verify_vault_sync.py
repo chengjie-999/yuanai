@@ -35,7 +35,7 @@ def check(name: str, cond: bool, detail: str = ""):
 def offline_checks():
     print("=== 1. 纯函数断言 ===")
     from yuanai_core.pure.vault_note import (
-        canonical_body, note_body_hash, parse_frontmatter, strip_frontmatter,
+        note_body_hash, parse_frontmatter, strip_frontmatter,
         inject_frontmatter, sync_decision, vault_filename)
 
     check("图片链接规范化（token/写法统一）",

@@ -166,7 +166,8 @@ def test_report_retry_then_reported_false(monkeypatch):
     def failing_http(path, payload=None, timeout=60):
         if path == "/pull":
             return {"plan": _PLAN, "step": _STEP, "prev": []}
-        raise OSError("网络断了")
+        # T23-P2：_http 收口 agent_remote——失败不抛，返回 {"ok": False}
+        return {"ok": False, "detail": "网络断了"}
 
     monkeypatch.setattr(ex, "_http", failing_http)
     from agent import plan_executor as pe

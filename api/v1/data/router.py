@@ -1,14 +1,11 @@
 import os
-import io
 import json
 import asyncio
-import base64
 import logging
 import re
 from concurrent.futures import ProcessPoolExecutor
-from datetime import datetime
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse
 
 # 数据集上传大小上限（2026-10-19：此前一次性 read() 无上限，大文件可打爆内存）
 MAX_UPLOAD_BYTES = 300 * 1024 * 1024
@@ -318,7 +315,6 @@ async def serve_analysis_image(ds_id: int, name: str, request: Request):
     fpath = os.path.join(ANALYSIS_DIR, str(ds_id), f"{name}.png")
     if not os.path.isfile(fpath):
         raise HTTPException(status_code=404, detail="not found")
-    from fastapi.responses import FileResponse
     return FileResponse(fpath, media_type="image/png")
 
 

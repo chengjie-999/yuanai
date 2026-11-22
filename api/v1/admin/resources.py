@@ -344,7 +344,6 @@ async def add_model(req: ModelUpsert, request: Request):
     data = _read_models_file()
     data[req.model_id] = {"label": req.label, "provider": req.provider}
     _write_models_file(data)
-    from config.settings import _load_models, MODELS
     from config.settings import reload_models_registry
     reload_models_registry()
     return {"ok": True, "model_id": req.model_id}
@@ -364,7 +363,6 @@ async def delete_model(req: ModelDelete, request: Request):
     if req.model_id in data:
         del data[req.model_id]
         _write_models_file(data)
-    from config.settings import _load_models, MODELS
     from config.settings import reload_models_registry
     reload_models_registry()
     return {"ok": True}
@@ -555,7 +553,6 @@ async def model_upgrade_apply(request: Request):
     _write_models_file(data)
     reload_agent_models()
     reload_voice_config()
-    from config.settings import _load_models, MODELS
     from config.settings import reload_models_registry
     reload_models_registry()
     _audit_upgrade(applied + voice_applied)

@@ -6,16 +6,13 @@ source=ai 标识）/ 拒绝（保留可反悔）/ 回滚（accepted → 删除�
 候选回 pending——用户明确反向操作的例外）。全部 JWT 归属校验。
 """
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Request
 
 router = APIRouter(prefix="/api/v1/planet", tags=["planet-candidates"])
 
 
-def _uid(request: Request) -> int:
-    uid = getattr(request.state, "user_id", None)
-    if not uid:
-        raise HTTPException(status_code=401, detail="未登录")
-    return uid
+# T23-P2：_uid 收口 middleware.require_user（三份重复合一）
+from api.v1.middleware import require_user as _uid
 
 
 @router.get("/candidates")

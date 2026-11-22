@@ -268,30 +268,22 @@ async def cloud_chat(message: str, session_id: str = "", backend: str = "auto") 
 async def _fetch_site_doc(name: str) -> str:
     """从云端站点智能体面拉文档原文（T22，2026-11-20：单事实源=仓库文件，
     端点只是渲染面）。公开文档不需要凭据；todo 带设备凭据由端点校验（绑定
-    admin 才给）。"""
-    import urllib.error
-    import urllib.request
-
+    admin 才给）。T23-P2：urllib 收口 agent_remote.agent_http_call。"""
     ident = _check_identity()
     server = str(ident.get("server_url") or "http://localhost:8000")
     server = server.replace("ws://", "http://").replace("wss://", "https://")
-    url = server.rstrip("/") + f"/api/v1/agents/{name}.md"
-    headers = {"X-Agent-Id": str(ident.get("agent_id", "")),
-               "X-Agent-Secret": str(ident.get("agent_secret", ""))}
 
-    def _get() -> str:
-        req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            return resp.read().decode("utf-8")
+    def _get() -> tuple:
+        from yuanai_core.pure.agent_remote import agent_http_text
+        return agent_http_text(server, f"/api/v1/agents/{name}.md",
+                               str(ident.get("agent_id", "")),
+                               str(ident.get("agent_secret", "")), timeout=15)
 
-    try:
-        text = await asyncio.to_thread(_get)
-    except urllib.error.HTTPError as e:
-        if e.code in (401, 403) and name == "todo":
+    status, text = await asyncio.to_thread(_get)
+    if not text:
+        if status in (401, 403) and name == "todo":
             return "待办看板需管理员权限：本机 Agent 绑定的账号不是管理员。项目公开文档请用 project_docs 读取。"
-        return f"文档读取失败：HTTP {e.code}（{server}）"
-    except Exception as e:
-        return f"文档读取失败：{type(e).__name__}: {str(e)[:200]}"
+        return f"文档读取失败：HTTP {status}（{server}）" if status else f"文档读取失败（{server}）"
     if len(text) > MAX_OUTPUT:
         text = text[:MAX_OUTPUT] + "\n...(文档过长已截断)"
     return text

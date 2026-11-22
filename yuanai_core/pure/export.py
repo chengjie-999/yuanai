@@ -2,7 +2,6 @@
 import os
 import io
 import base64
-import json as _json
 from utils.data_path import root_path
 
 EXPORT_DIR = os.path.join(root_path(), "data", "analysis")
@@ -12,7 +11,6 @@ def export_excel(result: dict) -> bytes:
     """Generate Excel report with stats + correlation + chart images."""
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-    from openpyxl.utils import get_column_letter
 
     wb = Workbook()
     header_fill = PatternFill(start_color="4472C4", end_color="4472C4", fill_type="solid")

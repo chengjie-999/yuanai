@@ -13,7 +13,6 @@
 - HTML 转义（消息内容来自用户/模型，防注入）；无 JS 零依赖自包含
 """
 import html as _html
-import json
 import logging
 import os
 import re

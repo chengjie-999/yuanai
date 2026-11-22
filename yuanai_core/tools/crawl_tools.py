@@ -32,7 +32,8 @@ def parse_html(html: str) -> str:
 def save_crawl_data(url: str, data: str, data_type: str = "text") -> str:
     """Save crawled data to file + DB. url: source URL, data: raw content, data_type: text/html/json."""
     try:
-        import os, uuid
+        import os
+        import uuid
         from utils.data_path import root_path
         from db.session import get_db
         ext = '.html' if data_type in ('html', 'text') else '.json'

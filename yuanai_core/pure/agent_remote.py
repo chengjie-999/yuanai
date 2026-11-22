@@ -47,17 +47,29 @@ def agent_http(path: str, method: str = "GET", payload: dict = None,
     失败不抛，返回 {"ok": False, "detail": ...}。"""
     identity = read_identity()
     server = (identity.get("server_url") or "http://localhost:8000").replace("ws://", "http://").replace("wss://", "https://")
-    url = server.rstrip("/") + "/api/v1/agent" + path
+    return agent_http_call(server, "/api/v1/agent" + path, method, payload,
+                           str(identity.get("agent_id", "")),
+                           str(identity.get("agent_secret", "")), timeout)
+
+
+def agent_http_call(base_url: str, path: str, method: str = "GET",
+                    payload: dict = None, agent_id: str = "",
+                    agent_secret: str = "", timeout: float = 15.0) -> dict:
+    """通用 Agent 凭据 HTTP（T23-P2 2026-11-22 单点收口）：显式 base_url/凭据
+    ——plan_executor/vault_sync/bridge 构造器自带身份（比 identity 文件精确）。
+    失败不抛，返回 {"ok": False, "detail": ..., "status": <http 码或无>}。"""
+    url = str(base_url).rstrip("/") + path
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, method=method,
-                                 headers={
-                                     "Content-Type": "application/json",
-                                     "X-Agent-Id": str(identity.get("agent_id", "")),
-                                     "X-Agent-Secret": str(identity.get("agent_secret", "")),
-                                 })
+    headers = {"Content-Type": "application/json"}
+    if agent_id:
+        headers["X-Agent-Id"] = str(agent_id)
+    if agent_secret:
+        headers["X-Agent-Secret"] = str(agent_secret)
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            raw = resp.read().decode("utf-8")
+            return json.loads(raw) if raw.strip() else {"ok": True}
     except urllib.error.HTTPError as e:
         detail = ""
         try:
@@ -65,7 +77,47 @@ def agent_http(path: str, method: str = "GET", payload: dict = None,
         except Exception:
             pass
         logger.warning("agent HTTP %s %s 失败(%s): %s", method, url, e.code, detail)
-        return {"ok": False, "detail": detail or f"HTTP {e.code}（{server}）"}
+        return {"ok": False, "status": e.code, "detail": detail or f"HTTP {e.code}（{base_url}）"}
     except Exception as e:
         logger.warning("agent HTTP %s 异常: %s", method, e)
-        return {"ok": False, "detail": f"{e}（{server}）"}
+        return {"ok": False, "detail": f"{e}（{base_url}）"}
+
+
+def agent_http_text(base_url: str, path: str, agent_id: str = "",
+                    agent_secret: str = "", timeout: float = 15.0) -> tuple:
+    """文本 GET（站点文档 .md 等非 JSON 响应）。返回 (http_status, text)；
+    网络异常 → (None, "")。HTTPError 保留状态码（调用方 401/403 分支用）。"""
+    url = str(base_url).rstrip("/") + path
+    headers = {}
+    if agent_id:
+        headers["X-Agent-Id"] = str(agent_id)
+    if agent_secret:
+        headers["X-Agent-Secret"] = str(agent_secret)
+    req = urllib.request.Request(url, method="GET", headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as e:
+        logger.warning("agent HTTP 文本请求失败(%s): %s", e.code, url)
+        return e.code, ""
+    except Exception as e:
+        logger.warning("agent HTTP 文本请求异常: %s", e)
+        return None, ""
+
+
+def agent_http_bytes(base_url: str, path: str, agent_id: str = "",
+                     agent_secret: str = "", timeout: float = 60.0):
+    """通用 Agent 凭据二进制 GET（vault 图片下载用）。失败返回 None。"""
+    url = str(base_url).rstrip("/") + path
+    headers = {}
+    if agent_id:
+        headers["X-Agent-Id"] = str(agent_id)
+    if agent_secret:
+        headers["X-Agent-Secret"] = str(agent_secret)
+    req = urllib.request.Request(url, method="GET", headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+    except Exception as e:
+        logger.warning("agent HTTP 二进制下载失败 %s: %s", path, e)
+        return None

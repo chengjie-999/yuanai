@@ -6,8 +6,7 @@ import asyncio
 import logging
 from typing import AsyncGenerator, List, Dict, Any, Optional
 
-from langchain_core.tools import tool
-from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
+from langchain_core.messages import SystemMessage
 from langgraph.prebuilt import create_react_agent
 
 from yuanai_core.core.lc import get_llm
@@ -137,7 +136,7 @@ class Orchestrator:
         脚本工具（registry 生成）；delegate_automation = automation 子 Agent；
         delegate_all = scripts_all + automation + claude（语义重定义）。
         """
-        from agent.intent_classifier import IntentClassifier, INTENT_TOOL_GROUPS
+        from agent.intent_classifier import IntentClassifier
         from agent.scripts.tools import build_script_tools, get_registry
         from yuanai_core.tools import load_tools_for
 

@@ -140,7 +140,9 @@ def get_question_info() -> str:
     获取当前题目的截图和参考答案信息。
     图片保存在本地 data/qimg/ 目录并返回 URL 路径。
     """
-    import json, os, uuid
+    import json
+    import os
+    import uuid
     from utils.data_path import root_path
 
     sa = _get_sa()
@@ -280,7 +282,7 @@ def click_canvas(x: int, y: int) -> str:
     from spiderlx.auto.canvas.core import click
     driver = _get_xiao_yuan().web_driver
     success = click(x, y, driver=driver)
-    return f"已点击坐标 ({x}, {y})" if success else f"点击失败"
+    return f"已点击坐标 ({x}, {y})" if success else "点击失败"
 
 
 @_preset_tool

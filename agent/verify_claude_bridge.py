@@ -108,7 +108,7 @@ async def main():
     ok3 = "agent" in seq3 and "done" in seq3 and "token" in seq3
     print(f"\n断言: 序列={seq3}")
     print(f"结果: {'通过 OK' if ok3 else '失败 ERR'}")
-    print(f"\n（续接是否真正引用上文需人工确认，自动断言只查事件流）")
+    print("\n（续接是否真正引用上文需人工确认，自动断言只查事件流）")
 
     print(f"\n{'='*60}")
     print(f"总结果: {'全部通过 OK' if ok1 and ok2 and ok3 else '存在失败 ERR'}")

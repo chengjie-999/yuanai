@@ -22,7 +22,6 @@ def retrieve_planet_knowledge(query: str, planet: str = "") -> str:
     query: keywords to search for. planet: optional planet name to restrict search."""
     try:
         from yuanai_core.rag import search_knowledge_hits, current_user_id
-        from db.session import get_db
 
         try:
             uid = current_user_id.get()

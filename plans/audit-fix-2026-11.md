@@ -1,6 +1,6 @@
 # 项目全面扫描修复方案（2026-11-22 立项）
 
-**状态**：P0 ✅ 已落地（2026-11-22，六项全修 + 17 项测试 + SVG sanitize 真机验证）；P1 ✅ 已落地（2026-11-22，五项全修 + 10 项测试）；P2 待开工。
+**状态**：P0 ✅ 已落地（2026-11-22，六项全修 + 17 项测试 + SVG sanitize 真机验证）；P1 ✅ 已落地（2026-11-22，五项全修 + 10 项测试）；P2 ✅ 已落地（2026-11-22，十一项中十项落地 + 一项挂账——见 P2 落地纪要）。
 **背景**：2026-11-22 四维并行扫描（重复冗余/架构/安全合规/高危 bug）产出审计报告（见对话总结），关键发现均经抽验确认。本方案 = 修复清单，细节以扫描报告为事实源。
 
 ## P0 安全止血（高危 5 项 + 关键中危，目标 1 天）✅ 2026-11-22 落地
@@ -41,7 +41,21 @@
 - ⑤ 订阅生命周期（get_active_subscription/consume_subscription_call/purchase）与 verify_note 改北京墙钟；候选列表 create_time 走 beijing_str；BillingPage 到期显示切片。**挂账：11-21 上线当天存量订阅 expire_time 为 UTC 存——新比较口径会提前 8h 判过期，量小接受，新数据全对**
 - 测试 `test/test_audit_fix_p1_2026_11.py` 10 项（三连跑幂等验证）；存量 test_subscriptions/test_candidates/test_script_billing/test_delete_account 22 项回归过
 
-## P2 技术债（冗余收口 + 架构治理 + 工具化，目标 3-5 天）
+## P2 技术债（冗余收口 + 架构治理 + 工具化，目标 3-5 天）✅ 2026-11-22 落地（#9 挂账）
+
+**落地纪要**：
+- #1 删前端 SYSTEM_PROMPT_BASE 死代码（C8 后端固定 system_prompt，前端 fallback 空串）
+- #2 middleware 补 `require_user`；plan/planet/candidates 三份 `_uid` 合一为 `from api.v1.middleware import require_user as _uid`
+- #3 `yuanai_core/pure/agent_remote.py` 扩展 `agent_http_call`（显式 base/凭据，失败不抛带 status）+ `agent_http_text`（非 JSON 响应）+ `agent_http_bytes`（二进制）；收口 plan_executor/vault_sync/mcp_server/claude_bridge 五处自建 urllib（main.py 注册端点豁免=公开端点异常分类语义）；调用方失败语义改「ok:False 判定」，test_plan_executor/test_mcp_server mock 同步更新
+- #4 `db.get_user_balance` 单点；script_billing/chat._check_arrears 收口（subscriptions._balance 已是转发）
+- #5 pubmed 收口：medical/router.py 删副本 import 自 pubmed_tools（diff 验证零漂移；源版 timeout=15+合规 UA 更优）；**RFM 不合并**——两版打分口径不同（API=均值、脚本=百分位），强并改行为，统一口径挂账
+- #6 `_preflight()` 收口 /stream 与 /claude-stream 的「内容安全+欠费+白名单」重复预检（decision 分流/配额/图片切换保留调用方）
+- #7 models_file 写锁：RLock + 唯一 tmp 文件名 + `update_models_file`（锁内读-改-写原子序列）；多进程部署下文件锁挂账（单 worker 部署有效）
+- #8 middleware 冻结态 Redis 缓存 60s（只缓存已冻结——冻结即时生效、解冻延迟 ≤60s；非冻结不缓存）
+- #9 分层倒置**挂账**：plan_tools 反向 import 改注入 + 分析脚本直连 db 改 HTTP——脚本迁移面大，先登记不改（见本节表 #9）
+- #10 候选 30 天归档接线：list_candidate_notes 惰性触发（与 accepting 10 分钟恢复同批 SQL）
+- #11 工具化：`ruff.toml`（E/F/W/B 基础规则，migrations/分析脚本豁免）+ `.pre-commit-config.yaml`（ruff + 防回流扫描）+ `scripts/audit_sweep.py`（四维扫描 A-F 防回流，pre-commit 自动跑，全绿基线）+ ruff 安全修复 161 处。**踩坑教训：ruff --fix 会删「函数内 root_path 导入」——那是测试 monkeypatch 注入点（模块级 from-import 旧绑定绕过注入），已恢复并加 noqa 注释；剩余 238 存量错误渐进清零挂账**
+- 测试：新增无（重构型批次），存量全量 1075+ 过（除既有 flaky drain_buffer）；tsc + build 过
 
 | # | 修复 | 方案 |
 |---|------|------|
@@ -49,7 +63,7 @@
 | 2 | 鉴权样板散落 35+ 处 | middleware 补 `require_user` 收口；`_uid` 三份合一 |
 | 3 | Agent HTTP 桥接 6 处自建 urllib | 统一走 `yuanai_core/pure/agent_remote.py` 单点（补 headers/超时参数） |
 | 4 | 余额口径 4 处各写 | `db.get_user_balance` 单点 |
-| 5 | pubmed 双份 / RFM 双份 | 抽 `yuanai_core/pure/pubmed.py`、`pure/rfm.py` |
+| 5 | pubmed 双份 / RFM 双份 | 抽 `yuanai_core/pure/pubmed.py`、`pure/rfm.py`（执行中修正：pubmed ✅ 已收口 import 自 pubmed_tools；RFM 两版打分口径不同——API=均值、脚本=百分位，强并改行为，不合并，统一口径挂账） |
 | 6 | `/stream` 与 `/claude-stream` 五段预检重复 | 抽 `_preflight()` |
 | 7 | models.json 并发写无锁 | 写锁（线程锁 + 唯一 tmp 文件名） |
 | 8 | middleware 每请求同步查库 | 冻结态 Redis 缓存（60s TTL）+ 失效即查 |

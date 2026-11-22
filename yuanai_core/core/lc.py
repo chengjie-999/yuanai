@@ -3,7 +3,6 @@ from typing import Optional, List, Union
 import os
 from contextvars import ContextVar
 
-from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import SystemMessage, HumanMessage
 from langchain_openai import ChatOpenAI
 from langgraph.prebuilt import create_react_agent
@@ -31,7 +30,8 @@ def refresh_model_lists() -> None:
 def _get_stored_key(provider: str) -> str | None:
     """从 data/models.json 读取存储的 API Key"""
     try:
-        import json, os
+        import json
+        import os
         from utils.data_path import root_path
         path = os.path.join(root_path(), "data", "models.json")
         if os.path.exists(path):
@@ -48,7 +48,8 @@ def _agent_proxy_endpoint():
     OpenAI 兼容代理（identity.server_url + agent_secret）。云端进程无 identity
     文件 → 返回 None 不受影响；有 key 的开发机不进入此分支（直连优先）。"""
     try:
-        import json, os
+        import json
+        import os
         from utils.data_path import root_path
         path = os.path.join(root_path(), "data", "agent_identity.json")
         if not os.path.exists(path):

@@ -91,6 +91,8 @@ def test_project_docs_fetches_from_site(monkeypatch):
                                  "agent_secret": "s"})
 
     class _Resp:
+        status = 200  # T23-P2：agent_http_text 读 resp.status
+
         def __enter__(self):
             return self
 

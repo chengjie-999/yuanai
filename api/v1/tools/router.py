@@ -1,4 +1,3 @@
-import json
 import logging
 import time
 from fastapi import APIRouter, HTTPException, Request
@@ -82,7 +81,7 @@ async def execute_tool(req: ToolRequest, request: Request):
         elapsed = round(time.time() - t0, 3)
         logger.info("工具执行: %s args=%s → %.3fs", req.name, req.args, elapsed)
         return {"name": req.name, "result": str(result) if result is not None else ""}
-    except Exception as e:
+    except Exception:
         elapsed = round(time.time() - t0, 3)
         logger.exception("工具失败: %s → %.3fs", req.name, elapsed)
         raise HTTPException(status_code=400, detail=_SAFE_ERROR)

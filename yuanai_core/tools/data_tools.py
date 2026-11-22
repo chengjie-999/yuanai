@@ -101,7 +101,8 @@ def preview_dataset(dataset_id: int) -> str:
 @tool
 def analyze_dataset(dataset_id: int) -> str:
     """Full statistical analysis of a dataset. dataset_id: integer."""
-    import json as _json, os as _os
+    import json as _json
+    import os as _os
     from concurrent.futures import ProcessPoolExecutor
     ds, err = _get_own_dataset(dataset_id)
     if err:
@@ -187,7 +188,8 @@ def transform_dataset(dataset_id: int, operation: str, params: str) -> str:
     '{"group_col":"城市","agg_col":"销售额","func":"sum"}' for groupby_agg,
     '{"index_col":"日期","columns_col":"类别","values_col":"销售额","aggfunc":"sum"}' for pivot_table."""
     import pandas as pd
-    import os, json as _json
+    import os
+    import json as _json
 
     ds, err = _get_own_dataset(dataset_id)
     if err:
@@ -257,7 +259,7 @@ def transform_dataset(dataset_id: int, operation: str, params: str) -> str:
 @tool
 def describe_column(dataset_id: int, column: str) -> str:
     """Stats for one column. dataset_id: int, column: column name. Returns count/mean/std/min/max/quartiles/null/outliers."""
-    import pandas as pd, os, json as _json
+    import pandas as pd
     ds, err = _get_own_dataset(dataset_id)
     if err:
         return err
@@ -302,7 +304,7 @@ def describe_column(dataset_id: int, column: str) -> str:
 @tool
 def correlate_columns(dataset_id: int, col1: str, col2: str) -> str:
     """Correlation between two columns. dataset_id: int, col1/col2: column names. Returns Pearson/Spearman/Kendall."""
-    import pandas as pd, os
+    import pandas as pd
     ds, err = _get_own_dataset(dataset_id)
     if err:
         return err

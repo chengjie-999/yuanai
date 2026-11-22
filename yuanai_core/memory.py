@@ -7,9 +7,7 @@
 - fold_material：编排（transcript → 单次 LLM → facts）
 """
 import re
-import threading
 from concurrent.futures import ThreadPoolExecutor
-from typing import Optional
 
 # 折叠 prompt（中文、条目化、排寒暄、点踩排除、防注入）
 FOLD_SYSTEM_PROMPT = """你是用户记忆整理器：从一段对话中提取关于「用户」的长期有效事实，输出一行一条的清单。

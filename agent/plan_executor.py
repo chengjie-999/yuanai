@@ -16,8 +16,6 @@ import json
 import logging
 import threading
 import time
-import urllib.error
-import urllib.request
 
 from yuanai_core.pure.plan import PLAN_SKILLS, build_step_prompt, parse_step_output
 
@@ -53,29 +51,24 @@ class PlanExecutor:
         self._running = False
         self._last_progress: dict = {}  # step_id -> 上次进度上报时间戳
 
-    # ---------------- HTTP（Agent 设备凭据） ----------------
+    # ---------------- HTTP（Agent 设备凭据；T23-P2 收口 agent_remote 单点） ----------------
 
     def _http(self, path: str, payload: dict = None, timeout: int = 60) -> dict:
-        url = f"{self.server_base}/api/v1/agent/plan{path}"
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
-        req = urllib.request.Request(url, data=body, method="POST")
-        req.add_header("X-Agent-Id", self.agent_id)
-        req.add_header("X-Agent-Secret", self.agent_secret)
-        req.add_header("Content-Type", "application/json")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8")
-        return json.loads(raw) if raw.strip() else {}
+        """失败不抛：返回 {"ok": False, ...}（原实现抛异常由调用方 try）"""
+        from yuanai_core.pure.agent_remote import agent_http_call
+        return agent_http_call(self.server_base, f"/api/v1/agent/plan{path}", "POST",
+                               payload, self.agent_id, self.agent_secret, timeout)
 
     def _report(self, path: str, payload: dict) -> bool:
         """上报（3 次重试）；最终失败返回 False——步骤停在 running 由看门狗兜底重置"""
         for i in range(REPORT_RETRY):
-            try:
-                self._http(path, payload, timeout=30)
+            r = self._http(path, payload, timeout=30)
+            if r.get("ok") is not False:
                 return True
-            except Exception as e:
-                logger.warning("计划上报失败 %s (%d/%d): %s", path, i + 1, REPORT_RETRY, e)
-                if i < REPORT_RETRY - 1:
-                    time.sleep(REPORT_RETRY_DELAY_S)
+            logger.warning("计划上报失败 %s (%d/%d): %s", path, i + 1, REPORT_RETRY,
+                           r.get("detail"))
+            if i < REPORT_RETRY - 1:
+                time.sleep(REPORT_RETRY_DELAY_S)
         return False
 
     # ---------------- 执行 ----------------
@@ -214,11 +207,10 @@ class PlanExecutor:
             current_request_id.set(f"plan-{plan.get('id', 0)}")
         except Exception:
             pass
-        try:
-            r = self._http("/pull", {}, timeout=30)
-        except Exception as e:
-            logger.warning("计划拉取失败: %s", type(e).__name__)
-            return {"idle": True, "error": str(e)}
+        r = self._http("/pull", {}, timeout=30)
+        if r.get("ok") is False:
+            logger.warning("计划拉取失败: %s", r.get("detail"))
+            return {"idle": True, "error": r.get("detail")}
         if not r or r.get("empty"):
             return {"idle": True}
         plan, step, prev = r.get("plan") or {}, r.get("step") or {}, r.get("prev") or []

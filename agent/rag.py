@@ -16,7 +16,7 @@ from utils.data_path import root_path
 from utils.sensitive_data import get_api_key
 from yuanai_core.rag_base import (
     SPEC_FILE_PATH, STEPS_FILE_PATH, chunk_text, get_all_specs,
-    split_spec_sections, search_spec_sections, get_all_raw_text,
+    get_all_raw_text,
     make_retrieve_specification,
 )
 

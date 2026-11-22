@@ -6,7 +6,6 @@
     python -m db.merge          # 交互式合并
     python -m db.merge --dry-run   # 仅预览不写入
 """
-import re
 import sys
 import argparse
 import logging
@@ -73,7 +72,7 @@ TABLES_META = [
 
 
 def _connect(mysql_config: dict):
-    from sqlalchemy import create_engine, text
+    from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
     from sqlalchemy.engine import URL
     conn_url = URL.create(
@@ -217,7 +216,7 @@ def merge_all(local_config: dict, cloud_config: dict, dry_run: bool = False):
                 user_id_to_local=user_id_to_local,
             )
 
-        print(f"\n=== 合并完成 ===")
+        print("\n=== 合并完成 ===")
         print(f"  推送 (本地→云端): {stats['pushed']} 条")
         print(f"  拉取 (云端→本地): {stats['pulled']} 条")
         print(f"  冲突已解决: {stats['conflicts']} 条")

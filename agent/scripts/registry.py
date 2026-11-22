@@ -614,7 +614,8 @@ class ScriptRegistry:
             logger.info("已注册脚本: %s (tags=%s) → %s", name, tags, filepath)
 
     def _discover_class(self, filepath: str, package: str, fname: str):
-        import importlib.util, inspect
+        import importlib.util
+        import inspect
         from .base import BaseScript
 
         mod_name = f"{package}.{fname[:-3]}"

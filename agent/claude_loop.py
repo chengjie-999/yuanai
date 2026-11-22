@@ -23,7 +23,6 @@ import uuid
 from pathlib import Path
 from typing import AsyncGenerator, Dict, List, Optional
 
-from utils.data_path import root_path
 from agent.bridge_policy import classify, explain, PROJECT_ROOT as POLICY_ROOT
 
 logger = logging.getLogger("claude_loop")

@@ -21,7 +21,7 @@ from utils.data_path import root_path
 from utils.sensitive_data import get_api_key
 from yuanai_core.rag_base import (
     SPEC_FILE_PATH, STEPS_FILE_PATH, chunk_text, get_all_specs,
-    split_spec_sections, search_spec_sections, get_all_raw_text,
+    get_all_raw_text,
     make_retrieve_specification,
 )
 
@@ -252,12 +252,12 @@ def build_knowledge_base(force_rebuild: bool = False) -> bool:
     if os.path.exists(SPEC_FILE_PATH):
         with open(SPEC_FILE_PATH, "r", encoding="utf-8") as f:
             all_chunks.extend(chunk_text(f.read(), "annotation_spec", path_prefix="annotation_spec", level=2))
-        print(f"  📝 annotation_spec.txt")
+        print("  📝 annotation_spec.txt")
 
     if os.path.exists(STEPS_FILE_PATH):
         with open(STEPS_FILE_PATH, "r", encoding="utf-8") as f:
             all_chunks.extend(chunk_text(f.read(), "audit_steps", path_prefix="audit_steps", level=2))
-        print(f"  📝 audit_steps.txt")
+        print("  📝 audit_steps.txt")
 
     # 2. 思维导图 Markdown 文件夹
     mindmap_sources = _scan_mindmap_folders()

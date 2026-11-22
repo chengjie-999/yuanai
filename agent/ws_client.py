@@ -3,17 +3,15 @@
 import asyncio
 import json
 import logging
-from typing import AsyncGenerator, Callable, Awaitable, Optional
+from typing import AsyncGenerator, Callable, Optional
 
-import websockets
 from websockets import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from yuanai_core.rag import current_user_id, current_request_id, current_session_id
 from yuanai_core.core.schemas import (
     ChatRequest, AgentEvent,
-    token, reasoning, tool_start, tool_end, image_event, done, error_event,
-    agent_hello, pong,
+    error_event,
 )
 
 logger = logging.getLogger(__name__)

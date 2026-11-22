@@ -1,6 +1,5 @@
 """数据分析核心 — 纯函数，无框架依赖。plotly 图表 + pandas 统计。"""
 import os
-import json
 import base64
 from utils.data_path import root_path
 

@@ -172,13 +172,13 @@ def call_audit_agent(images: List[str], model: str = AGENT_MODEL_MAP["audit"]) -
     """
     from yuanai_core.core.lc import get_langgraph_agent, get_llm
     from agent.tools import load_agent_tools
-    
+
     agent_tools = load_agent_tools()
     llm = get_llm(model, temperature=0.1, verbose=False, usage_purpose="audit")
     agent = get_langgraph_agent(llm, agent_tools)
-    
+
     prompt_text = "请分析这些题目截图，根据标注规范判断标注是否正确。"
-    
+
     if images:
         user_content = [{"type": "text", "text": prompt_text}]
         for img_url in images:
@@ -192,7 +192,7 @@ def call_audit_agent(images: List[str], model: str = AGENT_MODEL_MAP["audit"]) -
             SystemMessage(content=get_system_prompt()),
             HumanMessage(content=prompt_text),
         ]
-    
+
     try:
         result = agent.invoke({"messages": messages})
         return result["messages"][-1].content
@@ -286,7 +286,7 @@ def audit_question_detail(
     except Exception as e:
         print(f"Agent失败，回退到普通LLM: {e}")
         ai_response = call_audit_llm(images_normalized, model)
-    
+
     print(f"AI 响应: {ai_response[:200]}...")
 
     # 解析结果

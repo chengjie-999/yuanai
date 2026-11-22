@@ -131,20 +131,12 @@ class SessionStore:
 
 
 def _urlreq_request_json(base: str, agent_id: str, secret: str, body: dict):
-    """带 Agent 鉴权头的 POST（返回 None 表示失败）"""
-    import urllib.request as _urlreq
-
-    try:
-        req = _urlreq.Request(f"{base}/api/v1/agent/bridge-memory",
-                              data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-                              method="POST")
-        req.add_header("X-Agent-Id", agent_id)
-        req.add_header("X-Agent-Secret", secret)
-        req.add_header("Content-Type", "application/json")
-        with _urlreq.urlopen(req, timeout=10) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except Exception:
-        return None
+    """带 Agent 鉴权头的 POST（返回 None 表示失败）。T23-P2：urllib 收口
+    agent_remote.agent_http_call 单点。"""
+    from yuanai_core.pure.agent_remote import agent_http_call
+    r = agent_http_call(base, "/api/v1/agent/bridge-memory", "POST",
+                        body, agent_id, secret, timeout=10)
+    return None if r.get("ok") is False else r
 
 
 def _extract_prompt(req: ChatRequest) -> str:
@@ -578,7 +570,6 @@ class ClaudeBridgeHandler:
     def _flush_memory_markers(self, req: ChatRequest, text: str) -> None:
         """从回复中提取【记住】行，经云端端点写入用户长期记忆"""
         import re as _re
-        import urllib.request as _urlreq
 
         facts = []
         for line in text.splitlines():

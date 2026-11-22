@@ -13,10 +13,9 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from api.v1.middleware import get_user_id
 from api.v1.planet import store
 from db.session import get_db
 
@@ -25,12 +24,8 @@ router = APIRouter(prefix="/api/v1/planet", tags=["planet"])
 # 知识星球专用线程池（导入/转换共用，最多 2 个并发）
 _planet_executor = ThreadPoolExecutor(max_workers=2)
 
-
-def _uid(request: Request) -> int:
-    uid = get_user_id(request)
-    if not uid:
-        raise HTTPException(status_code=401, detail="未登录")
-    return uid
+# T23-P2：_uid 收口 middleware.require_user（三份重复合一）
+from api.v1.middleware import require_user as _uid
 
 
 class PlanetBody(BaseModel):

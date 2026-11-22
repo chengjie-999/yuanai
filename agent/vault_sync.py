@@ -18,13 +18,10 @@ import logging
 import os
 import shutil
 import time
-import urllib.error
-import urllib.request
-from pathlib import Path
 
 from utils.data_path import root_path
 from yuanai_core.pure.vault_note import (
-    canonical_body, inject_frontmatter, note_body_hash, parse_frontmatter,
+    inject_frontmatter, note_body_hash, parse_frontmatter,
     strip_frontmatter, sync_decision, vault_filename,
 )
 
@@ -96,42 +93,28 @@ class VaultSyncLoop:
             except Exception:
                 pass
 
-    # ---------------- HTTP ----------------
+    # ---------------- HTTP（T23-P2 收口 agent_remote 单点） ----------------
 
     def _http(self, method: str, path: str, payload: dict = None, timeout: int = 30):
-        """urllib 请求（照 agent/main.py do_install 模式）+ Agent 鉴权头"""
-        url = f"{self.server_base}/api/v1/agent/planet{path}"
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
-        req = urllib.request.Request(url, data=body, method=method)
-        req.add_header("X-Agent-Id", self.agent_id)
-        req.add_header("X-Agent-Secret", self.agent_secret)
-        req.add_header("Content-Type", "application/json")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8")
-        return json.loads(raw) if raw.strip() else {}
+        """失败不抛：返回 {"ok": False, ...}（原实现抛异常由 _http_ok try）"""
+        from yuanai_core.pure.agent_remote import agent_http_call
+        return agent_http_call(self.server_base, f"/api/v1/agent/planet{path}",
+                               method, payload, self.agent_id, self.agent_secret,
+                               timeout)
 
     def _http_raw(self, path: str, timeout: int = 60) -> bytes:
         """二进制 GET（vault 图片下载用），失败返回 None"""
-        try:
-            url = f"{self.server_base}/api/v1/agent/planet{path}"
-            req = urllib.request.Request(url, method="GET")
-            req.add_header("X-Agent-Id", self.agent_id)
-            req.add_header("X-Agent-Secret", self.agent_secret)
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return resp.read()
-        except Exception as e:
-            logger.warning("vault 资产下载失败 %s: %s", path, e)
-            return None
+        from yuanai_core.pure.agent_remote import agent_http_bytes
+        return agent_http_bytes(self.server_base, f"/api/v1/agent/planet{path}",
+                                self.agent_id, self.agent_secret, timeout)
 
     def _http_ok(self, method: str, path: str, payload: dict = None, timeout: int = 30):
-        try:
-            return True, self._http(method, path, payload, timeout)
-        except urllib.error.HTTPError as e:
-            logger.warning("vault 请求 %s %s → HTTP %s", method, path, e.code)
-            return False, {"code": e.code}
-        except Exception as e:
-            logger.warning("vault 请求失败 %s %s: %s", method, path, e)
-            return False, {"error": str(e)}
+        r = self._http(method, path, payload, timeout)
+        if r.get("ok") is False:
+            logger.warning("vault 请求 %s %s → %s", method, path,
+                           r.get("status") or r.get("detail"))
+            return False, {"code": r.get("status") or 0, "error": r.get("detail", "")}
+        return True, r
 
     # ---------------- 扫描 / 防抖 ----------------
 

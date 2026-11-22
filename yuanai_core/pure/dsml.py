@@ -11,7 +11,6 @@ create_react_agent 是黑盒），因此方案是「一个纯函数过滤器 + �
 """
 
 import re
-from typing import Optional
 
 # 标记正则：兼容全角 ｜ 与 ASCII |、可选空白、开闭标签、任意属性
 # 实测形态：<｜｜DSML｜｜tool_calls> / <｜｜DSML｜｜invoke name="x"> / </｜｜DSML｜｜invoke>

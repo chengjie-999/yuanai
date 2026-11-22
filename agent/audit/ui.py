@@ -40,7 +40,7 @@ def format_audit_result(audit_data: dict) -> tuple:
         if instruction:
             content_lines.append(f"  💬 指导: {instruction}")
         if is_important:
-            content_lines.append(f"  ⭐ 已标记为重要参考")
+            content_lines.append("  ⭐ 已标记为重要参考")
 
     if tool_used:
         content_lines.append(f"🔧 调用的工具: {', '.join(tool_used)}")

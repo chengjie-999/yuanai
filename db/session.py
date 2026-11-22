@@ -1134,9 +1134,10 @@ class AgentDatabase:
 
     def _audit_organize(self, user_id: int, session_id: str, texts: list) -> None:
         """自整理删除审计（data/logs/memory_audit.log，云端进程落盘）"""
-        import os
         from datetime import datetime
-        from utils.data_path import root_path
+        # 函数内 import = 测试 monkeypatch 注入点（动态取模块属性；模块级
+        # from-import 的旧绑定会绕过 monkeypatch——ruff F401 曾误删）
+        from utils.data_path import root_path  # noqa: F401
         path = os.path.join(root_path(), "data", "logs", "memory_audit.log")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         line = (f"{datetime.now().strftime('%Y-%m-%dT%H:%M:%S')} uid={user_id} "
@@ -1370,9 +1371,9 @@ class AgentDatabase:
         """删除用户全部数据（PIPL 删除权）：业务表全清 + 磁盘文件（记忆/聊天
         图片/数据集/星球/私有知识库）+ Milvus 向量（星球笔记/私有知识库 chunk）
         + 设备解绑。返回删除计数摘要。"""
-        import os
         import shutil
-        from utils.data_path import root_path
+        # 函数内 import = 测试 monkeypatch 注入点（同 _audit_organize 注释）
+        from utils.data_path import root_path  # noqa: F401
 
         summary = {}
         sess = self.Session()
@@ -2155,7 +2156,6 @@ class AgentDatabase:
 
     def get_dataset(self, ds_id: int) -> dict:
         """获取单个数据集详情（含预览数据）"""
-        import json
         sess = self.Session()
         try:
             r = sess.query(Dataset).filter_by(id=ds_id).first()
@@ -2180,7 +2180,6 @@ class AgentDatabase:
 
     def delete_dataset(self, ds_id: int, user_id: int = None) -> bool:
         """删除数据集记录及文件，user_id 非 None 时校验所有权"""
-        import os
         sess = self.Session()
         try:
             q = sess.query(Dataset).filter_by(id=ds_id)
@@ -2619,7 +2618,9 @@ class AgentDatabase:
 
     def set_state(self, key: str, value: dict) -> None:
         """保存键值对状态（JSON 文件存储，跨 Agent 重启持久化）"""
-        import json as _json, os as _os, threading as _threading
+        import json as _json
+        import os as _os
+        import threading as _threading
         _lock = getattr(self, '_state_lock', None)
         if _lock is None:
             _lock = _threading.Lock()
@@ -2642,7 +2643,8 @@ class AgentDatabase:
 
     def get_state(self, key: str) -> dict | None:
         """读取键值对状态"""
-        import json as _json, os as _os
+        import json as _json
+        import os as _os
         try:
             state_file = _os.path.join(
                 _os.path.dirname(_os.path.dirname(__file__)), 'data', 'agent_state.json'
@@ -2658,7 +2660,8 @@ class AgentDatabase:
 
     def get_all_states(self) -> dict:
         """读取全部键值对状态"""
-        import json as _json, os as _os
+        import json as _json
+        import os as _os
         try:
             state_file = _os.path.join(
                 _os.path.dirname(_os.path.dirname(__file__)), 'data', 'agent_state.json'
@@ -2888,7 +2891,7 @@ class AgentDatabase:
                         ChatSession.user_id.isnot(None)).scalar() or 0
                 else:
                     users = sess.query(_func.count(distinct(getattr(model, user_col)))).filter(
-                        getattr(model, "create_time") >= since,
+                        model.create_time >= since,
                         getattr(model, user_col).isnot(None)).scalar() or 0
                 return {"total": int(total), "recent": int(recent), "active_users": int(users)}
 
@@ -2913,7 +2916,7 @@ class AgentDatabase:
 
         口径：按注册周分组，注册后第 k 周内（7k,7k+7 天）有访问的用户占比。
         """
-        from sqlalchemy import func as _func, text as _text
+        from sqlalchemy import text as _text
         from datetime import datetime, timedelta
         sess = self.Session()
         try:
@@ -3107,6 +3110,18 @@ class AgentDatabase:
         finally:
             sess.close()
 
+    def get_user_balance(self, user_id: int) -> float:
+        """余额单点（T23-P2 2026-11-22）：显示余额 = 收款 − billed 全口径
+        （token_usage 折算 + script_calls + subscription_purchases − payments）。
+        此前同口径在 script_billing/subscriptions/chat_router 三处各写——
+        统一收敛到此，改口径只动一处。异常 → 0.0（计费护栏不炸链路）。"""
+        try:
+            paid = self.user_paid_totals([user_id]).get(user_id, 0.0)
+            cost = self.query_user_cost(user_id)
+            return round(paid - float(cost.get("billed_total", 0)), 6)
+        except Exception:
+            return 0.0
+
     def _money_in_session(self, sess, user_id: int) -> float:
         """事务内重算余额 = 收款 − billed（与 query_user_cost/_user_balance 同口径）：
         token_usage 按模型定价 × 系数快照折算 + script_calls + subscription_purchases。
@@ -3205,7 +3220,9 @@ class AgentDatabase:
                              limit: int = 50, session_id: str = "") -> list:
         """候选列表（默认 pending；新→旧；session_id 可选按会话过滤）。
         T23-P1：先惰性恢复卡死候选——accepting 超 10 分钟（晋升链路秒级，
-        超时=进程中断残留）回 pending，否则候选永久不可见不可操作。"""
+        超时=进程中断残留）回 pending，否则候选永久不可见不可操作。
+        T23-P2（2026-11-22）：同时惰性归档——pending 超 30 天 → archived
+        （只归档不删除；此前 archive_expired_candidates 从未接线）。"""
         sess = self.Session()
         try:
             from sqlalchemy import text as _text
@@ -3215,6 +3232,12 @@ class AgentDatabase:
                      CandidateNote.create_time < _text(
                          "DATE_SUB(NOW(), INTERVAL 10 MINUTE)"))
              .update({"status": "pending"}, synchronize_session=False))
+            (sess.query(CandidateNote)
+             .filter(CandidateNote.user_id == user_id,
+                     CandidateNote.status == "pending",
+                     CandidateNote.create_time < _text(
+                         "DATE_SUB(NOW(), INTERVAL 30 DAY)"))
+             .update({"status": "archived"}, synchronize_session=False))
             sess.commit()
             q = sess.query(CandidateNote).filter(CandidateNote.user_id == user_id,
                                                  CandidateNote.status == status)

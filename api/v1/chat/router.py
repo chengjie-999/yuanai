@@ -447,6 +447,40 @@ async def _followup_suggestions(history_text: str) -> list:
         return []
 
 
+def _preflight(req: ChatRequest, request: Request, kind: str,
+               check_history: bool = True, claude_whitelist: bool = False) -> None:
+    """T23-P2（2026-11-22）：/stream 与 /claude-stream 重复预检收口——
+    内容安全闸（C6）+ 欠费限制 + Claude 桥接白名单（C8）。命中直接 raise 4xx。
+
+    check_history：/stream 历史最新用户消息也查（prompt 可能为空的历史续写）；
+    claude_whitelist：claude-stream 全部请求白名单；/stream 仅 target=claude
+    分支查（留在调用方，普通对话不拦）。
+    """
+    from config.settings import CLAUDE_BRIDGE_ALLOWED_USERNAMES
+    user_id = _get_user_id(request)
+    from yuanai_core.pure.content_safety import check_content, audit_log, BLOCK_MESSAGE
+    blocked, hit = check_content(req.prompt or "")
+    if not blocked and check_history:
+        for m in reversed(req.history or []):
+            if m.get("role") == "user":
+                blocked, hit = check_content(str(m.get("content", "")))
+                break
+    if blocked:
+        audit_log(user_id or 0, kind, hit, req.prompt or "")
+        raise HTTPException(status_code=400, detail=BLOCK_MESSAGE)
+    # 欠费限制（2026-10-30；admin 豁免）
+    if user_id and getattr(request.state, "role", "") != "admin":
+        _arrears_msg = _check_arrears(user_id)
+        if _arrears_msg:
+            raise HTTPException(status_code=403, detail=_arrears_msg)
+    # Claude 桥接白名单（C8）
+    if claude_whitelist:
+        role = getattr(request.state, "role", "")
+        username = getattr(request.state, "username", "")
+        if role != "admin" and username not in CLAUDE_BRIDGE_ALLOWED_USERNAMES:
+            raise HTTPException(status_code=403, detail="无权访问 Claude Code 桥接")
+
+
 def _check_arrears(user_id: int) -> str:
     """欠费限制（2026-10-30 用户拍板）：显示金额（收款 − 系数成本）≤ -ARREARS_LIMIT
     即欠费满门槛时限制使用。返回提示文案；None = 放行。异常静默放行。
@@ -455,9 +489,8 @@ def _check_arrears(user_id: int) -> str:
     if not user_id or ARREARS_LIMIT <= 0:
         return None
     try:
-        paid = _get_db().user_paid_totals([user_id]).get(user_id, 0.0)
-        cost = _get_db().query_user_cost(user_id)
-        owed = round(cost["billed_total"] - paid, 6)
+        # T23-P2（2026-11-22）：余额口径收口 db.get_user_balance 单点
+        owed = round(-_get_db().get_user_balance(user_id), 6)
         if owed >= ARREARS_LIMIT:
             return (f"账户欠费 ¥{owed:.2f}（显示金额 -¥{owed:.2f}），"
                     f"已限制使用。请联系管理员缴费后恢复。")
@@ -593,32 +626,16 @@ async def chat_stream(req: ChatRequest, request: Request):
 
             return StreamingResponse(_decision_stream(), media_type="text/event-stream")
 
-        # C6 内容安全闸（2026-10-29）：输入侧关键词拦截 + 审计
+        # C6 内容安全闸 + 欠费限制（T23-P2 收口 _preflight——与 /claude-stream
+        # 重复五段的公共预检；配额与白名单保留在调用方）
+        _preflight(req, request, "chat_stream")
         user_id = _get_user_id(request)
-        from yuanai_core.pure.content_safety import check_content, audit_log, BLOCK_MESSAGE
-        blocked, hit = check_content(req.prompt or "")
-        if not blocked:
-            # 历史最新用户消息也检查（prompt 可能为空的历史续写场景）
-            # 注意：ChatRequest 的历史字段是 history（messages 是 /chat/save 的字段，2026-10-29 修复）
-            for m in reversed(req.history or []):
-                if m.get("role") == "user":
-                    blocked, hit = check_content(str(m.get("content", "")))
-                    break
-        if blocked:
-            audit_log(user_id or 0, "chat_stream", hit, req.prompt or "")
-            raise HTTPException(status_code=400, detail=BLOCK_MESSAGE)
         # 每日消息配额（成本护栏）：admin 不限，user 超限拒绝；Redis 不可用时宽松放行
         from config.settings import DAILY_MESSAGE_QUOTA
         if DAILY_MESSAGE_QUOTA > 0 and getattr(request.state, "role", "") != "admin":
-            from datetime import datetime
             from api.v1.db_helpers import check_daily_quota
             if not check_daily_quota(f"msg:{user_id}", DAILY_MESSAGE_QUOTA):
                 raise HTTPException(status_code=429, detail=f"今日消息额度已用完（{DAILY_MESSAGE_QUOTA} 条/天），请明天再来")
-        # 欠费限制（2026-10-30）：显示金额 ≤ -20 时限制使用（admin 豁免）
-        if user_id and getattr(request.state, "role", "") != "admin":
-            _arrears_msg = _check_arrears(user_id)
-            if _arrears_msg:
-                raise HTTPException(status_code=403, detail=_arrears_msg)
 
         model = req.model
         # 图片识别（2026-10-16 收窄）：DeepSeek V4.1 Flash 原生支持图像输入，
@@ -751,7 +768,7 @@ async def chat_stream(req: ChatRequest, request: Request):
 
         # --- 尝试走本地 Agent WebSocket 桥接（N3：cloud 强制跳过；local 必须桥接） ---
         if user_id and not req.force_cloud and backend != "cloud":
-            from api.v1.agent.router import forward_to_agent, get_pending_queue, cleanup_pending
+            from api.v1.agent.router import forward_to_agent, get_pending_queue
             import uuid as _uuid
 
             agent_request_id = str(_uuid.uuid4())
@@ -908,7 +925,7 @@ async def claude_stream(req: ChatRequest, request: Request):
     否则转发给 agent_id == 当前用户 user_id 的 Agent（每用户一台本机，多 PC 天然扩展）。
     访问控制：仅 admin 或 CLAUDE_BRIDGE_ALLOWED_USERNAMES 白名单用户。
     """
-    from config.settings import CLAUDE_BRIDGE_AGENT_ID, CLAUDE_BRIDGE_ALLOWED_USERNAMES
+    from config.settings import CLAUDE_BRIDGE_AGENT_ID
 
     # V1-2 审批决议：云端直连审批（本端回退分支）的决议在云端注册表配对——
     # 桥接审批（agent 端 _wait_decision）不在表内，放行继续转发，互不干扰
@@ -924,22 +941,9 @@ async def claude_stream(req: ChatRequest, request: Request):
 
             return StreamingResponse(_decision_stream(), media_type="text/event-stream")
 
-    # C6 内容安全闸（2026-10-29）
-    from yuanai_core.pure.content_safety import check_content, audit_log, BLOCK_MESSAGE
-    _blocked, _hit = check_content(req.prompt or "")
-    if _blocked:
-        audit_log(_get_user_id(request) or 0, "claude_stream", _hit, req.prompt or "")
-        raise HTTPException(status_code=400, detail=BLOCK_MESSAGE)
-    # 访问控制
-    role = getattr(request.state, "role", "")
-    username = getattr(request.state, "username", "")
-    if role != "admin" and username not in CLAUDE_BRIDGE_ALLOWED_USERNAMES:
-        raise HTTPException(status_code=403, detail="无权访问 Claude Code 桥接")
-    # 欠费限制（2026-10-30，admin 豁免）
-    if role != "admin":
-        _arrears_msg = _check_arrears(_get_user_id(request))
-        if _arrears_msg:
-            raise HTTPException(status_code=403, detail=_arrears_msg)
+    # C6 内容安全闸 + 桥接白名单（C8）+ 欠费限制（T23-P2 收口 _preflight）
+    _preflight(req, request, "claude_stream", check_history=False,
+               claude_whitelist=True)
 
     try:
         user_id = _get_user_id(request)

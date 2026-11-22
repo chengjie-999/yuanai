@@ -50,7 +50,6 @@ from rich.text import Text  # 计划行模型（v3/v4 共用纯函数）模块�
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from utils.data_path import root_path  # noqa: E402
 
 # 冻结版仓库目录解析（同 claude_bridge）：exe 内 root_path() 指向数据目录
 # 而非真实仓库——选择链见 agent/cc_workspace.resolve_project_dir
@@ -1058,11 +1057,9 @@ async def run_claude_query(messages: list, on_approval=None, render=None) -> str
 async def run_chat_query(messages: list, render=None) -> str:
     """本地 LLM 直连（/chat 模式，v2 流式：llm.astream 逐块输出）"""
     from yuanai_core.core.lc import get_llm
-    from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 
     render = render or PlainRenderer()
     try:
-        from yuanai_core.core.lc import get_llm as _get
         from langchain_core.messages import SystemMessage as _S, HumanMessage as _H, AIMessage as _A
         llm_messages = [_S(content=_CHAT_SYSTEM_PROMPT)]
         for m in messages[-MAX_SENT_MSGS:]:

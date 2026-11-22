@@ -70,7 +70,7 @@ async def run_test(case: dict, orch: Orchestrator):
             if output:
                 print(f"     → {output}")
         elif event.type == "done":
-            print(f"\n\n✅ 测试完成")
+            print("\n\n✅ 测试完成")
         elif event.type == "error":
             print(f"\n❌ 错误: {event.data}")
 

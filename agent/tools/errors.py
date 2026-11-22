@@ -5,7 +5,6 @@ from selenium.common.exceptions import (
     TimeoutException,
     ElementClickInterceptedException,
     ElementNotInteractableException,
-    NoSuchElementException,
     InvalidSessionIdException,
     WebDriverException,
     NoSuchWindowException,

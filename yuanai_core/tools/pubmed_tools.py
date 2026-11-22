@@ -7,13 +7,12 @@ PubMed 文献检索工具 — 使用 NCBI E-utilities API（免费，无需 API 
 """
 TOOL_CATEGORY = "medical"
 
-import re
 import time
 import logging
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from typing import List, Dict, Optional
+from typing import List, Dict
 from langchain_core.tools import tool
 
 logger = logging.getLogger(__name__)

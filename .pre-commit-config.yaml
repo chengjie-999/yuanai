@@ -1,0 +1,18 @@
+# pre-commit 配置（T23-P2，2026-11-22 工具化防回流）
+# 安装：pip install pre-commit（国内镜像）→ pre-commit install
+# 首次拉 hook 环境走国内源：PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff（基础正确性规则，见 ruff.toml）
+        entry: python -m ruff check
+        language: system
+        types: [python]
+        exclude: ^db/migrations/
+      - id: audit-sweep
+        name: 四维扫描防回流（scripts/audit_sweep.py）
+        entry: python scripts/audit_sweep.py
+        language: system
+        types: [python, ts, tsx]
+        pass_filenames: false

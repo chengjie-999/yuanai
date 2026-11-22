@@ -27,7 +27,15 @@
 
 - **优先序：③ → ①+② 合并 → ④**。理由修正：并行执行（①）需要步骤依赖声明（depends_on），而依赖声明正是结构化契约（②）的一部分——① 单独做会引入一次性字段再被 ② 重写，两败；合批设计一次成型
 - ③ 委派管理器 **✅ 已落地（2026-11-22，`agent/delegation.py`）**：DelegationRegistry（request_id→取消回调登记表，幂等/异常吞）+ 口径常量单点（心跳 30s/预算 10USD/截断 8000）+ Orchestrator.cancel_request 统一入口（脚本段+委派段独立 try）+ claude_delegate 接入（常量 + 取消登记杀 CC 子进程 + finally discard）；automation 取消面挂账 ①（同步 invoke 无法中途中断，并行改造时一起做可取消任务模型）。测试 test_delegation.py 6 项
-- ①+②：计划步骤 depends_on 字段（迁移）+ 计划执行器 DAG 调度 + automation/CC 结果信封化（status/summary/artifacts/source_refs）+ 前端任务卡消费信封——预估两个会话
+- ① 并行执行 **✅ 已落地（2026-11-22）**：迁移 0041（plan_steps.depends_on 声明）+
+  validate_steps 校验透传（拒绝自依赖/非法类型）+ create_plan 落库 +
+  `claim_ready_plan_steps` 依赖满足认领（隐式串行存量兼容/显式 [] 并行/
+  混合依赖；单计划并行 ≤3）+ pull 端点并行批次（旧字段同形兼容）+
+  执行器线程池并行跑各自上报 + automation 可取消任务模型（invoke 线程化
+  + DELEGATIONS 取消标志——③ 挂账点清账）。测试 test_plan_parallel.py 6 项
+- ② 结构化契约 **部分落地**：计划结果信封已天然结构化（result_json/
+  summary/script 落库 + plan_runs 事件溯源）；automation/CC 自由文本的
+  artifacts 解析与前端任务卡信封消费挂账下一批
 - ④ 审查者模式 **✅ 已落地（2026-11-22，`yuanai_core/tools/review_tools.py`）**：`review_dashboard` 工具（L0 只读）——读看板缓存全量 HTML（剥标签+5 万字截断）交独立审查调用出结构化结论（verdict/要点/风险/建议），非 JSON 兜底原样返回，异常人话；主模型只拿结论不读全文。测试 test_review_tools.py 6 项
 - **开工条件**：用户拍板立项（当前看板无此线）；建议排在 T7 娱乐生图/T12 合规运营之后评估（用户感知更强的产品线优先）
 

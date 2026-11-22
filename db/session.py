@@ -467,6 +467,9 @@ class PlanStep(Base):
     last_message = Column(String(500), nullable=False, server_default='')
     result_json = Column(Text, nullable=True)          # {"text","blocks","truncated","script"}
     error = Column(String(1000), nullable=False, server_default='')
+    # T25 ①（2026-11-22）：依赖声明——JSON 数组（依赖步骤 step_no）；显式 "[]"
+    # =无依赖可并行；NULL/空串=隐式依赖上一步（存量串行语义兼容）
+    depends_on = Column(Text, nullable=True)
     create_time = Column(TIMESTAMP, server_default=func.now())
     update_time = Column(TIMESTAMP, server_default=func.now(), onupdate=func.now())
     __table_args__ = (UniqueConstraint('plan_id', 'step_no', name='uq_plan_step_no'),)
@@ -1519,12 +1522,18 @@ class AgentDatabase:
             sess.add(plan)
             sess.flush()
             for i, s in enumerate(steps, 1):
+                # T25 ①（2026-11-22）：depends_on 透传——显式列表序列化落库；
+                # 空/缺省 → NULL（执行器按隐式依赖上一步处理，存量串行语义）
+                deps = s.get("depends_on")
+                deps_json = (json.dumps([int(d) for d in deps], ensure_ascii=False)
+                             if isinstance(deps, list) and deps else None)
                 sess.add(PlanStep(
                     plan_id=plan.id, user_id=user_id, step_no=i,
                     skill=s.get("skill", "analysis"),
                     script=str(s.get("script", ""))[:64],
                     desc=str(s.get("desc", ""))[:500],
-                    params_json=json.dumps(s.get("params", {}) or {}, ensure_ascii=False)))
+                    params_json=json.dumps(s.get("params", {}) or {}, ensure_ascii=False),
+                    depends_on=deps_json))
             sess.commit()
             plan_id = plan.id
         except Exception:
@@ -1664,10 +1673,102 @@ class AgentDatabase:
         finally:
             sess.close()
 
+    def claim_ready_plan_steps(self, user_id: int, device_id: str,
+                               max_steps: int = 3) -> list:
+        """T25 ①（2026-11-22）：并行认领——认领该用户**依赖已满足**的 pending
+        步骤（最多 max_steps 个），返回 [{"plan","step","prev"}, ...] 或 []。
+
+        依赖判定：depends_on 显式 JSON（"[1,2]"）→ 前驱全部 done 才就绪；
+        NULL/空串 → 隐式依赖上一步（存量串行语义）；显式 "[]" → 无依赖。
+        同计划可并行（不再排除有 running 步骤的计划），单计划并行数受
+        max_steps 约束；每个步骤独立 CAS（rowcount==1 才算抢到）。"""
+        import json as _json
+        sess = self.Session()
+        try:
+            claimed = []
+            for _ in range(max_steps * 3):  # 候选循环上限（CAS 失败重找）
+                cands = (sess.query(PlanStep).join(Plan, Plan.id == PlanStep.plan_id)
+                         .filter(PlanStep.user_id == user_id,
+                                 PlanStep.status == 'pending',
+                                 Plan.status.in_(('queued', 'running')))
+                         .order_by(PlanStep.plan_id, PlanStep.step_no)
+                         .limit(40).all())
+                # 依赖满足过滤：同计划 done 步骤号集合
+                by_plan: dict = {}
+                for c in cands:
+                    if c.plan_id not in by_plan:
+                        done_nos = {r[0] for r in sess.query(PlanStep.step_no).filter(
+                            PlanStep.plan_id == c.plan_id,
+                            PlanStep.status == 'done').all()}
+                        by_plan[c.plan_id] = done_nos
+                chosen = None
+                for c in cands:
+                    # 同计划已认领数（本批次内）控制：单计划并行 ≤ max_steps
+                    if sum(1 for x in claimed
+                           if x["step"].get("plan_id") == c.plan_id) >= max_steps:
+                        continue
+                    deps = self._step_depends_on(c)
+                    if all(d in by_plan[c.plan_id] for d in deps):
+                        chosen = c
+                        break
+                if chosen is None:
+                    break
+                n = sess.query(PlanStep).filter(
+                    PlanStep.id == chosen.id, PlanStep.status == 'pending'
+                ).update({
+                    "status": "running", "claimed_at": func.now(),
+                    "claimed_by": device_id or "",
+                    "attempt": PlanStep.attempt + 1,
+                    "started_at": func.coalesce(PlanStep.started_at, func.now()),
+                    "progress": 0, "update_time": func.now(),
+                }, synchronize_session=False)
+                sess.commit()
+                if n != 1:
+                    continue  # 被别的设备抢走 → 找下一个候选
+                sess.query(Plan).filter(Plan.id == chosen.plan_id,
+                                        Plan.status == 'queued').update(
+                    {"status": "running", "update_time": func.now()},
+                    synchronize_session=False)
+                sess.commit()
+                self.append_plan_run(chosen.plan_id, chosen.id, user_id, "claimed",
+                                     "pending", "running", "步骤认领（本机开始执行）",
+                                     {"step_no": chosen.step_no, "skill": chosen.skill},
+                                     device_id or "")
+                plan = self.get_plan(chosen.plan_id, user_id)
+                steps = self.get_plan_steps(chosen.plan_id, user_id)
+                step = steps[chosen.step_no - 1] if len(steps) >= chosen.step_no else {
+                    "id": chosen.id, "step_no": chosen.step_no, "plan_id": chosen.plan_id,
+                    "skill": chosen.skill, "script": chosen.script, "desc": chosen.desc,
+                    "params_json": chosen.params_json}
+                prev = self._prev_step_summaries(chosen.plan_id, chosen.step_no, user_id)
+                claimed.append({"plan": plan or {}, "step": step, "prev": prev or []})
+                if len(claimed) >= max_steps:
+                    break
+            return claimed
+        finally:
+            sess.close()
+
+    @staticmethod
+    def _step_depends_on(step) -> list:
+        """步骤依赖解析（T25 ①）：显式 JSON 列表；NULL/空串 → [step_no-1] 隐式
+        依赖上一步（存量兼容）；显式空数组 → 无依赖"""
+        import json as _json
+        raw = (step.depends_on or "").strip()
+        if raw:
+            try:
+                deps = _json.loads(raw)
+                if isinstance(deps, list):
+                    return [int(d) for d in deps if int(d) > 0]
+            except (ValueError, TypeError):
+                pass
+        return [int(step.step_no) - 1] if int(step.step_no or 1) > 1 else []
+
     def claim_next_plan_step(self, user_id: int, device_id: str) -> dict:
         """CAS 原子认领该用户下一个 pending 步骤（只认领 queued/running 计划）。
         返回 {"plan":..., "step":..., "prev":[...]} 或 None（无事可做）。
-        排他点：UPDATE ... WHERE status='pending'，rowcount==1 才算抢到。"""
+        排他点：UPDATE ... WHERE status='pending'，rowcount==1 才算抢到。
+        （T25 ① 后 pull 改走 claim_ready_plan_steps 并行版；本方法保留给
+        严格串行场景与既有测试。）"""
         sess = self.Session()
         try:
             for _ in range(3):

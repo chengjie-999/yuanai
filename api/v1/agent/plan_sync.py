@@ -112,15 +112,18 @@ def agent_plan_status(request: Request, body: StatusBody):
 
 @router.post("/pull")
 def agent_pull(request: Request, body: PullBody):
-    """拉取认领下一步（执行器 10s 空转轮询）。先重置本设备超时认领（断点续跑）。"""
+    """拉取认领就绪步骤批次（T25 ① 2026-11-22 并行版：依赖满足的步骤一次
+    认领多个；执行器 10s 空转轮询）。先重置本设备超时认领（断点续跑）。
+    向后兼容：steps 列表为空 → {"empty": True}；单步时旧字段 plan/step/prev
+    同形保留（旧执行器可继续工作）。"""
     uid = require_agent_uid(request)
     device_id = request.headers.get("X-Agent-Id", "")
     db = _db()
     db.reset_stale_plan_claims(uid, device_id=device_id, timeout_s=900)
-    claimed = db.claim_next_plan_step(uid, device_id)
+    claimed = db.claim_ready_plan_steps(uid, device_id, max_steps=3)
     if not claimed:
         return {"empty": True}
-    return {"empty": False, **claimed}
+    return {"empty": False, "steps": claimed, **claimed[0]}
 
 
 @router.post("/progress")

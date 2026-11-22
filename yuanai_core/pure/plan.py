@@ -90,8 +90,20 @@ def validate_steps(steps_raw) -> tuple:
             if len(sv) > MAX_PARAM_VAL_LEN or any(m in sv for m in FORBIDDEN_MARKERS):
                 return [], f"参数 {k} 非法"
             clean[str(k)[:50]] = v
+        # T25 ①（2026-11-22）：depends_on 校验透传——列表元素为正整数步骤号、
+        # 不得依赖自身；空数组=显式无依赖（可并行）
+        depends = s.get("depends_on")
+        if depends is None:
+            deps_out = None
+        elif isinstance(depends, list) and all(isinstance(d, (int, float)) and
+                                               int(d) > 0 for d in depends):
+            deps_out = sorted({int(d) for d in depends})
+            if len(steps) + 1 in deps_out or any(d > MAX_STEPS for d in deps_out):
+                return [], "depends_on 依赖步骤号非法（不得依赖自身或超出步骤数）"
+        else:
+            return [], "depends_on 必须是步骤号数组（如 [1,2]；无依赖用 []）"
         steps.append({"skill": skill, "script": script, "desc": desc[:MAX_DESC_LEN],
-                      "params": clean})
+                      "params": clean, "depends_on": deps_out})
     return steps, ""
 
 

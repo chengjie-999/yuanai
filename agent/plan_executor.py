@@ -196,24 +196,52 @@ class PlanExecutor:
     # ---------------- 循环 ----------------
 
     def run_once(self) -> dict:
-        """单轮：拉取 → 执行 → 上报；返回本轮摘要"""
-        # 2026-10-19 修复：后台线程未设用户/请求上下文——registry 把 .owner 写成 0
-        # （script-html 归属校验判 404）、停止联动拿不到 rid
-        try:
-            from yuanai_core.rag import current_user_id, current_request_id
-            plan_owner = self._http_uid or 0
-            if plan_owner:
-                current_user_id.set(plan_owner)
-            current_request_id.set(f"plan-{plan.get('id', 0)}")
-        except Exception:
-            pass
+        """单轮：拉取 → 并行执行就绪步骤 → 各自上报；返回本轮摘要。
+
+        T25 ①（2026-11-22 并行版）：pull 返回依赖已满足的步骤批次（≤3），
+        线程池并行执行（脚本子进程互不干扰：输出目录/看板缓存 key 独立）；
+        依赖未满足的步骤由云端认领判定挡在队列外。
+        """
         r = self._http("/pull", {}, timeout=30)
         if r.get("ok") is False:
             logger.warning("计划拉取失败: %s", r.get("detail"))
             return {"idle": True, "error": r.get("detail")}
         if not r or r.get("empty"):
             return {"idle": True}
-        plan, step, prev = r.get("plan") or {}, r.get("step") or {}, r.get("prev") or []
+        batch = r.get("steps") or []
+        if not batch:
+            # 旧单步形态兼容
+            batch = [{"plan": r.get("plan") or {}, "step": r.get("step") or {},
+                      "prev": r.get("prev") or []}]
+        if len(batch) == 1:
+            plan, step, prev = batch[0]["plan"], batch[0]["step"], batch[0]["prev"]
+            return self._run_one_step(plan, step, prev)
+
+        # 并行执行（线程池）；每步独立上报，互不阻塞
+        from concurrent.futures import ThreadPoolExecutor
+        summary = {"executed": 0, "parallel": len(batch)}
+        with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+            futures = [pool.submit(self._run_one_step, b["plan"], b["step"], b["prev"])
+                       for b in batch]
+            for f in futures:
+                try:
+                    one = f.result()
+                    summary["executed"] += int(one.get("executed", 0))
+                except Exception as e:
+                    logger.warning("并行步骤异常: %s", e)
+        return summary
+
+    def _run_one_step(self, plan: dict, step: dict, prev: list) -> dict:
+        """执行单个已认领步骤并上报（并行线程内运行；上下文变量线程本地）"""
+        # 2026-10-19 修复：后台线程未设用户/请求上下文——registry 把 .owner 写成 0
+        # （script-html 归属校验判 404）、停止联动拿不到 rid
+        try:
+            from yuanai_core.rag import current_user_id, current_request_id
+            if self._http_uid:
+                current_user_id.set(self._http_uid)
+            current_request_id.set(f"plan-{plan.get('id', 0)}")
+        except Exception:
+            pass
         state, payload = self._execute_step(plan, step, prev)
         if state == "done":
             ok = self._report("/step-done", {"step_id": step["id"], **payload})

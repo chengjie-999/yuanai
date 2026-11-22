@@ -53,7 +53,7 @@ def _make_automation_delegate_tool(orch):
         agent = orch._get_or_create_agent(skill_config)
         rid = current_request_id.get() or ""
         progress_cb = lambda cur, total, msg: orch._emit_event(progress(cur, total, msg, rid))  # noqa: E731
-        result = agent.run(prompt, progress_cb=progress_cb)
+        result = agent.run(prompt, progress_cb=progress_cb, request_id=rid)
         orch._emit_activity(f"{skill_config.display_name}已完成", "")
         return result
 
@@ -342,7 +342,8 @@ class Orchestrator:
         rid_ctx = current_request_id.get() or ""
         progress_cb = lambda cur, total, msg: self._emit_event(progress(cur, total, msg, rid_ctx))  # noqa: E731
         try:
-            result = await asyncio.to_thread(agent.run, prompt, progress_cb=progress_cb)
+            result = await asyncio.to_thread(agent.run, prompt,
+                                             progress_cb=progress_cb, request_id=rid)
         except Exception as e:
             logger.error("定向分派 %s 异常: %s", skill_name, e, exc_info=True)
             yield error_event(str(e), rid)

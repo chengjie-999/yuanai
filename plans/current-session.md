@@ -4,16 +4,15 @@
 
 ## 当前任务
 
-审计与登记批次全部完成，**等待用户指令开工 T23-P0（安全止血，最高优先级）**。
+T23-P0 安全止血六项全部落地并提交（16 files），**本批收尾；T23-P1 待新会话开工**。
 
 ## 最近改动
 
-- 本批 8 提交：T22/#12/#13/#14/T3T4/T6 全量执行 → `a60d996` T23 修复方案登记 → `13b426f` 上下文治理 hooks（压缩存档+交接单注入+主动压缩阈值 20 万）→ `f825a69` T25 委派子智能体借鉴方案 + 交接单注入扩展全部会话启动
-- 待办队列：#8 T23-P0 安全止血 / #9 T23-P1 正确性 / #10 T23-P2 技术债 / #11 T24 CLAUDE.md 瘦身
-- 本批顺手修复：迁移 op.Column→sa.Column（alembic 1.17 兼容）、定时器 durable 陷阱教训入记忆、本地 register_open 恢复默认
+- T23-P0 六项（commit `P0 安全止血`，本会话）：① PUT /auth/agent-models + /agent-voices 加 require_admin + MODELS 白名单（用户侧设置页两张分配卡移除）② /agent/usage user_id 强制设备绑定推导 ③ svgSanitize.ts 直渲前清洗 + 真机验证脚本（抓出 XML querySelector 大小写敏感真 bug）④ /knowledge/img 私有源归属校验 + SVG attachment/CSP 头 ⑤ get_client_ip 内网直连方采信 XFF + TRUST_PROXY_HEADERS 开关 ⑥ LLM 代理输入审核/每日配额 300/输出审核
+- 测试：test_audit_fix_p0_2026_11.py 17 项 + 存量回归；全量 1067 过（既有 flaky drain_buffer 与本次无关，干净 HEAD 同败已对照验证）；tsc + build + eslint（svgSanitize 干净）过
+- 待办队列：#9 T23-P1 正确性 / #10 T23-P2 技术债 / #11 T24 CLAUDE.md 瘦身
 
 ## 下一步
 
-- **T23-P0 开工**（用户说「继续 T23-P0」即开工，方案 `plans/audit-fix-2026-11.md` §P0 六项）：agent-models/agent-voices 越权、/agent/usage 伪造、SVG XSS sanitize、知识库图片越权、限流真实 IP、LLM 代理审核+配额
-- T23-P1/P2 各开新会话（一会话一任务纪律）
-- T24 CLAUDE.md 瘦身（745 行 → ≤200 行）；T25 委派机制借鉴待 T23 全清后评估
+- **T23-P1 正确性**（方案 `plans/audit-fix-2026-11.md` §P1 五项：资金原子性/注销级联/候选事务/前端流竞态/时区）——新会话开工，一会话一批纪律
+- 之后 T23-P2 技术债 → T24 CLAUDE.md 瘦身（T25 委派借鉴待 T23 全清后评估）

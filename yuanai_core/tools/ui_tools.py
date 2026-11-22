@@ -27,3 +27,14 @@ def set_chat_backend(backend: str) -> str:
     label = {"auto": "自动（本机优先）", "cloud": "云端", "local": "本机"}[backend]
     return f"已将执行后端切换为：{label}"
 
+
+@tool
+def set_reasoning_effort(effort: str) -> str:
+    """切换推理强度。effort 参数只能是 'low'（快答：快速简洁、少思考）、
+    'medium'（均衡）或 'high'（深思：复杂任务深度推理）。
+    用户要求「快一点」「简洁回答」「深入思考一下」「认真分析」等推理强度偏好时调用。"""
+    if effort not in ("low", "medium", "high"):
+        return "effort 参数必须是 'low'、'medium' 或 'high'"
+    label = {"low": "快答", "medium": "均衡", "high": "深思"}[effort]
+    return f"已将推理强度切换为：{label}"
+

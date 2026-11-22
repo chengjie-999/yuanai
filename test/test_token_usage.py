@@ -65,10 +65,16 @@ def test_handler_never_raises(monkeypatch):
 def test_drain_buffer_preserves_rows():
     """回归（2026-10-22 修复）：`rows, _buffer[:] = _buffer, []` 中 rows 与 _buffer
     是同一 list 对象，切片赋值把 rows 也清空 → `if rows` 永远 False，
-    用量数据自诞生起全部静默丢弃。_drain_buffer 必须 copy 后 clear。"""
+    用量数据自诞生起全部静默丢弃。_drain_buffer 必须 copy 后 clear。
+
+    T23-P2 收尾（2026-11-22）：测试开头先清共享缓冲——全量跑时其他测试的
+    record_usage 残留行在缓冲里（间隔冲刷未触发），drain 会带上它们导致
+    flaky；自清后与顺序无关。
+    """
     from yuanai_core import usage as u
 
     with u._buffer_lock:
+        u._drain_buffer()  # 清残留（既有 flaky drain_buffer 的根因收口）
         u._buffer.append({"model": "drain-test"})
         rows = u._drain_buffer()
     assert rows == [{"model": "drain-test"}]

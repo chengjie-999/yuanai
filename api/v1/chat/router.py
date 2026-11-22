@@ -343,7 +343,8 @@ async def _bridge_sse(queue: asyncio.Queue, request_id: str, user_id: int = 0,
 
 
 def _ui_events(event: dict) -> list:
-    """UI 联动工具拦截：set_theme → theme_event；set_chat_backend → backend_event
+    """UI 联动工具拦截：set_theme → theme_event；set_chat_backend → backend_event；
+    set_reasoning_effort → effort_event（T10 挂账 2026-11-22 收尾）。
     （工具自身继续正常执行返回，真实切换由前端事件执行）"""
     if event.get("type") == "tool_start":
         data = event.get("data") or {}
@@ -354,6 +355,9 @@ def _ui_events(event: dict) -> list:
         if data.get("name") == "set_chat_backend" and isinstance(args, dict) \
                 and args.get("backend") in ("auto", "cloud", "local"):
             return [{"type": "backend_event", "data": {"backend": args["backend"]}}]
+        if data.get("name") == "set_reasoning_effort" and isinstance(args, dict) \
+                and args.get("effort") in ("low", "medium", "high"):
+            return [{"type": "effort_event", "data": {"effort": args["effort"]}}]
     return []
 
 

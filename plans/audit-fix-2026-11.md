@@ -48,7 +48,7 @@
 - #2 middleware 补 `require_user`；plan/planet/candidates 三份 `_uid` 合一为 `from api.v1.middleware import require_user as _uid`
 - #3 `yuanai_core/pure/agent_remote.py` 扩展 `agent_http_call`（显式 base/凭据，失败不抛带 status）+ `agent_http_text`（非 JSON 响应）+ `agent_http_bytes`（二进制）；收口 plan_executor/vault_sync/mcp_server/claude_bridge 五处自建 urllib（main.py 注册端点豁免=公开端点异常分类语义）；调用方失败语义改「ok:False 判定」，test_plan_executor/test_mcp_server mock 同步更新
 - #4 `db.get_user_balance` 单点；script_billing/chat._check_arrears 收口（subscriptions._balance 已是转发）
-- #5 pubmed 收口：medical/router.py 删副本 import 自 pubmed_tools（diff 验证零漂移；源版 timeout=15+合规 UA 更优）；**RFM 不合并**——两版打分口径不同（API=均值、脚本=百分位），强并改行为，统一口径挂账
+- #5 pubmed 收口：medical/router.py 删副本 import 自 pubmed_tools（diff 验证零漂移；源版 timeout=15+合规 UA 更优）；**RFM 复核收口（2026-11-22）**：两版实际同为均值二分口径（脚本注释「百分位打分」误导——百分位只是附加展示列），注释已修正，挂账解除无需合并
 - #6 `_preflight()` 收口 /stream 与 /claude-stream 的「内容安全+欠费+白名单」重复预检（decision 分流/配额/图片切换保留调用方）
 - #7 models_file 写锁：RLock + 唯一 tmp 文件名 + `update_models_file`（锁内读-改-写原子序列）；多进程部署下文件锁挂账（单 worker 部署有效）
 - #8 middleware 冻结态 Redis 缓存 60s（只缓存已冻结——冻结即时生效、解冻延迟 ≤60s；非冻结不缓存）
@@ -63,7 +63,7 @@
 | 2 | 鉴权样板散落 35+ 处 | middleware 补 `require_user` 收口；`_uid` 三份合一 |
 | 3 | Agent HTTP 桥接 6 处自建 urllib | 统一走 `yuanai_core/pure/agent_remote.py` 单点（补 headers/超时参数） |
 | 4 | 余额口径 4 处各写 | `db.get_user_balance` 单点 |
-| 5 | pubmed 双份 / RFM 双份 | 抽 `yuanai_core/pure/pubmed.py`、`pure/rfm.py`（执行中修正：pubmed ✅ 已收口 import 自 pubmed_tools；RFM 两版打分口径不同——API=均值、脚本=百分位，强并改行为，不合并，统一口径挂账） |
+| 5 | pubmed 双份 / RFM 双份 | ✅ 已收口：pubmed import 自 pubmed_tools（diff 零漂移）；RFM 复核两版同为均值口径（注释误导已修正），无需合并 |
 | 6 | `/stream` 与 `/claude-stream` 五段预检重复 | 抽 `_preflight()` |
 | 7 | models.json 并发写无锁 | 写锁（线程锁 + 唯一 tmp 文件名） |
 | 8 | middleware 每请求同步查库 | 冻结态 Redis 缓存（60s TTL）+ 失效即查 |

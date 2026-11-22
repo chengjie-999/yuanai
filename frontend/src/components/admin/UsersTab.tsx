@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
+import Select from '../common/Select'
 import { Spinner, Empty, ErrorMsg, Card, btnPrimary, btnDangerSm, inputStyle, badge, headers, API_BASE, fmtCost, fmtCostNeg4, fmtCostSigned } from './shared'
 import { freezeUser } from '../../api'
 import { XIcon } from '../icons'
@@ -217,9 +218,9 @@ export default function UsersTab() {
                 )}
               </button>
             </div>
-            <select value={newRole} onChange={(e) => setNewRole(e.target.value)} style={{ padding: '8px 10px', borderRadius: 6, border: '1px solid var(--border)', fontSize: 13, outline: 'none', background: 'var(--bg-input)', color: 'var(--text-primary)' }}>
-              <option value="user">user</option><option value="admin">admin</option>
-            </select>
+            <Select value={newRole} onChange={setNewRole} ariaLabel="选择角色"
+              options={[{ value: 'user', label: 'user' }, { value: 'admin', label: 'admin' }]}
+              style={{ padding: '8px 10px', fontSize: 13 }} />
             <button onClick={handleCreateUser} title="确定" aria-label="确定" style={btnPrimary}>确定</button>
             <button onClick={() => { setShowCreate(false); setNewPassword2(''); setShowPw(false) }} title="取消" aria-label="取消" style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 13, color: 'var(--text-muted)' }}>取消</button>
           </div>

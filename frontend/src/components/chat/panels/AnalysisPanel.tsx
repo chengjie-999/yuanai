@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import Select from '../../common/Select'
 import { fetchDatasets, fetchDatasetAnalysis, uploadDataset, API_BASE, authHeaders } from '../../../api'
 import AnalysisResultView from '../../AnalysisResultView'
 import { downloadBlob } from '../helpers'
@@ -94,20 +95,14 @@ export default function AnalysisPanel() {
       <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--border-light)', flexShrink: 0 }}>
         <input ref={fileRef} type="file" accept=".csv,.xlsx,.xls,.json" onChange={handleUpload} style={{ display: 'none' }} />
         <div style={{ display: 'flex', gap: 6 }}>
-          <select
-            value={selectedId ?? ''}
-            onChange={(e) => { const v = Number(e.target.value); if (v) handleAnalyze(v) }}
-            style={{
-              flex: 1, padding: '6px 10px', borderRadius: 6,
-              border: '1px solid var(--border)', fontSize: 13, outline: 'none',
-              background: 'var(--bg-input)', color: 'var(--text-primary)',
-            }}
-          >
-            <option value="">选择数据集分析...</option>
-            {datasets.map((d: any) => (
-              <option key={d.id} value={d.id}>{d.name} ({d.file_type})</option>
-            ))}
-          </select>
+          <Select
+            value={selectedId != null ? String(selectedId) : ''}
+            onChange={(v) => { const n = Number(v); if (n) handleAnalyze(n) }}
+            ariaLabel="选择数据集"
+            options={[{ value: '', label: '选择数据集' }].concat(
+              (datasets || []).map((d: any) => ({ value: String(d.id), label: d.name })))}
+            style={{ flex: 1 }}
+          />
           <button onClick={() => fileRef.current?.click()} disabled={uploading}
             style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg-secondary)', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 4 }}>
             {uploading ? '上传中...' : <><UploadIcon size={13} /> 上传</>}

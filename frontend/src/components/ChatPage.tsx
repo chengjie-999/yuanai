@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
-import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, API_BASE, getToken, authHeaders, shareSession, fetchUserPrefs, putUserPrefs } from '../api'
+import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, API_BASE, getToken, authHeaders, shareSession, fetchUserPrefs, putUserPrefs } from '../api'
 import type { ChatMessage } from '../types'
 import { senderFromTool, AGENT_CONFIG, WINDOW_AGENTS } from '../config/agents'
 import { encodeMsg, newMsgId, buildHistoryWithToolContext } from './chat/helpers'
@@ -870,6 +870,15 @@ ${full}
         // N3：模型/用户命令切换执行后端 → 分段开关跟随
         const b = event.data?.backend
         if (b === 'auto' || b === 'cloud' || b === 'local') setChatBackend(b)
+      } else if (event.type === 'effort_event') {
+        // T10（2026-11-22 收尾）：模型自主调 set_reasoning_effort → 推理强度
+        // 前端联动（分段开关/滑块跟随 + localStorage 持久化）
+        const e = event.data?.effort
+        if (e === 'low' || e === 'medium' || e === 'high') {
+          setEffortState(e)
+          setStoredEffort(e)
+          flashNotice(['推理强度已切为快答', '推理强度已切为均衡', '推理强度已切为深思'][['low', 'medium', 'high'].indexOf(e)])
+        }
       } else if (event.type === 'mode_event') {
         // 模式自主路由（2026-10-22）：后端模型判定切换娱乐/工作 → 分段开关跟随
         const m = event.data?.mode

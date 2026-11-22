@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import Select from '../common/Select'
 import { Spinner, Empty, ErrorMsg, Card, CardHeader, btnPrimary, inputStyle, headers, safeJson, API_BASE } from './shared'
 import { XIcon } from '../icons'
 import Modal from '../Modal'
@@ -155,16 +156,13 @@ export default function ModelsTab() {
                 <tr key={key} style={{ borderBottom: '1px solid var(--border-light)' }}>
                   <td style={{ padding: '10px 14px', fontSize: 13, color: 'var(--text-primary)' }}>{label}</td>
                   <td style={{ padding: '10px 14px' }}>
-                    <select value={agentModels[key] || ''} onChange={(e) => setAgentModels((p) => ({ ...p, [key]: e.target.value }))}
-                      style={{ ...inputStyle, minWidth: 280, padding: '6px 10px' }}>
-                      {agentModels[key] && !models[agentModels[key]] && (
-                        <option value={agentModels[key]}>{agentModels[key]}</option>
-                      )}
-                      {Object.entries(models).map(([id, info]) => {
-                        if (!info || typeof info !== 'object') return null
-                        return <option key={id} value={id}>{id}</option>
-                      })}
-                    </select>
+                    <Select value={agentModels[key] || ''} onChange={(v) => setAgentModels((p) => ({ ...p, [key]: v }))}
+                      ariaLabel="分配模型"
+                      options={[{ value: '', label: '选择模型…' }].concat(
+                        Object.entries(models)
+                          .filter(([, info]) => info && typeof info === 'object')
+                          .map(([id]) => ({ value: id, label: id })))}
+                      style={{ ...inputStyle, minWidth: 280, padding: '6px 10px' }} />
                   </td>
                   <td style={{ padding: '10px 14px' }} />
                 </tr>

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import Select from './common/Select'
 import { getStoredModel, setStoredModel, fetchModels, getStoredEffort, setStoredEffort } from '../api'
 import { fetchCustomModels, saveCustomModels, type CustomModelInfo } from '../api'
 import MemoryCard from './MemoryCard'
@@ -105,15 +106,13 @@ export default function SettingsPage() {
               <div style={C.label}>默认对话模型</div>
               <div style={C.hint}>新对话使用的 AI 模型</div>
             </div>
-            <select
+            <Select
               value={chatModel}
-              onChange={e => { setChatModel(e.target.value); setStoredModel(e.target.value) }}
-              style={C.select}
-            >
-              {modelOptions.map(m => (
-                <option key={m.value} value={m.value}>{m.label}</option>
-              ))}
-            </select>
+              onChange={(v) => { setChatModel(v); setStoredModel(v) }}
+              ariaLabel="默认对话模型"
+              options={modelOptions.map((m) => ({ value: m.value, label: m.label }))}
+              style={{ minWidth: 180 }}
+            />
           </div>
         </div>
 

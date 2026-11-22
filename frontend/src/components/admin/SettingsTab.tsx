@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Card, CardHeader, headers, safeJson, API_BASE } from './shared'
 import { uploadFile } from '../../api'
+import Select from '../common/Select'
 
 const row: React.CSSProperties = {
   display: 'flex', alignItems: 'center', justifyContent: 'space-between',
@@ -230,10 +231,9 @@ export default function SettingsTab() {
         </div>
         <div style={{ padding: '12px 20px', display: 'flex', flexDirection: 'column', gap: 8, borderBottom: '1px solid var(--border-light)' }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <select value={annKind} onChange={(e) => setAnnKind(e.target.value)} style={select}>
-              <option value="site">平台更新</option>
-              <option value="agent">Agent 更新</option>
-            </select>
+            <Select value={annKind} onChange={setAnnKind} ariaLabel="公告类型"
+              options={[{ value: 'site', label: '平台更新' }, { value: 'agent', label: 'Agent 更新' }]}
+              style={select} />
             <input value={annTitle} onChange={(e) => setAnnTitle(e.target.value)} maxLength={100}
               placeholder="公告标题" style={{ ...input, flex: 1 }} />
           </div>
@@ -452,9 +452,9 @@ export default function SettingsTab() {
               {f.kind === 'bool' ? (
                 <Toggle checked={!!cfg[f.key]} onChange={(v) => setVal(f.key, v)} />
               ) : f.kind === 'select' ? (
-                <select value={cfg[f.key] ?? ''} onChange={(e) => setVal(f.key, e.target.value)} style={select}>
-                  {(f.choices || []).map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
+                <Select value={cfg[f.key] ?? ''} onChange={(v) => setVal(f.key, v)} ariaLabel={f.key}
+                  options={(f.choices || []).map((c: string) => ({ value: c, label: c }))}
+                  style={select} />
               ) : (
                 <input type="number" step={f.step ?? 1} value={cfg[f.key] ?? ''} onChange={(e) => setVal(f.key, Number(e.target.value))} style={{ ...input, maxWidth: 120 }} />
               )}

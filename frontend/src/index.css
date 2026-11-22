@@ -149,6 +149,12 @@ input, textarea, select {
   background: var(--bg-secondary);
 }
 
+/* 分段开关激活微弹（T10 2026-11-22：0.18s 微交互规范内） */
+@keyframes seg-pop {
+  from { transform: scale(0.92); }
+  to   { transform: scale(1); }
+}
+
 @keyframes pulse {
   0%, 100% { opacity: 0.3; }
   50% { opacity: 1; }

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import Select from '../common/Select'
 import { Spinner, Empty, ErrorMsg, Card, btnPrimary, btnDangerSm, inputStyle, headers, API_BASE } from './shared'
 import { uploadFileWithProgress } from '../../api'
 import { useAuth } from '../../contexts/AuthContext'
@@ -406,13 +407,11 @@ export default function AgentDevicesTab() {
         <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 10 }}>签发长令牌</div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>用户</span>
-          <select value={tokenUserId} onChange={(e) => setTokenUserId(e.target.value === '' ? '' : Number(e.target.value))}
-            style={{ ...inputStyle, width: 200 }}>
-            <option value="">当前管理员（自己）</option>
-            {users.map((u) => (
-              <option key={u.id} value={u.id}>{u.username}（#{u.id}）</option>
-            ))}
-          </select>
+          <Select value={String(tokenUserId)} onChange={(v) => setTokenUserId(v === '' ? '' : Number(v))}
+            ariaLabel="选择令牌用户"
+            options={[{ value: '', label: '当前管理员（自己）' }].concat(
+              users.map((u: any) => ({ value: String(u.id), label: `${u.username}（#${u.id}）` })))}
+            style={{ ...inputStyle, width: 200 }} />
           <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>有效期</span>
           <input type="number" min={1} max={90} value={tokenDays}
             onChange={(e) => setTokenDays(Math.max(1, Math.min(90, Number(e.target.value) || 90)))}
@@ -477,12 +476,12 @@ export default function AgentDevicesTab() {
                       <span>{d.username} (#{d.user_id})</span>
                     ) : d.registered ? (
                       <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                        <select value={bindUserId[d.agent_id] || ''}
-                          onChange={(e) => setBindUserId((p) => ({ ...p, [d.agent_id]: e.target.value }))}
-                          style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border)', fontSize: 12, background: 'var(--bg-input)', color: 'var(--text-primary)', outline: 'none' }}>
-                          <option value="">选择用户…</option>
-                          {users.map((u) => <option key={u.id} value={u.id}>{u.username} (#{u.id})</option>)}
-                        </select>
+                        <Select value={bindUserId[d.agent_id] || ''}
+                          onChange={(v) => setBindUserId((p) => ({ ...p, [d.agent_id]: v }))}
+                          ariaLabel="选择绑定用户"
+                          options={[{ value: '', label: '选择用户…' }].concat(
+                            users.map((u: any) => ({ value: String(u.id), label: `${u.username} (#${u.id})` })))}
+                          style={{ padding: '5px 8px', fontSize: 12 }} />
                         <button onClick={() => handleBind(d.agent_id)} title="绑定用户" aria-label="绑定用户"
                           style={{ ...btnPrimary, padding: '4px 12px', fontSize: 12 }}>绑定</button>
                       </div>

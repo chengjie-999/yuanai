@@ -243,12 +243,14 @@ export default function InputArea({ input, setInput, loading, handleSend, images
                 <div style={{ display: 'flex', border: '1px solid var(--border)', borderRadius: 999, overflow: 'hidden' }}>
                   <button onClick={() => { if (entMode) { toggleEntMode(); flashTip('已切换：工作模式') } }} aria-label="工作模式"
                     style={{ border: 'none', cursor: 'pointer', padding: '4px 12px', fontSize: 12, fontWeight: 600,
-                      background: entMode ? 'transparent' : 'var(--accent-light)', color: entMode ? 'var(--text-secondary)' : 'var(--accent)', transition: 'all 0.15s' }}>
+                      background: entMode ? 'transparent' : 'var(--accent-light)', color: entMode ? 'var(--text-secondary)' : 'var(--accent)', transition: 'all 0.15s',
+                      ...(!entMode ? { animation: 'seg-pop 0.18s cubic-bezier(0.34, 1.56, 0.64, 1)' } : null) }}>
                     工作
                   </button>
                   <button onClick={() => { if (!entMode) { toggleEntMode(); flashTip('已切换：娱乐模式（云端直达）') } }} aria-label="娱乐模式"
                     style={{ border: 'none', cursor: 'pointer', padding: '4px 12px', fontSize: 12, fontWeight: 600,
-                      background: entMode ? 'var(--accent-light)' : 'transparent', color: entMode ? 'var(--accent)' : 'var(--text-secondary)', transition: 'all 0.15s' }}>
+                      background: entMode ? 'var(--accent-light)' : 'transparent', color: entMode ? 'var(--accent)' : 'var(--text-secondary)', transition: 'all 0.15s',
+                      ...(entMode ? { animation: 'seg-pop 0.18s cubic-bezier(0.34, 1.56, 0.64, 1)' } : null) }}>
                     娱乐
                   </button>
                 </div>

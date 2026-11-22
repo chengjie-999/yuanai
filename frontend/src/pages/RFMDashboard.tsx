@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import Select from '../components/common/Select'
 import { useSearchParams, Link } from 'react-router-dom'
 import { API_BASE, fetchDatasets, authHeaders } from '../api'
 import { ArrowLeftIcon } from '../components/icons'
@@ -47,11 +48,10 @@ export default function RFMDashboard({ onClose, hideBack }: { onClose?: () => vo
         )}
         <span style={{ fontSize: 18, fontWeight: 700, color: '#fff' }}>RFM Customer Analysis</span>
         <div style={{ flex: 1 }} />
-        <select value={datasetId} onChange={(e) => runRFM(e.target.value)}
-          style={{ padding: '6px 12px', borderRadius: 6, border: '1px solid #0f3460', fontSize: 13, background: '#0f3460', color: '#eaeaea', outline: 'none' }}>
-          <option value="">Default file</option>
-          {datasets.map((d: any) => <option key={d.id} value={String(d.id)}>{d.name}</option>)}
-        </select>
+        <Select value={datasetId} onChange={runRFM} ariaLabel="选择数据集"
+          options={[{ value: '', label: 'Default file' }].concat(
+            datasets.map((d: any) => ({ value: String(d.id), label: d.name })))}
+          style={{ background: '#0f3460', border: '1px solid #0f3460', color: '#eaeaea', fontSize: 13 }} />
       </header>
 
       {loading && <div style={{ padding: 40, textAlign: 'center', color: '#eaeaea', fontSize: 14 }}>Analyzing...</div>}

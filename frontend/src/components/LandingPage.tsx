@@ -157,6 +157,16 @@ export default function LandingPage() {
         <div className="landing-orb orb-1" />
         <div className="landing-orb orb-2" />
         <div className="landing-orb orb-3" />
+        {/* 2026-11-22 高级感升级：mesh 光斑 + 星尘粒子（纯 CSS，营销页豁免区） */}
+        <div className="landing-orb orb-4" />
+        <div className="landing-dust" aria-hidden="true">
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+            <span key={i} className="dust-dot" style={{
+              left: `${8 + i * 12}%`, bottom: `${6 + ((i * 7) % 34)}%`,
+              animationDelay: `${-i * 2.1}s`, animationDuration: `${7 + (i % 4) * 2}s`,
+            }} />
+          ))}
+        </div>
         <div className="landing-neural"><NeuralBackground /></div>
         <div className="landing-hero-content">
           <div className="landing-hero-mascot">
@@ -381,14 +391,52 @@ export default function LandingPage() {
           top: 60%; right: 16%;
           animation-delay: -8s;
         }
+        /* mesh 光斑：双色径向渐变（2026 营销页 mesh gradient 方向） */
+        .orb-4 {
+          width: 520px; height: 520px;
+          background: radial-gradient(circle at 30% 30%, rgba(129,140,248,0.30) 0%, rgba(56,189,248,0.18) 45%, transparent 70%);
+          top: -160px; left: 24%;
+          animation-delay: -6s;
+          filter: blur(60px);
+          opacity: 0.6;
+        }
         [data-theme="dark"] .landing-orb { opacity: 0.18; }
         [data-theme="dark"] .orb-1 { background: rgba(96,165,250,0.4); }
         [data-theme="dark"] .orb-2 { background: rgba(59,130,246,0.35); }
         [data-theme="dark"] .orb-3 { background: rgba(129,140,248,0.3); }
+        [data-theme="dark"] .orb-4 {
+          background: radial-gradient(circle at 30% 30%, rgba(129,140,248,0.22) 0%, rgba(56,189,248,0.10) 45%, transparent 70%);
+          opacity: 0.5;
+        }
         @keyframes orb-float {
           0%, 100% { transform: translate(0, 0) scale(1); }
           33%  { transform: translate(30px, -20px) scale(1.05); }
           66%  { transform: translate(-20px, 15px) scale(0.95); }
+        }
+        /* 星尘粒子：缓慢上升 + 明暗呼吸（高级感点缀） */
+        .landing-dust {
+          position: absolute;
+          inset: 0;
+          z-index: 0;
+          pointer-events: none;
+        }
+        .dust-dot {
+          position: absolute;
+          width: 3px; height: 3px;
+          border-radius: 50%;
+          background: var(--accent);
+          opacity: 0.5;
+          animation: dust-rise linear infinite;
+        }
+        [data-theme="dark"] .dust-dot {
+          background: #93c5fd;
+          opacity: 0.6;
+        }
+        @keyframes dust-rise {
+          0%   { transform: translateY(0) scale(1); opacity: 0; }
+          12%  { opacity: 0.55; }
+          88%  { opacity: 0.35; }
+          100% { transform: translateY(-120px) scale(0.4); opacity: 0; }
         }
 
         .landing-hero-content {
@@ -462,10 +510,17 @@ export default function LandingPage() {
           margin: 0 0 12px;
           letter-spacing: 2px;
           background: linear-gradient(120deg, #1e40af 10%, #2563eb 50%, #0ea5e9 95%);
+          background-size: 200% 100%;
           -webkit-background-clip: text;
           background-clip: text;
           -webkit-text-fill-color: transparent;
-          animation: fade-up 0.6s 0.1s cubic-bezier(0.16, 1, 0.3, 1) both;
+          animation: fade-up 0.6s 0.1s cubic-bezier(0.16, 1, 0.3, 1) both,
+                     title-flow 8s ease-in-out infinite;
+        }
+        /* 标题流动光：渐变缓慢位移（2026-11-22 高级感升级） */
+        @keyframes title-flow {
+          0%, 100% { background-position: 0% 50%; }
+          50% { background-position: 100% 50%; }
         }
         [data-theme="dark"] .landing-hero-title {
           background: none;

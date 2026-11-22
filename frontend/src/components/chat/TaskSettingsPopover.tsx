@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { fetchModels, fetchDatasets, getStoredModel, setStoredModel, getStoredEffort, setStoredEffort } from '../../api'
 import ReasoningSelector from './ReasoningSelector'
+import Select from '../common/Select'
 import { useIsMobile } from '../../hooks/useIsMobile'
 
 /** 任务设置四合一弹层（T5 E1，2026-11-18）：模型（简称）+ 推理强度 +
@@ -111,12 +112,9 @@ export default function TaskSettingsPopover({ anchorRef, entMode, flashTip, onIn
           <div style={label}>模型</div>
           <div style={hint}>{models[model]?.label || model}</div>
         </div>
-        <select value={model} onChange={(e) => changeModel(e.target.value)}
-          style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border)', fontSize: 12.5, outline: 'none', background: 'var(--bg-input)', color: 'var(--text-primary)', maxWidth: 170 }}>
-          {Object.entries(models).map(([id, v]) => (
-            <option key={id} value={id}>{v.label}</option>
-          ))}
-        </select>
+        <Select value={model} onChange={changeModel} ariaLabel="选择模型"
+          options={Object.entries(models).map(([id, v]) => ({ value: id, label: v.label }))}
+          style={{ maxWidth: 170 }} />
       </div>
 
       <div style={{ ...row, flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>

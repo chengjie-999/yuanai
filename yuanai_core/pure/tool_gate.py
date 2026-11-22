@@ -28,8 +28,8 @@ _L0 = {
     "get_today_weather", "get_tomorrow_forecast", "get_user_memory", "get_weekday",
     "list_crawl_data", "list_data_files", "list_datasets", "parse_html",
     "preview_dataset", "read_data_file", "retrieve_knowledge",
-    "retrieve_planet_knowledge", "search_clinical_trials", "search_pubmed",
-    "search_web", "text_to_table",
+    "retrieve_planet_knowledge", "review_dashboard", "search_clinical_trials",
+    "search_pubmed", "search_web", "text_to_table",
 }
 
 # 可逆写（执行 + 校验 / 用户可在界面撤销）

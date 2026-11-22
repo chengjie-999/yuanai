@@ -9,6 +9,13 @@
 - 面板形态：仿知识星球页（左三栏导航 + 右内容区）
 - 聊天检索：AI 可引用工作台文件（气泡附「工作台」标签——形态复用「知识星球」检索标签）
 
+## 工作目录显示与切换（用户补充 2026-11-22，web↔本地同步）
+
+- **顶部工作目录条**（面板常驻）：当前 CC 工作目录绝对路径 + 来源标注（默认源码根 / 自定义）；每次打开面板拉取最新（本机侧改动实时可见）
+- **切换两种方式**：① 「选择文件夹」按钮 → 本机弹出原生目录选择器（复用设置面板 vault 目录选择的既有通道：网页按钮 → WS → 托盘跑 PowerShell 选择器）② 手动输入路径（校验：存在、拒绝盘符根/用户主目录——与 set_project_dir 同口径）
+- **web↔本地同步**：切换即 `set_project_dir` 写 `cc_config.json`——`resolve_project_dir()` 每次动态解析，**桥接 spawn cwd / 终端 /claude / 托盘下一轮任务立即用新目录，无需重启**；反向同理：本机终端 `cc_workspace --set` 改的目录，网页面板打开即显示最新。单一事实源=数据根 cc_config.json，两端读写同一份
+- 三区内容（记忆文件/代码监控/成品）跟随当前工作目录定位
+
 ## 三部分
 
 ### ① 智能体记忆文件（本机 Agent 的「大脑」）
@@ -31,6 +38,8 @@
 
 - 文件在本机 → 云端读不到 → **WS 通道**：网页 → 云端 `/api/v1/agent/workspace/*` 端点（JWT + 设备绑定，与 cc-activity 同链）→ WS 转发本机 Agent → 新增 `agent/workspace.py` 处理器 → 回传
 - 端点：
+  - `GET /agent/workspace/info`（当前工作目录 + 来源 + Agent 在线态）
+  - `POST /agent/workspace/dir`（切换工作目录：写 cc_config.json 热生效；`pick=true` 时触发本机原生选择器）
   - `GET /agent/workspace/tree`（三区目录树）
   - `GET /agent/workspace/file?path=`（读文件，类型/大小白名单）
   - `GET /agent/workspace/git/activity`（本机 git 监控数据）

@@ -50,21 +50,22 @@ def main() -> None:
         print(json.dumps({"systemMessage": msg}, ensure_ascii=False))
 
     elif event == "SessionStart":
-        if str(data.get("source") or "") == "compact":
-            handoff = os.path.join(root, "plans", "current-session.md")
-            try:
-                if os.path.isfile(handoff):
-                    with open(handoff, "r", encoding="utf-8") as f:
-                        text = f.read().strip()
-                    if text:
-                        print(json.dumps({
-                            "hookSpecificOutput": {
-                                "hookEventName": "SessionStart",
-                                "additionalContext":
-                                    "（压缩后交接单，接续当前任务）\n" + text,
-                            }}, ensure_ascii=False))
-            except Exception:
-                pass
+        # 任何会话启动（startup/resume/clear/compact）都注入交接单——新对话
+        # 无缝接续上一会话的任务（一会话一任务纪律的载体）
+        handoff = os.path.join(root, "plans", "current-session.md")
+        try:
+            if os.path.isfile(handoff):
+                with open(handoff, "r", encoding="utf-8") as f:
+                    text = f.read().strip()
+                if text:
+                    print(json.dumps({
+                        "hookSpecificOutput": {
+                            "hookEventName": "SessionStart",
+                            "additionalContext":
+                                "（会话交接单，接续上一会话任务）\n" + text,
+                        }}, ensure_ascii=False))
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

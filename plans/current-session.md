@@ -4,16 +4,16 @@
 
 ## 当前任务
 
-「全部打通」批次：T25 缺口 ③ 委派治理 + ④ 审查者模式已落地；**①+② 并行执行+结构化契约待新会话续工**（大工程，方案已细化登记）。
+「全部打通」批次：T25 ③④ + ① 全部落地（本会话 `14203cc`/`0488c39`/`e07e6a2`）；**T26 工作台文件浏览器待开工**（任务 #7 已解封，方案定稿）。
 
 ## 最近改动
 
-- `agent/delegation.py`（③）：DelegationRegistry 取消回调登记单点 + 口径常量（心跳 30s/预算 10USD/截断 8000）+ Orchestrator.cancel_request 统一入口 + claude_delegate 接入（常量+取消杀子进程+discard）；automation 取消面挂账 ①。测试 test_delegation.py 6 项
-- `yuanai_core/tools/review_tools.py`（④）：review_dashboard 审查工具（L0）——看板全量 HTML 剥标签截断→独立审查调用→结构化结论；测试 test_review_tools.py 6 项
-- 本会话全览：T23 三批全清 / T24 CLAUDE.md 瘦身 / T25 评估+③+④ / UI 统一（Select 组件+遮罩变量+首页高级感）/ 收尾（T7/T8/T12/T1 划出、RFM 复核、drain 自清）
+- T25 ③（14203cc）：agent/delegation.py 委派治理单点；④（0488c39）：review_dashboard 审查工具
+- T25 ①（e07e6a2）：迁移 0041 depends_on 依赖声明 + claim_ready_plan_steps DAG 认领（隐式串行兼容/显式并行/混合，单计划 ≤3）+ 执行器线程池并行 + automation 可取消（③ 挂账点清账）；测试 test_plan_parallel.py 6 项；全量 1096 过 0 失败
+- ② 剩余挂账：automation/CC 自由文本的 artifacts 解析 + 前端任务卡信封消费（方案 §三已记）
 
 ## 下一步
 
-- **T25 ①+②（新会话续工，用户已拍板「全部打通」）**：计划步骤 depends_on 字段（迁移 0041）+ 计划执行器 DAG 调度（无依赖步骤并行）+ automation/CC 结果信封化 + automation 可取消任务模型（③ 挂账点）+ 前端任务卡消费信封。方案 `plans/subagent-delegation-2026-11.md` §三
-- 之后：T9 CC 浏览器 MCP（愿景级）、UI 配色升级选项 A（用户暂缓待定）
-- 本地服务：后端 8000 常驻；前端 5173 常驻后台任务
+- **T26 工作台文件浏览器（任务 #7，方案 plans/workspace-files-2026-11.md 定稿）**：三区（智能体记忆文件脱敏只读/代码监控本机版整体搬离/成品文件形态共享）+ 工作目录显示切换（cc_config.json 同步热生效）+ 公共/私有资源区分（内置示例标「平台内置」）。架构=WS 通道 + agent/workspace.py 处理器
+- 之后：② 剩余信封化、T9 CC 浏览器 MCP、UI 配色升级选项 A
+- 本地服务：后端 8000、前端 5173 常驻后台任务

@@ -771,11 +771,20 @@ def get_agent_models(request: Request):
 
 @router.put("/agent-models")
 def update_agent_models(req: AgentModelUpdate, request: Request):
-    """更新 Agent 角色 → 模型分配"""
-    from config.settings import AGENT_ROLE_KEYS
+    """更新 Agent 角色 → 模型分配。
+
+    T23-P0（2026-11-22 安全止血）：此前普通用户可改全站模型分配（越权）——
+    模型分配是全局配置，仅 admin；model_id 白名单=已注册模型清单（与后台
+    /admin/agent-models 同口径）。用户侧设置页「模型分配」卡已同步隐藏。
+    """
+    from api.v1.middleware import require_admin
+    require_admin(request)
+    from config.settings import AGENT_ROLE_KEYS, MODELS
     valid_roles = list(AGENT_ROLE_KEYS)
     if req.role not in valid_roles:
         raise HTTPException(status_code=400, detail=f"无效角色: {req.role}，可选: {valid_roles}")
+    if not req.model_id or req.model_id not in MODELS:
+        raise HTTPException(status_code=400, detail=f"模型不存在或未配置: {req.model_id}")
     data = _read_models_file()
     agent_models = data.get("_agent_models", {})
     agent_models[req.role] = req.model_id
@@ -806,7 +815,13 @@ def get_agent_voices(request: Request):
 
 @router.put("/agent-voices")
 def update_agent_voices(req: AgentVoiceUpdate, request: Request):
-    """更新 Agent 角色 → 音色分配（写入 models.json 的 _agent_voices）"""
+    """更新 Agent 角色 → 音色分配（写入 models.json 的 _agent_voices）。
+
+    T23-P0（2026-11-22 安全止血）：音色分配同为全局配置（_agent_voices 全站
+    生效），此前普通用户可改——仅 admin；用户侧设置页音色卡同步隐藏。
+    """
+    from api.v1.middleware import require_admin
+    require_admin(request)
     from config.settings import AGENT_VOICE_MAP
     valid_roles = list(AGENT_VOICE_MAP.keys())
     if req.role not in valid_roles:

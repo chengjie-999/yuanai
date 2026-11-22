@@ -749,8 +749,13 @@ def agent_usage_upload(request: Request, body: UsageUploadBody):
     经 HTTP 由云端落库 token_usage；2026-10-22 补——此前部署 Agent 用量全部丢失）。
 
     行校验：model/purpose/source 截断，token 非负整数，单批 ≤200 行防滥用。
+    T23-P0（2026-11-22 安全止血）：user_id 不再取请求体（此前任填=可给任意
+    用户伪造用量/成本），强制由设备绑定推导，未绑定 403。
     """
-    require_agent_device(request)
+    agent_id = require_agent_device(request)
+    uid = resolve_agent_uid(agent_id)
+    if not uid:
+        raise HTTPException(status_code=403, detail="设备未绑定账号")
     from db.session import get_db
     rows = []
     for r in (body.rows or [])[:200]:
@@ -758,7 +763,7 @@ def agent_usage_upload(request: Request, body: UsageUploadBody):
             continue
         try:
             rows.append({
-                "user_id": max(int(r.get("user_id") or 0), 0),
+                "user_id": uid,
                 "model": str(r.get("model") or "")[:64],
                 "purpose": str(r.get("purpose") or "chat")[:32],
                 "prompt_tokens": max(int(r.get("prompt_tokens") or 0), 0),

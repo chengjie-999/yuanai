@@ -1,9 +1,9 @@
 # 项目全面扫描修复方案（2026-11-22 立项）
 
-**状态**：✅ 已登记，待开工（用户拍板「设计并登记方案」；分 P0/P1/P2 三阶段）。
+**状态**：P0 ✅ 已落地（2026-11-22，六项全修 + 17 项测试 + SVG sanitize 真机验证）；P1/P2 待开工。
 **背景**：2026-11-22 四维并行扫描（重复冗余/架构/安全合规/高危 bug）产出审计报告（见对话总结），关键发现均经抽验确认。本方案 = 修复清单，细节以扫描报告为事实源。
 
-## P0 安全止血（高危 5 项 + 关键中危，目标 1 天）
+## P0 安全止血（高危 5 项 + 关键中危，目标 1 天）✅ 2026-11-22 落地
 
 | # | 修复 | 位置 | 方案 |
 |---|------|------|------|
@@ -13,6 +13,15 @@
 | 4 | **知识库图片越权 + SVG 执行**：`/knowledge/img` 无归属校验 | `api/v1/knowledge/router.py:289` | 补文档归属校验（doc.user_id == 当前用户或公开 shared）；SVG 响应加 `Content-Disposition: attachment` + `CSP: sandbox` 头 |
 | 5 | **限流身份失效**：Docker 反代后全站共用 IP 桶 | `api/v1/ratelimit.py:116` | `_client_ip()`：优先取 X-Forwarded-For 首 IP（仅当直连方为内网/容器地址时采信——防伪造）+ env 开关 `TRUST_PROXY_HEADERS`；nginx 补 `proxy_set_header X-Forwarded-For` |
 | 6 | **LLM 代理无审核/配额**（C6 绕过面） | `api/v1/agent/llm_proxy.py` | 输入侧 check_content + 输出侧关键词审核 + 每用户每日调用配额（Redis，同 DAILY_MESSAGE_QUOTA 口径） |
+
+**落地纪要（2026-11-22）**：
+- ①② `api/v1/auth/router.py`：PUT /auth/agent-models、/auth/agent-voices 加 `require_admin` + model_id ∈ MODELS 白名单（与后台 /admin/agent-models 同口径）；用户侧设置页两张分配卡移除（前端 api 四函数同删）
+- ② `/agent/usage`：user_id 强制 = resolve_agent_uid(设备绑定)，请求体 user_id 忽略；未绑定 403
+- ③ `frontend/src/components/chat/svgSanitize.ts`（零依赖 DOMParser+XMLSerializer）：SvgZoomViewer/MermaidBlock 三处直渲点接入。**真机验证（本机 Edge 8 场景）抓出真 bug：XML 文档 querySelector 标签名大小写敏感，foreignobject 匹配不到 foreignObject——改 walk 按 localName.toLowerCase() 判定**。`scripts/verify_svg_sanitize.mjs` 留作回归工具
+- ④ `api/v1/knowledge/router.py` serve_kb_image：私有源（u{uid}_ 前缀）仅本人；SVG 响应 attachment + CSP: sandbox（<img> 内嵌渲染不受影响）
+- ⑤ `api/v1/ratelimit.py get_client_ip`：auto 模式采信 XFF 的直连方从「回环」扩展到「内网/回环」（Docker 网桥 172.17.0.1 修复全站共桶）；`TRUST_PROXY_HEADERS` env 开关 1/0/auto；nginx 已带 X-Forwarded-For 无需改
+- ⑥ `api/v1/agent/llm_proxy.py`：输入侧 check_content（命中 403 不耗配额）→ 每日配额 `_consume_daily_quota`（settings `AGENT_LLM_DAILY_LIMIT` 默认 300，env 可改，0=不限）→ 输出侧流式缓冲/非流式提取走 `_output_audit`（kind=agent_llm，审计+自动工单不阻断回传）
+- 测试 `test/test_audit_fix_p0_2026_11.py` 17 项（越权 403/伪造 user_id 拒绝/SVG 头/穿越/限流身份/配额 429/输入拦截）；存量 test_llm_proxy/test_token_usage/test_agent_models_api/test_knowledge_search_api 38 项回归过
 
 ## P1 正确性（资金原子性 + 数据一致性，目标 2-3 天）
 

@@ -96,6 +96,8 @@ _DEFAULT_SYSTEM_CONFIG = {
     # 公开注册（2026-10-30 开放：默认开，后台「系统参数」可关；防刷限流兜底）
     "register_open": True,
     "daily_message_quota": 50,
+    # T23-P0（2026-11-22）：用户 Agent LLM 云端代理每用户每日调用配额（0 = 不限）
+    "agent_llm_daily_limit": 300,
     "voice_enabled": True,
     # 用户侧成本展示的盈利系数（2026-10-30）：计费价 = 实际成本 × 系数；
     # 后台「设置 → 系统参数」可改，热更新生效
@@ -145,6 +147,7 @@ _SYS_CONFIG_ENV_MAP = {
     "reasoning_effort": "REASONING_EFFORT",
     "register_open": "REGISTER_OPEN",
     "daily_message_quota": "DAILY_MESSAGE_QUOTA",
+    "agent_llm_daily_limit": "AGENT_LLM_DAILY_LIMIT",
     "voice_enabled": "VOICE_ENABLED",
     "cost_profit_multiplier": "COST_PROFIT_MULTIPLIER",
     "arrears_limit": "ARREARS_LIMIT",
@@ -486,6 +489,8 @@ AGENT_VOICE_MAP = _load_agent_voices()
 # ===================== 成本护栏（注册/配额/功能开关） =====================
 REGISTER_OPEN = bool(_syscfg("register_open"))   # 公开注册开关（默认关，用户由管理员后台创建）
 DAILY_MESSAGE_QUOTA = int(_syscfg("daily_message_quota"))  # 每用户每日消息配额（admin 不限；0 = 不限）
+# T23-P0（2026-11-22）：用户 Agent LLM 云端代理每用户每日调用配额（C6 绕过面收口）
+AGENT_LLM_DAILY_LIMIT = int(_syscfg("agent_llm_daily_limit"))
 VOICE_ENABLED = bool(_syscfg("voice_enabled"))    # 语音通话/朗读功能总开关
 
 # ===================== 邮箱验证码登录（R1'，2026-11-05，零资质先行） =====================
@@ -743,7 +748,8 @@ def reload_system_config() -> None:
     global CANDIDATE_ENABLED, CANDIDATE_TRIGGER_MSGS, CANDIDATE_TRIGGER_CHARS
     global CANDIDATE_INPUT_MAX_CHARS, CANDIDATE_DAILY_MAX, CANDIDATE_TIMEOUT_S
     global NOTE_FIELDS_ENABLED, NOTE_FIELDS_DAILY_MAX, NOTE_FIELDS_TIMEOUT_S
-    global REGISTER_OPEN, DAILY_MESSAGE_QUOTA, VOICE_ENABLED, MODEL_PRICING
+    global REGISTER_OPEN, DAILY_MESSAGE_QUOTA, AGENT_LLM_DAILY_LIMIT
+    global VOICE_ENABLED, MODEL_PRICING
     global COST_PROFIT_MULTIPLIER, ARREARS_LIMIT, GIFT_AMOUNT
 
     SYSTEM_CONFIG.clear()
@@ -774,6 +780,7 @@ def reload_system_config() -> None:
     NOTE_FIELDS_TIMEOUT_S = int(_syscfg("note_fields_timeout_s"))
     REGISTER_OPEN = bool(_syscfg("register_open"))
     DAILY_MESSAGE_QUOTA = int(_syscfg("daily_message_quota"))
+    AGENT_LLM_DAILY_LIMIT = int(_syscfg("agent_llm_daily_limit"))
     VOICE_ENABLED = bool(_syscfg("voice_enabled"))
     COST_PROFIT_MULTIPLIER = float(_syscfg("cost_profit_multiplier"))
     ARREARS_LIMIT = float(_syscfg("arrears_limit"))

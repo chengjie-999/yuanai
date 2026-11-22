@@ -76,13 +76,15 @@ class TestGetClientIP:
         assert get_client_ip(mock_req) == "1.2.3.4"
 
     def test_x_forwarded_for_spoofed(self):
-        """直连方非可信反代 → 忽略可伪造的 XFF，取直连 IP"""
+        """直连方非可信反代（真公网 IP）→ 忽略可伪造的 XFF，取直连 IP。
+        2026-11-22 注意：Python is_private 把 203.0.113.9 等文档段（TEST-NET-3）
+        也归为私有——现实中不可路由、作「公网伪造方」前提不成立，改用 8.8.8.8"""
         from fastapi import Request
         from unittest.mock import MagicMock
         mock_req = MagicMock(spec=Request)
         mock_req.headers = {"X-Forwarded-For": "1.2.3.4"}
-        mock_req.client.host = "203.0.113.9"
-        assert get_client_ip(mock_req) == "203.0.113.9"
+        mock_req.client.host = "8.8.8.8"
+        assert get_client_ip(mock_req) == "8.8.8.8"
 
     def test_client_host(self):
         from fastapi import Request

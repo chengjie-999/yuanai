@@ -9,6 +9,7 @@ import { useTheme } from '../../contexts/ThemeContext'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { voiceTtsStream } from '../../api'
 import { LoadingDots, addToken, toSpeechText, splitSpeechSegments, useSecuredUrl, splitSpecialBlocks, fmtTokens, downloadBlob, downloadTs, svgToPngBlob, injectBrandFooter } from './helpers'
+import sanitizeSvg from './svgSanitize'
 import { BarChartIcon, BotIcon, ClipboardIcon, PlanetIcon, LinkIcon, CheckIcon, CopyIcon, DownloadIcon } from '../icons'
 import { ZoomViewer, isZoomViewerOpen } from './ZoomableImage'
 import MobileSheetMenu from './MobileSheetMenu'
@@ -241,7 +242,8 @@ function SvgZoomViewer({ svg, dark, onClose }: { svg: string; dark: boolean; onC
       }}>
         {/* scoped 类名：style 标签是全局的，裸 svg 选择器会波及页面其它 SVG */}
         <style>{`.svz-viewer svg{width:100%!important;height:auto!important;max-height:85vh!important;display:block}`}</style>
-        <div dangerouslySetInnerHTML={{ __html: svg }} />
+        {/* T23-P0（2026-11-22）：直渲前 sanitizeSvg 剥事件属性/伪协议/可执行元素 */}
+        <div dangerouslySetInnerHTML={{ __html: sanitizeSvg(svg) }} />
       </div>
     </ZoomViewer>
   )
@@ -345,7 +347,7 @@ function MermaidBlock({ code }: { code: string }) {
       {svg ? (
         <div onClick={() => setZoom(true)} title="点击放大" aria-label="点击放大图表"
           style={{ padding: 12, overflow: 'auto', display: 'flex', justifyContent: 'center', cursor: 'zoom-in' }}
-          dangerouslySetInnerHTML={{ __html: svg }} />
+          dangerouslySetInnerHTML={{ __html: sanitizeSvg(svg) }} />
       ) : (
         <div style={{ padding: '16px 12px', fontSize: 12, color: err ? 'var(--danger)' : 'var(--text-muted)' }}>
           {err ? `图表语法错误：${err}` : '图表渲染中…'}

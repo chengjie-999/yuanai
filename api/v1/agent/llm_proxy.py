@@ -65,6 +65,59 @@ def _check_arrears(uid: int) -> None:
         raise HTTPException(status_code=403, detail=msg)
 
 
+def _consume_daily_quota(uid: int) -> None:
+    """每用户每日调用配额（T23-P0，2026-11-22）：与 DAILY_MESSAGE_QUOTA 同口径
+    Redis 计数；配额为 0 = 不限；Redis 故障降级放行。"""
+    from config.settings import AGENT_LLM_DAILY_LIMIT
+    if not AGENT_LLM_DAILY_LIMIT:
+        return
+    from api.v1.db_helpers import consume_daily_quota
+    if not consume_daily_quota(f"agent_llm:{uid}", AGENT_LLM_DAILY_LIMIT):
+        raise HTTPException(
+            status_code=429,
+            detail=f"今日 Agent LLM 代理调用次数已达上限（{AGENT_LLM_DAILY_LIMIT} 次/天），请明天再试")
+
+
+def _extract_input_text(body: dict) -> str:
+    """请求体 messages → 文本（content 兼容 str 与多模态 list；截断扫描上限）"""
+    parts = []
+    for m in (body.get("messages") or []):
+        if not isinstance(m, dict):
+            continue
+        c = m.get("content")
+        if isinstance(c, str):
+            parts.append(c)
+        elif isinstance(c, list):
+            for seg in c:
+                if isinstance(seg, dict) and isinstance(seg.get("text"), str):
+                    parts.append(seg["text"])
+    return "\n".join(parts)[:8000]
+
+
+def _check_input_safety(uid: int, text: str) -> None:
+    """输入侧内容安全闸（C6 同源；命中即 403——LLM 代理此前是 C6 绕过面）"""
+    if not text:
+        return
+    from yuanai_core.pure.content_safety import check_content, audit_log, BLOCK_MESSAGE
+    blocked, hit = check_content(text)
+    if blocked:
+        audit_log(uid or 0, "agent_llm_input", hit, text[:80])
+        raise HTTPException(status_code=403, detail=BLOCK_MESSAGE)
+
+
+def _audit_output(uid: int, text: str) -> None:
+    """输出侧关键词审核（与 chat/_output_audit 同源：审计 + 自动工单，
+    不阻断回传——代理无 UI 警告通道，阻断会破坏 Agent 工具循环）。
+    整体吞异常：审核是合规增强面，绝不打断流式 finally 里的记账。"""
+    if not text:
+        return
+    try:
+        from api.v1.chat.router import _output_audit
+        _output_audit(uid or 0, "", text, kind="agent_llm")
+    except Exception as e:
+        logger.warning("LLM 代理输出审核失败: %s", e)
+
+
 @router.post("/chat/completions")
 async def chat_completions(request: Request):
     """OpenAI 兼容 Chat Completions 代理（ChatOpenAI base_url 指向本端点）"""
@@ -79,6 +132,10 @@ async def chat_completions(request: Request):
     if not _model_allowed(model):
         raise HTTPException(status_code=403, detail=f"模型 {model} 未在平台登记（模型白名单）")
     _check_arrears(uid)
+    # T23-P0（2026-11-22）：输入侧内容安全闸（C6 同源，此前绕过面）先于配额
+    # ——拦截的请求不消耗调用次数
+    _check_input_safety(uid, _extract_input_text(body))
+    _consume_daily_quota(uid)
     endpoint, api_key = _provider_endpoint(model)
     if not endpoint or not api_key:
         raise HTTPException(status_code=502, detail="平台未配置该模型通道的 API Key")
@@ -96,6 +153,7 @@ async def chat_completions(request: Request):
 
     async def _forward_stream():
         usage = {"prompt_tokens": 0, "completion_tokens": 0, "cache_hit": 0}
+        out_parts = []  # T23-P0：输出侧审核缓冲（done 时审计）
         try:
             async with client.stream("POST", url, json=body, headers=headers) as resp:
                 if resp.status_code != 200:
@@ -117,10 +175,16 @@ async def chat_completions(request: Request):
                                     usage["completion_tokens"] = int(u.get("completion_tokens") or 0)
                                     if u.get("prompt_cache_hit_tokens") is not None:
                                         usage["cache_hit"] = int(u["prompt_cache_hit_tokens"])
+                                for ch in (chunk.get("choices") or []):
+                                    delta = (ch or {}).get("delta") or {}
+                                    c = delta.get("content")
+                                    if isinstance(c, str):
+                                        out_parts.append(c)
                         except Exception:
                             pass
                     yield (line + "\n").encode("utf-8")
         finally:
+            _audit_output(uid, "".join(out_parts))
             _record(uid, model, usage)
             await client.aclose()
 
@@ -136,6 +200,11 @@ async def chat_completions(request: Request):
                 "completion_tokens": int(u.get("completion_tokens") or 0),
                 "cache_hit": int(u.get("prompt_cache_hit_tokens") or 0),
             })
+            try:
+                content = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+                _audit_output(uid, content)
+            except Exception:
+                pass
             return data
         finally:
             await client.aclose()

@@ -113,19 +113,45 @@ auth_limiter = RateLimiter("auth", max_requests=5, window=60)
 upload_limiter = RateLimiter("upload", max_requests=10, window=60)
 
 
+def _is_internal_ip(ip: str) -> bool:
+    """内网/容器/回环地址判定（Docker 网桥 172.17.0.1 等私有网段也在内）——
+    只有内网直连方才可能是反代，其 XFF 可信"""
+    try:
+        import ipaddress
+        a = ipaddress.ip_address(ip)
+        return a.is_loopback or a.is_private or a.is_link_local
+    except ValueError:
+        return False
+
+
 def get_client_ip(request) -> str:
     """从 Request 提取客户端 IP。
 
     2026-10-19 加固：此前无条件取 X-Forwarded-For 第一段——该头由 Nginx
     （$proxy_add_x_forwarded_for）追加，客户端可伪造任意值绕过限流/登录锁定。
     改为：仅当直连方是可信反代（本机回环）时才信任 XFF 的真实客户端段，
-    否则用直连 IP。"""
+    否则用直连 IP。
+
+    T23-P0（2026-11-22）扩展：Docker 部署下 Nginx 在另一容器，直连方是
+    网桥网关（172.17.0.1）非回环——此前判定不采信 XFF，全站共用一个
+    内网 IP 桶（限流/登录锁定形同虚设）。现在「内网/回环直连方」都采信
+    XFF（公网直连场景 XFF 依旧不可信——伪造方是公网地址进不了此分支）；
+    TRUST_PROXY_HEADERS 开关：1/always=始终采信、0/never=永不采信、
+    auto（默认）=仅内网直连方采信。
+    """
+    mode = os.getenv("TRUST_PROXY_HEADERS", "auto").strip().lower()
     client_ip = ""
     if hasattr(request, "client") and request.client:
         client_ip = request.client.host or ""
     forwarded = request.headers.get("X-Forwarded-For", "")
-    # 直连方是回环（Nginx 同机反代）→ XFF 追加链里最左侧才是真实客户端
-    if forwarded and client_ip in ("127.0.0.1", "::1", ""):
+    trust = False
+    if mode in ("1", "true", "always"):
+        trust = True
+    elif mode in ("0", "false", "never"):
+        trust = False
+    else:  # auto：内网/回环直连方（本机 Nginx 或 Docker 网桥反代）采信 XFF
+        trust = not client_ip or _is_internal_ip(client_ip)
+    if forwarded and trust:
         return forwarded.split(",")[0].strip()
     if client_ip:
         return client_ip

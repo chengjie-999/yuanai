@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react'
 import { getStoredModel, setStoredModel, fetchModels, getStoredEffort, setStoredEffort } from '../api'
-import { fetchAgentModels, updateAgentModel } from '../api'
-import { fetchAgentVoices, updateAgentVoice, fetchCustomModels, saveCustomModels, type CustomModelInfo } from '../api'
+import { fetchCustomModels, saveCustomModels, type CustomModelInfo } from '../api'
 import MemoryCard from './MemoryCard'
 import PwaInstallCard from './PwaInstallCard'
 import { useAutoRead, toggleAutoRead } from '../hooks/useAutoRead'
@@ -20,38 +19,8 @@ const C = {
   btn: { padding: '8px 18px', borderRadius: 6, border: 'none', background: 'var(--accent)', color: '#fff', fontSize: 13, fontWeight: 500, cursor: 'pointer' } as const,
 }
 
-const ROLE_LABELS: Record<string, string> = {
-  orchestrator: '统筹 Agent',
-  analysis: '数据分析 Agent',
-  collection: '数据采集 Agent',
-  automation: '自动化 Agent',
-  audit: '审核 Agent',
-}
-
-const ROLE_DESC: Record<string, string> = {
-  orchestrator: '意图识别、任务路由、对话管理',
-  analysis: '数据统计、图表生成、分析大屏',
-  collection: '网页爬取、数据抓取',
-  automation: '浏览器控制、截图监控',
-  audit: 'AI 内容审核与质量判定',
-}
-
-// 语音音色：消息气泡朗读时按 Agent 使用不同声音（全部本地实测有效，须配 seed-tts-2.0）
-const VOICE_ROLE_LABELS: Record<string, string> = {
-  orchestrator: '小元（统筹）',
-  local: '小元 · 本机',
-  analysis: '数据分析 Agent',
-  collection: '数据采集 Agent',
-  automation: '自动化 Agent',
-  claude: 'Claude Code',
-}
-
-// 语音换 DeepSeek（2026-11-14）：TTS 音色仅两档
-const VOICE_OPTIONS = [
-  { value: 'stella', label: '海星（女声）' },
-  { value: 'tide', label: '暗潮（男声）' },
-]
-
+// 模型分配/音色分配为全局配置（T23-P0 2026-11-22 退回 admin 专属，后台
+// 「模型配置」页管理）——用户侧设置页不再展示分配卡
 export default function SettingsPage() {
   const isMobile = useIsMobile()
   const [chatModel, setChatModel] = useState(getStoredModel())
@@ -60,7 +29,6 @@ export default function SettingsPage() {
   const autoRead = useAutoRead()
   // 回答完成提示音（U5，默认开启）
   const answerTone = useAnswerTone()
-  const [agentModels, setAgentModels] = useState<Record<string, string>>({})
   // 2026-11-14 子页面化：执行位置 / 推理强度 / 数据集（写 localStorage + 事件同步聊天页）
   const [backendLocal, setBackendLocal] = useState<'auto' | 'cloud' | 'local'>(() => {
     try { const v = localStorage.getItem('chatBackend'); return v === 'cloud' || v === 'local' ? v : 'auto' } catch { return 'auto' }
@@ -74,14 +42,8 @@ export default function SettingsPage() {
       .then((list: any[]) => { setDsList(Array.isArray(list) ? list : []); setDsLoading(false) })
       .catch(() => setDsLoading(false)))
   }
-  const [savingRole, setSavingRole] = useState('')
-  // 语音音色
-  const [agentVoices, setAgentVoices] = useState<Record<string, string>>({})
-  const [savingVoiceRole, setSavingVoiceRole] = useState('')
   useEffect(() => {
     fetchModels().then(setModels)
-    fetchAgentModels().then(setAgentModels)
-    fetchAgentVoices().then(setAgentVoices)
   }, [])
   // 自定义模型（用户自持 API Key，2026-11-15）
   const [customModels, setCustomModels] = useState<CustomModelInfo[]>([])
@@ -124,20 +86,6 @@ export default function SettingsPage() {
     cmSave(customModels.filter((m) => m.name !== name), {})
   }
 
-  const handleRoleModel = async (role: string, modelId: string) => {
-    setSavingRole(role)
-    setAgentModels(prev => ({ ...prev, [role]: modelId }))
-    await updateAgentModel(role, modelId)
-    setSavingRole('')
-  }
-
-  const handleRoleVoice = async (role: string, voiceId: string) => {
-    setSavingVoiceRole(role)
-    setAgentVoices(prev => ({ ...prev, [role]: voiceId }))
-    await updateAgentVoice(role, voiceId)
-    setSavingVoiceRole('')
-  }
-
   const modelOptions = Object.entries(models).map(([id, v]) => ({
     value: id,
     label: id,  // 真实模型 ID（显示名无意义）
@@ -151,7 +99,7 @@ export default function SettingsPage() {
 
         {/* ---- 模型配置 ---- */}
         <div style={C.card}>
-          <div style={C.title}>模型配置 <span style={C.sub}>— 各 Agent 角色的模型分配</span></div>
+          <div style={C.title}>模型配置</div>
           <div style={C.row}>
             <div>
               <div style={C.label}>默认对话模型</div>
@@ -167,24 +115,6 @@ export default function SettingsPage() {
               ))}
             </select>
           </div>
-          {Object.entries(ROLE_LABELS).map(([role, label]) => (
-            <div key={role} style={{ ...C.row, background: savingRole === role ? 'var(--accent-light)' : undefined, transition: 'background 0.3s' }}>
-              <div style={{ flex: 1 }}>
-                <div style={C.label}>{label}</div>
-                <div style={C.hint}>{ROLE_DESC[role]}</div>
-              </div>
-              <select
-                value={agentModels[role] || ''}
-                onChange={e => handleRoleModel(role, e.target.value)}
-                style={C.select}
-              >
-                <option value="" disabled>选择模型...</option>
-                {modelOptions.map(m => (
-                  <option key={m.value} value={m.value}>{m.label}</option>
-                ))}
-              </select>
-            </div>
-          ))}
         </div>
 
         {/* ---- 自动朗读（默认开启，与输入区「朗读」按钮共用 localStorage 键） ---- */}
@@ -319,31 +249,6 @@ export default function SettingsPage() {
               }} />
             </button>
           </div>
-        </div>
-
-        {/* ---- 语音音色 ---- */}
-        <div style={C.card}>
-          <div style={C.title}>
-            语音音色
-            <span style={C.sub}>　消息气泡「朗读」时每个 Agent 使用的声音（通话中小元的音色在服务器 .env 配置）</span>
-          </div>
-          {Object.entries(VOICE_ROLE_LABELS).map(([role, label]) => (
-            <div key={role} style={{ ...C.row, background: savingVoiceRole === role ? 'var(--accent-light)' : undefined, transition: 'background 0.3s' }}>
-              <div style={{ flex: 1 }}>
-                <div style={C.label}>{label}</div>
-              </div>
-              <select
-                value={agentVoices[role] || ''}
-                onChange={e => handleRoleVoice(role, e.target.value)}
-                style={C.select}
-              >
-                <option value="" disabled>选择音色...</option>
-                {VOICE_OPTIONS.map(v => (
-                  <option key={v.value} value={v.value}>{v.label}</option>
-                ))}
-              </select>
-            </div>
-          ))}
         </div>
 
         {/* ---- 我的记忆（透明可编辑的长期记忆，自加载组件） ---- */}

@@ -287,18 +287,33 @@ async def rebuild(request: Request):
 
 
 @router.get("/img/{source}/{filename:path}")
-async def serve_kb_image(source: str, filename: str):
-    """提供知识库图片（公开访问；realpath 归一化防路径穿越）
+async def serve_kb_image(request: Request, source: str, filename: str):
+    """提供知识库图片（realpath 归一化防路径穿越）
     2026-10-19 加固：source 也校验在知识库根内 + 带分隔符前缀校验
-    （原无分隔符 startswith 可越权读同前缀目录）"""
+    （原无分隔符 startswith 可越权读同前缀目录）。
+    T23-P0（2026-11-22 安全止血）：补归属校验——私有知识源（u{uid}_ 前缀）
+    仅本人可读（此前任何登录用户可读他人知识库图片）；共享源登录即可。
+    SVG 响应加 attachment + CSP: sandbox（防直开 SVG 执行脚本，存储型 XSS）。
+    """
     kb_root = os.path.realpath(AIPROMPT_DIR)
     base = os.path.realpath(os.path.join(AIPROMPT_DIR, source, ""))
     if not (base == kb_root or base.startswith(kb_root + os.sep)):
         raise HTTPException(status_code=404, detail="图片不存在")
+    # 归属校验：私有源只认本人（middleware 已保证登录态，user_id 必在）
+    match = re.match(r'^u(\d+)_', source)
+    if match:
+        user_id = _get_user_id(request)
+        if int(match.group(1)) != user_id:
+            raise HTTPException(status_code=403, detail="无权访问该知识库图片")
     img_path = os.path.realpath(os.path.join(base, filename))
     if not (img_path == base or img_path.startswith(base + os.sep)) or not os.path.isfile(img_path):
         raise HTTPException(status_code=404, detail="图片不存在")
-    return FileResponse(img_path)
+    headers = {}
+    if filename.lower().endswith(".svg"):
+        # 防 SVG 直开执行（存储型 XSS）：强制下载 + 沙箱（<img> 内嵌渲染不受影响）
+        headers["Content-Disposition"] = 'attachment; filename="image.svg"'
+        headers["Content-Security-Policy"] = "sandbox"
+    return FileResponse(img_path, headers=headers)
 
 
 @router.get("/search")

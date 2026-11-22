@@ -383,48 +383,6 @@ export async function deleteApiKey(provider: string): Promise<boolean> {
   } catch { return false }
 }
 
-// ---- Agent Models ----
-export async function fetchAgentModels(): Promise<Record<string, string>> {
-  try {
-    const res = await fetch(`${API_BASE}/auth/agent-models`, { headers: authHeaders() })
-    if (!res.ok) return {}
-    const data = await res.json()
-    return data.agent_models || {}
-  } catch { return {} }
-}
-
-export async function updateAgentModel(role: string, model_id: string): Promise<boolean> {
-  try {
-    const res = await fetch(`${API_BASE}/auth/agent-models`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ role, model_id }),
-    })
-    return res.ok
-  } catch { return false }
-}
-
-// ---- Agent Voices ----
-export async function fetchAgentVoices(): Promise<Record<string, string>> {
-  try {
-    const res = await fetch(`${API_BASE}/auth/agent-voices`, { headers: authHeaders() })
-    if (!res.ok) return {}
-    const data = await res.json()
-    return data.agent_voices || {}
-  } catch { return {} }
-}
-
-export async function updateAgentVoice(role: string, voice_id: string): Promise<boolean> {
-  try {
-    const res = await fetch(`${API_BASE}/auth/agent-voices`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ role, voice_id }),
-    })
-    return res.ok
-  } catch { return false }
-}
-
 // ---- Auth ----
 export async function login(username: string, password: string) {
   let res: Response

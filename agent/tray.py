@@ -791,6 +791,34 @@ class AgentTray:
         cfg = load_vault_config(str(_config_file()))
         return bool(cfg.get("enabled")) and bool((cfg.get("path") or "").strip())
 
+    def restart_vault_loop(self) -> str:
+        """vault 同步目录配置变化后重启循环（P3 vault 回归，2026-11-21）：
+        停旧线程 → 按新配置重建 → 新线程启动；返回人话状态（供面板显示）。"""
+        from agent.vault_sync import build_loop_from_config, load_vault_config
+        old = self._vault_loop
+        if old:
+            try:
+                old.stop()
+            except Exception:
+                pass
+            self._vault_loop = None
+        try:
+            loop = build_loop_from_config(
+                str(_config_file()), str(self.agent_id), self.agent_token, self.server_url,
+                status_cb=self._emit_vault_status)
+            if loop:
+                self._vault_loop = loop
+                threading.Thread(target=loop.run_loop, daemon=True).start()
+                logger.info("vault 同步已重启: %s", loop.vault_dir)
+                return f"vault 同步已开启：{loop.vault_dir}"
+            cfg = load_vault_config(str(_config_file()))
+            if not (cfg.get("path") or "").strip():
+                return "vault 同步未开启（未设置目录）"
+            return f"vault 目录无效：{cfg.get('path', '')}"
+        except Exception as e:
+            logger.warning("vault 同步重启失败: %s", e)
+            return f"vault 同步启动失败：{str(e)[:80]}"
+
     # ==================== 桌宠（dsh-pet-indesktop 联动，2026-10-22） ====================
 
     def _on_pet_launch(self, icon, item):

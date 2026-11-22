@@ -6,6 +6,7 @@ query_user_cost 的 billed 口径并入此表——欠费阈值检查自动涵�
 """
 
 from alembic import op
+import sqlalchemy as sa
 from sqlalchemy import inspect, text
 
 revision = "0037_script_calls"
@@ -19,11 +20,11 @@ def upgrade():
         return
     op.create_table(
         "script_calls",
-        op.Column("id", op.Integer, primary_key=True, autoincrement=True),
-        op.Column("user_id", op.Integer, nullable=False, index=True),
-        op.Column("script_name", op.String(64), nullable=False, server_default=""),
-        op.Column("price", op.Numeric(8, 2), nullable=False, server_default=text("0")),
-        op.Column("create_time", op.TIMESTAMP, nullable=False,
+        sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+        sa.Column("user_id", sa.Integer, nullable=False, index=True),
+        sa.Column("script_name", sa.String(64), nullable=False, server_default=""),
+        sa.Column("price", sa.Numeric(8, 2), nullable=False, server_default=text("0")),
+        sa.Column("create_time", sa.TIMESTAMP, nullable=False,
                   server_default=text("CURRENT_TIMESTAMP")),
     )
 

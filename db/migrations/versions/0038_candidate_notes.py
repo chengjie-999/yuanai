@@ -3,6 +3,7 @@
 不污染正文，人确认后晋升星球笔记；只归档不删除。幂等纪律：已存在跳过。"""
 
 from alembic import op
+import sqlalchemy as sa
 from sqlalchemy import inspect, text
 
 revision = "0038_candidate_notes"
@@ -16,18 +17,18 @@ def upgrade():
         return
     op.create_table(
         "candidate_notes",
-        op.Column("id", op.Integer, primary_key=True, autoincrement=True),
-        op.Column("user_id", op.Integer, nullable=False, index=True),
-        op.Column("session_id", op.String(36), nullable=False, index=True, server_default=""),
-        op.Column("title", op.String(200), nullable=False, server_default=""),
-        op.Column("summary", op.Text, nullable=False),
-        op.Column("source_refs", op.Text, nullable=False),
-        op.Column("suggest_planet", op.String(100), nullable=False, server_default=""),
-        op.Column("suggest_map", op.String(100), nullable=False, server_default=""),
-        op.Column("status", op.String(16), nullable=False, index=True, server_default="pending"),
-        op.Column("accepted_planet_id", op.Integer, nullable=True),
-        op.Column("accepted_note_id", op.Integer, nullable=True),
-        op.Column("create_time", op.TIMESTAMP, nullable=False,
+        sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+        sa.Column("user_id", sa.Integer, nullable=False, index=True),
+        sa.Column("session_id", sa.String(36), nullable=False, index=True, server_default=""),
+        sa.Column("title", sa.String(200), nullable=False, server_default=""),
+        sa.Column("summary", sa.Text, nullable=False),
+        sa.Column("source_refs", sa.Text, nullable=False),
+        sa.Column("suggest_planet", sa.String(100), nullable=False, server_default=""),
+        sa.Column("suggest_map", sa.String(100), nullable=False, server_default=""),
+        sa.Column("status", sa.String(16), nullable=False, index=True, server_default="pending"),
+        sa.Column("accepted_planet_id", sa.Integer, nullable=True),
+        sa.Column("accepted_note_id", sa.Integer, nullable=True),
+        sa.Column("create_time", sa.TIMESTAMP, nullable=False,
                   server_default=text("CURRENT_TIMESTAMP")),
     )
 

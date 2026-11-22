@@ -56,6 +56,10 @@ export function createNote(planetId: number, content: string, title = '') {
   return req('/planet/notes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ planet_id: planetId, content, title }) })
 }
 export function deleteNote(nid: number) { return req(`/planet/notes/${nid}`, { method: 'DELETE' }) }
+// 复审徽章（知识星球 P2，2026-11-21）：人确认/撤销「已验证」
+export function verifyNote(nid: number, verified: boolean) {
+  return req(`/planet/notes/${nid}/verify`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ verified }) })
+}
 
 /* ---- 任务与检索 ---- */
 export function getJob(jid: number) { return req(`/planet/jobs/${jid}`) }

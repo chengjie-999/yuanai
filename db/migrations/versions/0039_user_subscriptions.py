@@ -12,6 +12,7 @@
 """
 
 from alembic import op
+import sqlalchemy as sa
 from sqlalchemy import inspect, text
 
 revision = "0039_user_subscriptions"
@@ -24,27 +25,27 @@ def upgrade():
     if "user_subscriptions" not in insp.get_table_names():
         op.create_table(
             "user_subscriptions",
-            op.Column("id", op.Integer, primary_key=True, autoincrement=True),
-            op.Column("user_id", op.Integer, nullable=False, index=True),
-            op.Column("plan_key", op.String(32), nullable=False, server_default=""),
-            op.Column("plan_name", op.String(64), nullable=False, server_default=""),
-            op.Column("price_paid", op.Numeric(8, 2), nullable=False, server_default=text("0")),
-            op.Column("included_calls", op.Integer, nullable=False, server_default=text("0")),
-            op.Column("calls_used", op.Integer, nullable=False, server_default=text("0")),
-            op.Column("start_time", op.TIMESTAMP, nullable=False,
+            sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+            sa.Column("user_id", sa.Integer, nullable=False, index=True),
+            sa.Column("plan_key", sa.String(32), nullable=False, server_default=""),
+            sa.Column("plan_name", sa.String(64), nullable=False, server_default=""),
+            sa.Column("price_paid", sa.Numeric(8, 2), nullable=False, server_default=text("0")),
+            sa.Column("included_calls", sa.Integer, nullable=False, server_default=text("0")),
+            sa.Column("calls_used", sa.Integer, nullable=False, server_default=text("0")),
+            sa.Column("start_time", sa.TIMESTAMP, nullable=False,
                       server_default=text("CURRENT_TIMESTAMP")),
-            op.Column("expire_time", op.TIMESTAMP, nullable=True, index=True),
-            op.Column("status", op.String(16), nullable=False, server_default="active"),
+            sa.Column("expire_time", sa.TIMESTAMP, nullable=True, index=True),
+            sa.Column("status", sa.String(16), nullable=False, server_default="active"),
         )
     if "subscription_purchases" not in insp.get_table_names():
         op.create_table(
             "subscription_purchases",
-            op.Column("id", op.Integer, primary_key=True, autoincrement=True),
-            op.Column("user_id", op.Integer, nullable=False, index=True),
-            op.Column("plan_key", op.String(32), nullable=False, server_default=""),
-            op.Column("plan_name", op.String(64), nullable=False, server_default=""),
-            op.Column("price", op.Numeric(8, 2), nullable=False, server_default=text("0")),
-            op.Column("create_time", op.TIMESTAMP, nullable=False,
+            sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+            sa.Column("user_id", sa.Integer, nullable=False, index=True),
+            sa.Column("plan_key", sa.String(32), nullable=False, server_default=""),
+            sa.Column("plan_name", sa.String(64), nullable=False, server_default=""),
+            sa.Column("price", sa.Numeric(8, 2), nullable=False, server_default=text("0")),
+            sa.Column("create_time", sa.TIMESTAMP, nullable=False,
                       server_default=text("CURRENT_TIMESTAMP")),
         )
 

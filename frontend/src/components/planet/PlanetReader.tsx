@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { getMapTree, mapOriginUrl } from '../../api/planet'
+import { getMapTree, mapOriginUrl, verifyNote } from '../../api/planet'
 import { useSecuredUrl } from '../chat/helpers'
 import MarkdownContent from '../MarkdownContent'
 import ZoomableImage from '../chat/ZoomableImage'
-import { WandIcon, NoteIcon, ChevronRightIcon, LoaderIcon, EditIcon } from '../icons'
+import { WandIcon, NoteIcon, ChevronRightIcon, LoaderIcon, EditIcon, CheckIcon } from '../icons'
 import PlanetOutline from './PlanetOutline'
 import PlanetMapView from './PlanetMapView'
 import NoteEditor from './NoteEditor'
@@ -17,16 +17,18 @@ export interface MapDetail {
 
 type Tab = 'note' | 'map' | 'outline'
 
-/* 右栏阅读器：Tab（笔记 / 导图 / 大纲）+ AI 生成笔记 + 编辑 */
+/* 右栏阅读器：Tab（笔记 / 导图 / 大纲）+ AI 生成笔记 + 编辑
+   P2（2026-11-21）：笔记 AI 字段（tags 标签行）+ 复审徽章（已验证） */
 export default function PlanetReader({ map, note, job, onConvert, onSaveNote, onNoteChanged }: {
   map: MapDetail
-  note: { id: number; content: string; title: string; source: string } | null
+  note: { id: number; content: string; title: string; source: string; tags?: string; verified?: boolean } | null
   job: any
   onConvert: (mid: number) => void
   onSaveNote: (nid: number, content: string) => Promise<void>
   onNoteChanged: () => void
 }) {
   const [tab, setTab] = useState<Tab>('note')
+  const [verifying, setVerifying] = useState(false)
   const [tree, setTree] = useState<any>(null)
   const [editing, setEditing] = useState(false)
   const [savedMsg, setSavedMsg] = useState('')
@@ -124,6 +126,27 @@ export default function PlanetReader({ map, note, job, onConvert, onSaveNote, on
                   display: 'inline-block',
                 }}>本文由 AI 生成，仅供参考</div>
               )}
+              {/* P2 复审徽章（2026-11-21）：人确认内容正确后点亮；再次点击撤销 */}
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
+                {(note.tags || '').split(',').filter(Boolean).map((t) => (
+                  <span key={t} style={{ fontSize: 11, padding: '2px 9px', borderRadius: 999, background: 'var(--bg-tertiary)', color: 'var(--text-secondary)' }}>{t.trim()}</span>
+                ))}
+                <button onClick={async () => {
+                  setVerifying(true)
+                  try { await verifyNote(note.id, !note.verified) } catch { /* 失败静默回显 */ }
+                  setVerifying(false)
+                  onNoteChanged()
+                }} disabled={verifying} className="yuan-tip"
+                  data-tip={note.verified ? '撤销已验证' : '确认内容正确后点亮'} aria-label="复审徽章"
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 4, cursor: verifying ? 'wait' : 'pointer',
+                    fontSize: 11, padding: '2px 10px', borderRadius: 999, border: '1px solid var(--border)',
+                    background: 'var(--bg-primary)', color: note.verified ? 'var(--success)' : 'var(--text-muted)',
+                    opacity: verifying ? 0.6 : 1,
+                  }}>
+                  <CheckIcon size={11} /> {note.verified ? '已验证' : '标记已验证'}
+                </button>
+              </div>
               <div style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '16px 20px', background: 'var(--bg-primary)' }}>
                 <MarkdownContent content={note.content} indent onImageExpand={setZoomSrc} />
               </div>

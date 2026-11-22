@@ -1,6 +1,6 @@
 import logging
 from urllib.parse import quote_plus
-from sqlalchemy import create_engine, Column, Integer, BigInteger, Text, TIMESTAMP, String, text, UniqueConstraint, Computed, Numeric
+from sqlalchemy import create_engine, Column, Integer, BigInteger, Text, TIMESTAMP, String, text, UniqueConstraint, Computed, Numeric, Boolean
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import declarative_base
@@ -390,6 +390,12 @@ class PlanetNote(Base):
     # 中文文章 2 万字可超 MySQL TEXT 64KB 上限，必须 MEDIUMTEXT
     content = Column(Text().with_variant(MEDIUMTEXT, 'mysql'))
     summary = Column(String(500), default='')
+    # 0040（2026-11-21，知识星球 P2）：AI 字段（tags 自动填充 / ai_fields_hash
+    # 源变检测）+ 复审徽章（verified 人工确认内容正确）
+    tags = Column(String(200), nullable=False, server_default=text("''"))
+    verified = Column(Boolean, nullable=False, server_default=text("0"))
+    verified_at = Column(TIMESTAMP, nullable=True)
+    ai_fields_hash = Column(String(64), nullable=False, server_default=text("''"))
     source = Column(String(8), default='ai')              # ai/user
     model = Column(String(50), default='')
     word_count = Column(Integer, default=0)
@@ -2384,6 +2390,9 @@ class AgentDatabase:
             return {"id": r.id, "planet_id": r.planet_id, "map_id": r.map_id, "title": r.title,
                     "content": r.content or "", "summary": r.summary or "", "source": r.source,
                     "model": r.model, "word_count": r.word_count,
+                    "tags": r.tags or "", "verified": bool(r.verified),
+                    "verified_at": str(r.verified_at)[:19] if r.verified_at else "",
+                    "ai_fields_hash": r.ai_fields_hash or "",
                     "create_time": str(r.create_time)[:19] if r.create_time else "",
                     "update_time": str(r.update_time)[:19] if r.update_time else ""}
         finally:
@@ -2401,6 +2410,7 @@ class AgentDatabase:
             rows = q.order_by(PlanetNote.id.desc()).all()
             return [{"id": r.id, "planet_id": r.planet_id, "map_id": r.map_id, "title": r.title,
                      "summary": r.summary or "", "source": r.source, "word_count": r.word_count,
+                     "tags": r.tags or "", "verified": bool(r.verified),
                      "update_time": str(r.update_time)[:19] if r.update_time else ""} for r in rows]
         finally:
             sess.close()
@@ -2425,6 +2435,44 @@ class AgentDatabase:
                 r.source = source
             sess.commit()
             return True
+        finally:
+            sess.close()
+
+    # ===================== 笔记 AI 字段 + 复审徽章（0040，知识星球 P2） =====================
+
+    def set_note_ai_fields(self, nid: int, user_id: int, summary: str, tags: str,
+                           content_hash: str) -> bool:
+        """AI 字段写入（摘要/标签 + 源变哈希锚点）；归属校验；失败静默"""
+        sess = self.Session()
+        try:
+            r = sess.query(PlanetNote).filter_by(id=nid, user_id=user_id).first()
+            if not r:
+                return False
+            r.summary = str(summary or "")[:500]
+            r.tags = str(tags or "")[:200]
+            r.ai_fields_hash = str(content_hash or "")[:64]
+            sess.commit()
+            return True
+        except Exception:
+            try:
+                sess.rollback()
+            except Exception:
+                pass
+            return False
+        finally:
+            sess.close()
+
+    def verify_note(self, nid: int, user_id: int, verified: bool) -> dict:
+        """复审徽章：人确认/撤销「已验证」；返回最新状态（归属校验）"""
+        sess = self.Session()
+        try:
+            r = sess.query(PlanetNote).filter_by(id=nid, user_id=user_id).first()
+            if not r:
+                return None
+            r.verified = bool(verified)
+            r.verified_at = func.now() if verified else None
+            sess.commit()
+            return {"verified": bool(r.verified), "verified_at": r.verified_at}
         finally:
             sess.close()
 

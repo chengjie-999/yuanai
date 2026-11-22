@@ -86,6 +86,10 @@ _DEFAULT_SYSTEM_CONFIG = {
     "candidate_input_max_chars": 8000,
     "candidate_daily_max": 5,
     "candidate_timeout_s": 120,
+    # 笔记 AI 字段（知识星球 P2，2026-11-21）：摘要/标签自动填充 + 源变检测
+    "note_fields_enabled": True,
+    "note_fields_daily_max": 20,
+    "note_fields_timeout_s": 90,
     # 推理强度（DeepSeek 系列；low/medium/high）
     "reasoning_effort": "low",
     # 成本护栏
@@ -152,6 +156,10 @@ _SYS_CONFIG_ENV_MAP = {
     "candidate_input_max_chars": "CANDIDATE_INPUT_MAX_CHARS",
     "candidate_daily_max": "CANDIDATE_DAILY_MAX",
     "candidate_timeout_s": "CANDIDATE_TIMEOUT_S",
+    # 笔记 AI 字段（知识星球 P2，2026-11-21）
+    "note_fields_enabled": "NOTE_FIELDS_ENABLED",
+    "note_fields_daily_max": "NOTE_FIELDS_DAILY_MAX",
+    "note_fields_timeout_s": "NOTE_FIELDS_TIMEOUT_S",
 }
 
 
@@ -424,6 +432,12 @@ CANDIDATE_TRIGGER_CHARS = int(_syscfg("candidate_trigger_chars"))         # 触�
 CANDIDATE_INPUT_MAX_CHARS = int(_syscfg("candidate_input_max_chars"))     # 单次生成输入上限
 CANDIDATE_DAILY_MAX = int(_syscfg("candidate_daily_max"))                 # 每用户每日候选上限
 CANDIDATE_TIMEOUT_S = int(_syscfg("candidate_timeout_s"))                 # LLM 硬超时
+
+# 笔记 AI 字段（知识星球 P2，2026-11-21）：摘要/标签自动填充 + 源变检测
+NOTE_FIELD_MODEL = _model_with_override("NOTE_FIELD_MODEL", "note_fields", "deepseek-flash")
+NOTE_FIELDS_ENABLED = bool(_syscfg("note_fields_enabled"))                # AI 字段总开关
+NOTE_FIELDS_DAILY_MAX = int(_syscfg("note_fields_daily_max"))             # 每用户每日填充上限
+NOTE_FIELDS_TIMEOUT_S = int(_syscfg("note_fields_timeout_s"))             # LLM 硬超时
 MEMORY_ORGANIZE_DELETE_DAILY_MAX = int(_syscfg("memory_organize_delete_daily_max"))  # 自整理删除：每用户每日删条数上限（安全事故教训后设的硬护栏）
 # 记忆定期自动整理（2026-10-25）：系统节流调度模型整理记忆——与 organize 工具护栏并存
 MEMORY_ORGANIZE_AUTO_ENABLED = os.getenv("MEMORY_ORGANIZE_AUTO_ENABLED", "1") == "1"     # 自动整理开关
@@ -728,6 +742,7 @@ def reload_system_config() -> None:
     global MEMORY_FOLD_DAILY_MAX, MEMORY_ORGANIZE_DELETE_DAILY_MAX
     global CANDIDATE_ENABLED, CANDIDATE_TRIGGER_MSGS, CANDIDATE_TRIGGER_CHARS
     global CANDIDATE_INPUT_MAX_CHARS, CANDIDATE_DAILY_MAX, CANDIDATE_TIMEOUT_S
+    global NOTE_FIELDS_ENABLED, NOTE_FIELDS_DAILY_MAX, NOTE_FIELDS_TIMEOUT_S
     global REGISTER_OPEN, DAILY_MESSAGE_QUOTA, VOICE_ENABLED, MODEL_PRICING
     global COST_PROFIT_MULTIPLIER, ARREARS_LIMIT, GIFT_AMOUNT
 
@@ -754,6 +769,9 @@ def reload_system_config() -> None:
     CANDIDATE_INPUT_MAX_CHARS = int(_syscfg("candidate_input_max_chars"))
     CANDIDATE_DAILY_MAX = int(_syscfg("candidate_daily_max"))
     CANDIDATE_TIMEOUT_S = int(_syscfg("candidate_timeout_s"))
+    NOTE_FIELDS_ENABLED = bool(_syscfg("note_fields_enabled"))
+    NOTE_FIELDS_DAILY_MAX = int(_syscfg("note_fields_daily_max"))
+    NOTE_FIELDS_TIMEOUT_S = int(_syscfg("note_fields_timeout_s"))
     REGISTER_OPEN = bool(_syscfg("register_open"))
     DAILY_MESSAGE_QUOTA = int(_syscfg("daily_message_quota"))
     VOICE_ENABLED = bool(_syscfg("voice_enabled"))

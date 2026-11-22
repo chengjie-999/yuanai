@@ -5,9 +5,12 @@
 - 图片资产走 query token（<img> 无法带 Authorization 头），见 middleware._extract_token
 """
 import asyncio
+import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
@@ -47,6 +50,10 @@ class NoteBody(BaseModel):
     content: str
     planet_id: int = 0
     map_id: Optional[int] = None
+
+
+class VerifyBody(BaseModel):
+    verified: bool = True
 
 
 def _job_json(j: dict, uid: int) -> dict:
@@ -221,7 +228,8 @@ def get_note(request: Request, nid: int):
 
 @router.put("/notes/{nid}")
 def update_note(request: Request, nid: int, body: NoteBody):
-    """编辑笔记（用户手改，source 转 user），保存后重建检索索引"""
+    """编辑笔记（用户手改，source 转 user），保存后重建检索索引；
+    P2：内容变化 → AI 字段自动刷新（fire-and-forget，源变 hash 检测）"""
     uid = _uid(request)
     note = store.owned_note(nid, uid)
     db = get_db()
@@ -229,12 +237,30 @@ def update_note(request: Request, nid: int, body: NoteBody):
                         summary=None, source="user")
     if ok and note.get("map_id"):
         store.index_note(db, uid, note["planet_id"], note["map_id"], body.content)
+    if ok:
+        try:
+            from api.v1.planet.note_fields import maybe_schedule_note_fields
+            maybe_schedule_note_fields(uid, nid)
+        except Exception:
+            logger.warning("笔记 AI 字段调度失败（不影响保存）", exc_info=True)
     return {"ok": ok}
+
+
+@router.post("/notes/{nid}/verify")
+def verify_note(request: Request, nid: int, body: VerifyBody):
+    """复审徽章（P2）：人确认/撤销「已验证」——内容正确性的公开背书"""
+    uid = _uid(request)
+    store.owned_note(nid, uid)
+    db = get_db()
+    r = db.verify_note(nid, uid, bool(body.verified))
+    if not r:
+        raise HTTPException(status_code=404, detail="笔记不存在")
+    return {"ok": True, "verified": r["verified"]}
 
 
 @router.post("/notes")
 def create_note(request: Request, body: NoteBody):
-    """新建自由笔记（可挂在星球下，不关联导图）"""
+    """新建自由笔记（可挂在星球下，不关联导图）；P2：AI 字段自动填充"""
     uid = _uid(request)
     pid = body.planet_id
     if not pid:
@@ -245,6 +271,11 @@ def create_note(request: Request, body: NoteBody):
                       body.content, source="user")
     if body.map_id:
         store.index_note(db, uid, pid, body.map_id, body.content)
+    try:
+        from api.v1.planet.note_fields import maybe_schedule_note_fields
+        maybe_schedule_note_fields(uid, nid)
+    except Exception:
+        logger.warning("笔记 AI 字段调度失败（不影响创建）", exc_info=True)
     return {"ok": True, "note_id": nid}
 
 

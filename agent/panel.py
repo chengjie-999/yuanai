@@ -134,6 +134,15 @@ _PAGE_HTML = """<!DOCTYPE html>
     <div class="msg info" id="m-pick">浏览器无法获取目录绝对路径，选择时会弹出系统目录选择框（仅此一次系统件）。</div>
   </div>
 
+  <div class="card">
+    <h2>Obsidian 双向同步</h2>
+    <div class="hint" style="font-size:12px;color:var(--text-muted);margin-bottom:6px">
+      选择 Obsidian vault 里的「知识星球」目录（本地笔记 ↔ 网站知识星球自动同步）</div>
+    <div class="row"><div class="label">当前目录</div><div class="value" id="st-vault">—</div></div>
+    <button class="btn btn-outline" id="btn-pick-vault">选择文件夹…</button>
+    <div class="msg" id="m-vault"></div>
+  </div>
+
   <div class="card" id="card-reinstall">
     <h2>重新注册（换安装码）</h2>
     <div class="hint" style="font-size:12px;color:var(--text-muted);margin-bottom:6px">
@@ -178,6 +187,7 @@ _PAGE_HTML = """<!DOCTYPE html>
     $('st-version').textContent = '版本 ' + (st.version || '—')
     $('st-account').textContent = st.profile || '未绑定'
     $('st-ws').textContent = st.workspace || '—'
+    $('st-vault').textContent = (st.vault && st.vault.path) || (st.vault && st.vault.enabled ? '已开启' : '未设置')
     $('up-ver').textContent = st.version || '—'
     const box = $('toggles'); box.innerHTML = ''
     for (const [key, label] of Object.entries(AGENT_LABELS)) {
@@ -199,6 +209,12 @@ _PAGE_HTML = """<!DOCTYPE html>
     const res = await post('/api/pick-workspace')
     if (res.ok) { setMsg('m-pick', '已设为：' + res.path, 'ok'); refresh() }
     else setMsg('m-pick', res.error || '未选择', res.cancelled ? 'info' : 'err')
+  }
+  $('btn-pick-vault').onclick = async () => {
+    setMsg('m-vault', '正在打开目录选择框…', 'info')
+    const res = await post('/api/pick-vault')
+    if (res.ok) { setMsg('m-vault', res.message || ('已设为：' + res.path), 'ok'); refresh() }
+    else setMsg('m-vault', res.error || '未选择', res.cancelled ? 'info' : 'err')
   }
   $('btn-reinstall').onclick = async () => {
     const code = $('in-code').value.trim()
@@ -288,6 +304,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(self._tray_toggle(body))
         elif self.path == "/api/pick-workspace":
             self._json(self._tray_pick_workspace())
+        elif self.path == "/api/pick-vault":
+            self._json(self._tray_pick_vault())
         elif self.path == "/api/reinstall":
             self._json(self._tray_reinstall(body))
         elif self.path == "/api/check-update":
@@ -311,6 +329,12 @@ class _Handler(BaseHTTPRequestHandler):
             workspace = resolve_project_dir()
         except Exception:
             workspace = ""
+        try:
+            from agent.tray import _config_file
+            from agent.vault_sync import load_vault_config
+            vault_cfg = load_vault_config(str(_config_file()))
+        except Exception:
+            vault_cfg = {}
         return {
             "ok": True,
             "status": getattr(t, "_status", "offline"),
@@ -319,7 +343,34 @@ class _Handler(BaseHTTPRequestHandler):
             "toggles": {k: bool(t.toggles.get(k, True)) for k in
                         ("analysis", "collection", "automation", "claude")},
             "workspace": workspace,
+            # P3 vault 回归（2026-11-21）：网页面板 vault 状态（Obsidian 双向同步）
+            "vault": {"enabled": bool(vault_cfg.get("enabled")),
+                      "path": str(vault_cfg.get("path") or "")},
         }
+
+    def _tray_pick_vault(self):
+        """P3 vault 回归（2026-11-21）：网页按钮 → 托盘跑原生目录选择器
+        （托盘菜单回调线程 tkinter 无焦点坑的根治——网页面板入口）→ 写配置
+        → 重启同步循环；取消/托盘未就绪人话返回。"""
+        t = self.tray
+        if not t:
+            return {"ok": False, "error": "托盘未就绪"}
+        try:
+            from agent import cc_workspace
+            picked = cc_workspace.pick_directory("选择 Obsidian vault 的「知识星球」同步目录")
+        except Exception as e:
+            return {"ok": False, "error": f"目录选择失败：{str(e)[:100]}"}
+        if not picked:
+            return {"ok": False, "cancelled": True, "error": "未选择目录"}
+        try:
+            from agent.tray import _config_file
+            from agent.vault_sync import save_vault_config
+            save_vault_config(str(_config_file()),
+                              {"enabled": True, "path": str(picked)})
+        except Exception as e:
+            return {"ok": False, "error": f"保存配置失败：{str(e)[:100]}"}
+        msg = t.restart_vault_loop()
+        return {"ok": True, "path": picked, "message": msg}
 
     def _tray_toggle(self, body):
         t = self.tray

@@ -152,7 +152,7 @@ export default function VoiceCall({ onClose, ensureSession, onTranscript, onSend
       position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 9500,
       display: 'flex', alignItems: isMobile ? 'flex-end' : 'center',
       justifyContent: 'center',
-      background: 'rgba(15,23,42,0.4)',
+      background: 'var(--overlay)',
     }}>
       <div onClick={(e) => e.stopPropagation()}
         onTouchStart={isMobile ? (e) => { touchStartYRef.current = e.touches[0].clientY } : undefined}

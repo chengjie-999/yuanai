@@ -120,7 +120,26 @@ def _plan_item_head(i: int, p: dict) -> Text:
 # 新增命令只改这里 + dispatch_command；2026-11-15 审查后收敛）
 SLASH_COMMANDS = ["/claude", "/chat", "/local", "/new", "/web", "/sessions",
                   "/history", "/clear", "/quit", "/help", "/plan", "/status",
-                  "/panel", "/pet", "/theme", "/mcp"]
+                  "/panel", "/pet", "/theme", "/mcp", "/mascot"]
+
+# 吉祥物彩蛋（T2 挂账收尾 2026-11-22）：渐变核心球——256 色蓝渐变
+# 近似品牌渐变（亮 #60a5fa → 深 #1d4ed8），光点=白色核心，无拟人五官
+_MASCOT_ART = (
+    "\x1b[38;5;117m       ▄▄▄▄▄▄\x1b[0m\n"
+    "\x1b[38;5;75m    ▄▄\x1b[38;5;111m████████\x1b[38;5;75m▄▄\x1b[0m\n"
+    "\x1b[38;5;75m  ▄█\x1b[38;5;111m████\x1b[38;5;69m██████\x1b[38;5;111m██\x1b[38;5;75m█▄\x1b[0m\n"
+    "\x1b[38;5;75m ██\x1b[38;5;111m███\x1b[38;5;69m███\x1b[38;5;26m████\x1b[38;5;69m██\x1b[38;5;111m██\x1b[38;5;75m██\x1b[0m\n"
+    "\x1b[38;5;75m ██\x1b[38;5;111m██\x1b[38;5;69m██\x1b[38;5;26m██\x1b[38;5;21m██\x1b[38;5;26m██\x1b[38;5;69m██\x1b[38;5;111m██\x1b[38;5;75m██\x1b[0m\n"
+    "\x1b[38;5;75m ██\x1b[38;5;111m██\x1b[38;5;69m██\x1b[38;5;26m██\x1b[38;5;21m████\x1b[38;5;26m██\x1b[38;5;69m██\x1b[38;5;111m██\x1b[38;5;75m██\x1b[0m\n"
+    "\x1b[38;5;75m ██\x1b[38;5;111m██\x1b[38;5;69m██\x1b[38;5;26m██\x1b[38;5;21m██\x1b[38;5;27m██\x1b[38;5;21m██\x1b[38;5;26m██\x1b[38;5;69m██\x1b[38;5;111m██\x1b[38;5;75m██\x1b[0m\n"
+    "\x1b[38;5;75m ██\x1b[38;5;111m██\x1b[38;5;69m██\x1b[38;5;26m██\x1b[38;5;21m██\x1b[38;5;27m\x1b[38;5;255m██\x1b[0m\x1b[38;5;27m██\x1b[38;5;21m██\x1b[38;5;26m██\x1b[38;5;69m██\x1b[38;5;111m██\x1b[38;5;75m██\x1b[0m\n"
+    "\x1b[38;5;75m ██\x1b[38;5;111m██\x1b[38;5;69m██\x1b[38;5;26m██\x1b[38;5;21m██\x1b[38;5;27m██\x1b[38;5;21m██\x1b[38;5;26m██\x1b[38;5;69m██\x1b[38;5;111m██\x1b[38;5;75m██\x1b[0m\n"
+    "\x1b[38;5;75m ██\x1b[38;5;111m██\x1b[38;5;69m██\x1b[38;5;26m██\x1b[38;5;21m████\x1b[38;5;26m██\x1b[38;5;69m██\x1b[38;5;111m██\x1b[38;5;75m██\x1b[0m\n"
+    "\x1b[38;5;75m  ▀█\x1b[38;5;111m████\x1b[38;5;69m██████\x1b[38;5;111m██\x1b[38;5;75m█▀\x1b[0m\n"
+    "\x1b[38;5;75m    ▀▀\x1b[38;5;111m████████\x1b[38;5;75m▀▀\x1b[0m\n"
+    "\x1b[38;5;117m       ▀▀▀▀▀▀\x1b[0m\n"
+    "\x1b[38;5;75m  · 小元AI · 云边协同多智能体\x1b[0m"
+)
 
 
 def _normalize_mode(mode: str) -> str:
@@ -1760,6 +1779,11 @@ async def dispatch_command(line: str, ctx: ReplContext) -> str | None:
         want_on = arg.lower() not in ("off", "stop", "0")
         ok, msg = launch_pet() if want_on else stop_pet()
         render.info(msg)
+    elif cmd == "/mascot":
+        # T2 挂账收尾（2026-11-22）：吉祥物彩蛋——渐变核心球 ASCII 艺术
+        # （256 色蓝渐变近似品牌渐变 #60a5fa→#1d4ed8；无 ANSI 终端自动降级纯文本）
+        render.info(_MASCOT_ART if getattr(render, "_ansi", False) else
+                    "小元AI · 渐变核心球（吉祥物见网页端 https://cjyuanai.cn）")
     elif cmd == "/mcp":
         # T13-A3（2026-11-20 大方向收尾）：MCP 注册引导——显示一行注册命令 +
         # 探测 claude mcp list 给出当前注册状态（不自建 CC 安装分发：安装走

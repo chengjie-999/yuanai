@@ -163,7 +163,7 @@ export default function TaskSettingsPopover({ anchorRef, entMode, flashTip, onIn
       <div onClick={onClose} style={{
         position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 9500,
         display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
-        background: 'rgba(15,23,42,0.4)',
+        background: 'var(--overlay)',
       }}>
         <div onClick={(e) => e.stopPropagation()} className="voice-sheet">{body}</div>
       </div>,

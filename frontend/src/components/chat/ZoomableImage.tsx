@@ -155,7 +155,7 @@ export function ZoomViewport({ children, onClose }: {
       {!atBase() && (
         <div style={{
           position: 'absolute', top: 12, left: 12, zIndex: 10,
-          background: 'rgba(0,0,0,0.5)', color: '#fff', fontSize: 12,
+          background: 'var(--overlay)', color: '#fff', fontSize: 12,
           padding: '4px 10px', borderRadius: 12,
         }}>
           {Math.round(scale * 100)}%
@@ -229,7 +229,7 @@ export function ZoomViewer({ children, onClose, title }: {
         <div style={{
           position: 'absolute', top: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 10,
           color: '#fff', fontSize: 13, fontWeight: 600,
-          background: 'rgba(0,0,0,0.4)', padding: '4px 14px', borderRadius: 12,
+          background: 'var(--overlay)', padding: '4px 14px', borderRadius: 12,
           pointerEvents: 'none',
         }}>{title}</div>
       )}
@@ -255,7 +255,7 @@ export default function ZoomableImage({ src, onClose }: Props) {
           maxWidth: '90vw',
           maxHeight: '90vh',
           borderRadius: 8,
-          boxShadow: '0 8px 40px rgba(0,0,0,0.5)',
+          boxShadow: '0 8px 40px var(--overlay)',
           cursor: 'grab',
           userSelect: 'none',
           pointerEvents: 'auto',

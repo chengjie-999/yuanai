@@ -11,7 +11,7 @@ export default function MobileSheetMenu({ items, onClose }: {
     <div onClick={onClose} style={{
       position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 9600,
       display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
-      background: 'rgba(15,23,42,0.4)',
+      background: 'var(--overlay)',
     }}>
       <div onClick={(e) => e.stopPropagation()} className="voice-sheet" style={{
         width: '100%', maxWidth: 560, borderRadius: '16px 16px 0 0',

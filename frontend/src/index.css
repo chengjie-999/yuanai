@@ -28,6 +28,8 @@
   --success-soft: rgba(22,163,74,0.12);
   --warning-soft: rgba(245,158,11,0.12);
   --hover-bg: rgba(203,213,225,0.35);
+  /* 弹层遮罩统一色（2026-11-22 UI 统一：子菜单/弹层/抽屉同款遮罩） */
+  --overlay: rgba(15,23,42,0.4);
   /* 新增：渐变与品牌色（Hero/CTA/装饰用） */
   --accent-gradient: linear-gradient(135deg, #3b82f6 0%, #2563eb 45%, #1d4ed8 100%);
   --accent-soft: rgba(59,130,246,0.12);
@@ -64,6 +66,7 @@
   --success-soft: rgba(74,222,128,0.14);
   --warning-soft: rgba(251,191,36,0.12);
   --hover-bg: rgba(148,163,184,0.10);
+  --overlay: rgba(0,0,0,0.55);
   --accent-gradient: linear-gradient(135deg, #3b82f6 0%, #60a5fa 45%, #818cf8 100%);
   --accent-soft: rgba(96,165,250,0.14);
   --accent-glow: rgba(96,165,250,0.30);

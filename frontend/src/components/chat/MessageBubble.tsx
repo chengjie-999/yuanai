@@ -217,7 +217,7 @@ function HtmlViewer({ html, onClose, title = 'HTML 全屏查看' }: { html: stri
         style={{
           width: 'min(1180px, 95vw)', height: 'min(80vh, 850px)',
           border: 'none', display: 'block', background: '#fff',
-          borderRadius: 8, boxShadow: '0 8px 40px rgba(0,0,0,0.5)',
+          borderRadius: 8, boxShadow: '0 8px 40px var(--overlay)',
         }} />
     </ZoomViewer>
   )
@@ -238,7 +238,7 @@ function SvgZoomViewer({ svg, dark, onClose }: { svg: string; dark: boolean; onC
         width: 'min(90vw, 1200px)',
         background: dark ? '#0b1220' : '#ffffff',
         padding: 24, borderRadius: 8,
-        boxShadow: '0 8px 40px rgba(0,0,0,0.5)',
+        boxShadow: '0 8px 40px var(--overlay)',
       }}>
         {/* scoped 类名：style 标签是全局的，裸 svg 选择器会波及页面其它 SVG */}
         <style>{`.svz-viewer svg{width:100%!important;height:auto!important;max-height:85vh!important;display:block}`}</style>

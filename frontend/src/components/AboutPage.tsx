@@ -303,7 +303,7 @@ export default function AboutPage() {
           box-shadow: 0 8px 24px rgba(0,0,0,0.08);
         }
         [data-theme="dark"] .about-skill-card:hover {
-          box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+          box-shadow: 0 8px 24px var(--overlay);
         }
         .about-skill-icon {
           display: inline-flex;
@@ -360,7 +360,7 @@ export default function AboutPage() {
           box-shadow: 0 8px 24px rgba(0,0,0,0.08);
         }
         [data-theme="dark"] .about-contact-card:hover {
-          box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+          box-shadow: 0 8px 24px var(--overlay);
         }
 
         /* Footer */

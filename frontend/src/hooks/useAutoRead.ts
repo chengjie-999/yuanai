@@ -13,10 +13,19 @@ export function getAutoRead(): boolean {
   try { return localStorage.getItem(KEY) !== '0' } catch { return true }  // 存储受限默认开启
 }
 
+// 用户手动切换标记（2026-11-25 修复「不持久化」竞态）：挂载后用户在服务端
+// 偏好到达前手动切换 → fetch 回填不得覆盖用户刚做的操作
+let _userTouched = false
+
+export function wasAutoReadTouched(): boolean {
+  return _userTouched
+}
+
 /** 切换开关并广播；返回切换后的值 */
 export function toggleAutoRead(): boolean {
   const next = !getAutoRead()
   try { localStorage.setItem(KEY, next ? '1' : '0') } catch { /* 不落盘仅本次会话 */ }
+  _userTouched = true
   emit()
   return next
 }

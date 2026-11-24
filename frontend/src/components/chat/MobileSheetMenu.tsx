@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
     BlockLongPress 块级菜单复用）：复用 voiceSheetIn 入场动画，
     操作项与桌面操作行一一对应。 */
 export default function MobileSheetMenu({ items, onClose }: {
-  items: { label: string; onClick: () => void; danger?: boolean; disabled?: boolean }[]
+  items: { label: string; onClick: () => void; danger?: boolean; disabled?: boolean; icon?: React.ReactNode }[]
   onClose: () => void
 }) {
   return createPortal(
@@ -23,12 +23,15 @@ export default function MobileSheetMenu({ items, onClose }: {
           <button key={it.label} disabled={it.disabled}
             onClick={() => { it.onClick(); onClose() }}
             style={{
-              display: 'block', width: '100%', textAlign: 'left', border: 'none',
+              // 2026-11-25 用户拍板：菜单项居中 + 图标（此前左对齐纯文字）
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+              width: '100%', border: 'none',
               background: 'none', cursor: it.disabled ? 'default' : 'pointer',
               padding: '14px 8px', fontSize: 15, borderBottom: '1px solid var(--border-light)',
               color: it.danger ? 'var(--danger)' : 'var(--text-primary)',
               opacity: it.disabled ? 0.4 : 1,
             }}>
+            {it.icon && <span style={{ display: 'flex', flexShrink: 0, color: it.danger ? 'var(--danger)' : 'var(--text-secondary)' }}>{it.icon}</span>}
             {it.label}
           </button>
         ))}

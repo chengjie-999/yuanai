@@ -11,7 +11,7 @@ import InstallBanner from './chat/InstallBanner'
 import VoiceCall from './chat/VoiceCall'
 import ZoomableImage from './chat/ZoomableImage'
 import { useVoiceCall } from './chat/useVoiceCall'
-import { useAutoRead, setAutoReadValue } from '../hooks/useAutoRead'
+import { useAutoRead, setAutoReadValue, wasAutoReadTouched } from '../hooks/useAutoRead'
 import { useAnswerTone, playAnswerTone } from '../hooks/useAnswerTone'
 import { useTheme } from '../contexts/ThemeContext'
 import { ChevronLeftIcon, ChevronRightIcon, ArrowLeftIcon, LinkIcon, SparklesIcon } from './icons'
@@ -363,7 +363,9 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
         setChatBackend(prefs.chatBackend)
       }
       if (prefs.autoRead === '0' || prefs.autoRead === '1') {
-        setAutoReadValue(prefs.autoRead === '1')
+        // 2026-11-25 修复「不持久化」竞态：用户已手动切换过 → 不覆盖
+        //（此前 fetch 慢于用户操作时，服务端旧值把用户刚开的开关冲掉）
+        if (!wasAutoReadTouched()) setAutoReadValue(prefs.autoRead === '1')
       }
       // @ 粘性定向已退役（多窗口 v2，2026-11-13）：只回填执行窗口定向映射
       const server = prefs.dmTargets

@@ -10,7 +10,7 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import { voiceTtsStream } from '../../api'
 import { LoadingDots, addToken, toSpeechText, splitSpeechSegments, useSecuredUrl, splitSpecialBlocks, fmtTokens, downloadBlob, downloadTs, svgToPngBlob, injectBrandFooter } from './helpers'
 import sanitizeSvg from './svgSanitize'
-import { BarChartIcon, BotIcon, ClipboardIcon, PlanetIcon, LinkIcon, CheckIcon, CopyIcon, DownloadIcon } from '../icons'
+import { BarChartIcon, BotIcon, ClipboardIcon, PlanetIcon, LinkIcon, CheckIcon, CopyIcon, DownloadIcon, SpeakerIcon, EditIcon } from '../icons'
 import { ZoomViewer, isZoomViewerOpen } from './ZoomableImage'
 import MobileSheetMenu from './MobileSheetMenu'
 import BlockLongPress from './BlockLongPress'
@@ -502,6 +502,9 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   const isMobile = useIsMobile()
   const { isDark } = useTheme()
   const [menuOpen, setMenuOpen] = useState(false)
+  // 自由复制（2026-11-25 用户诉求「以前长按可自由复制」）：长按菜单开启后
+  // 本气泡文字恢复系统可选中（选词复制），再次长按可关闭恢复防误触
+  const [freeSelect, setFreeSelect] = useState(false)
   const longPressTimerRef = useRef<number | null>(null)
   // 长按松手后浏览器会补发一次 click（落在菜单遮罩上）→ 吞掉这一次防「菜单即开即关」
   const suppressBackdropClickRef = useRef(false)
@@ -871,14 +874,23 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   ) : null
 
   // 移动端长按菜单项（与桌面操作行一一对应；执行窗口仅复制）
-  const mobileMenuItems: { label: string; onClick: () => void; disabled?: boolean }[] = []
+  // 2026-11-25 用户拍板：菜单居中 + 图标 + 「自由复制」（恢复系统选词复制）
+  const mobileMenuItems: { label: string; onClick: () => void; disabled?: boolean; icon?: React.ReactNode }[] = []
   if (showActions) {
     if (!isUser && !isExec && !isDelegation) {
-      mobileMenuItems.push({ label: speaking ? '打断朗读' : '朗读', onClick: () => toggleRead() })
+      mobileMenuItems.push({ label: speaking ? '打断朗读' : '朗读', onClick: () => toggleRead(),
+        icon: <SpeakerIcon size={16} /> })
     }
-    mobileMenuItems.push({ label: '复制', onClick: () => { void copyContent() } })
+    mobileMenuItems.push({ label: '复制', onClick: () => { void copyContent() },
+      icon: <CopyIcon size={16} /> })
+    mobileMenuItems.push(freeSelect
+      ? { label: '关闭自由复制', onClick: () => setFreeSelect(false),
+          icon: <CheckIcon size={16} /> }
+      : { label: '自由复制', onClick: () => setFreeSelect(true),
+          icon: <ClipboardIcon size={16} /> })
     if (isUser) {
-      mobileMenuItems.push({ label: '修改', onClick: () => onEditStart(index), disabled: loading })
+      mobileMenuItems.push({ label: '修改', onClick: () => onEditStart(index), disabled: loading,
+        icon: <EditIcon size={16} /> })
     } else if (!isExec && !isDelegation) {
       mobileMenuItems.push({ label: liked ? '取消点赞' : '点赞', onClick: () => onFeedback(msg.msg_id || index, index, 'like'), disabled: loading })
       mobileMenuItems.push({ label: disliked ? '取消点踩' : '点踩', onClick: () => onFeedback(msg.msg_id || index, index, 'dislike'), disabled: loading })
@@ -893,7 +905,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
     const htmlSeg = blockSegs.find((s) => s.type === 'html')
     const svgSeg = blockSegs.find((s) => s.type === 'svg')
     if (htmlSeg) {
-      mobileMenuItems.push({ label: '下载 HTML', onClick: () => downloadBlob(
+      mobileMenuItems.push({ label: '下载 HTML', icon: <DownloadIcon size={16} />, onClick: () => downloadBlob(
         `xiaoyuan-html-${downloadTs()}.html`,
         `<!-- 内容由 AI 生成 -->\n${injectBrandFooter(buildInlineHtmlSrcDoc(htmlSeg.value, isDark))}`,
         'text/html') })
@@ -1026,6 +1038,9 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
 
       <div className="chat-msg-bubble" style={{
         padding: '10px 16px',
+        // 自由复制（2026-11-25 用户诉求）：长按菜单开启后本气泡文字可选中
+        userSelect: freeSelect ? 'text' : undefined,
+        WebkitUserSelect: freeSelect ? 'text' : undefined,
         borderRadius: isDelegation ? 12 : isExec ? 8 : (isUser ? '18px 18px 4px 18px' : '4px 14px 14px 14px'),
         maxWidth: (isExec || isDelegation) ? '100%' : '75%',
         minWidth: 0,  // 2026-10-26 溢出修复：flex 项默认 min-width:auto 会被

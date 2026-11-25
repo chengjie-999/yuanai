@@ -71,6 +71,16 @@ export default function CandidatePanel({ onChanged }: { onChanged?: () => void }
     border: '1px solid var(--border)', overflow: 'hidden',
   }
 
+  // 完整内容展开（2026-11-25 用户诉求「看不到完整内容」）：摘要默认两行截断，
+  // 点「显示完整内容」展开全文，再点收起
+  const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set())
+  const toggleExpand = (id: number) => setExpandedIds((prev) => {
+    const next = new Set(prev)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return next
+  })
+
   const renderItem = (c: Cand) => (
     <div key={c.id} style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-light)' }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -81,9 +91,18 @@ export default function CandidatePanel({ onChanged }: { onChanged?: () => void }
         {c.status === 'accepted' && badge('已采纳')}
         {c.status === 'rejected' && badge('已拒绝')}
       </div>
-      <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 6, lineHeight: 1.7, maxHeight: 60, overflow: 'hidden' }}>
+      <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 6, lineHeight: 1.7,
+        maxHeight: expandedIds.has(c.id) ? undefined : 60,
+        overflow: expandedIds.has(c.id) ? 'visible' : 'hidden' }}>
         {c.summary}
       </div>
+      {c.summary && c.summary.length > 80 && (
+        <button onClick={() => toggleExpand(c.id)}
+          style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '2px 0',
+                   fontSize: 11, color: 'var(--accent)' }}>
+          {expandedIds.has(c.id) ? '收起' : '显示完整内容'}
+        </button>
+      )}
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 8 }}>
         <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>建议归属：{c.suggest_planet || '收件箱'}</span>
         <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{c.create_time}</span>

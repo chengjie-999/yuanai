@@ -874,6 +874,14 @@ ${full}
         // N3：模型/用户命令切换执行后端 → 分段开关跟随
         const b = event.data?.backend
         if (b === 'auto' || b === 'cloud' || b === 'local') setChatBackend(b)
+      } else if (event.type === 'auto_read_event') {
+        // 2026-11-25：AI 自主控制自动朗读（set_auto_read 工具）——前端联动
+        // 开关状态 + 提示条（设置页/顶栏喇叭同步 useAutoRead）
+        const ar = event.data?.enabled
+        if (typeof ar === 'boolean') {
+          setAutoReadValue(ar)
+          flashNotice(ar ? '已开启自动朗读（回答完成后自动读）' : '已关闭自动朗读')
+        }
       } else if (event.type === 'effort_event') {
         // T10（2026-11-22 收尾）：模型自主调 set_reasoning_effort → 推理强度
         // 前端联动（分段开关/滑块跟随 + localStorage 持久化）

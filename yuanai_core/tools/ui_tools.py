@@ -38,3 +38,10 @@ def set_reasoning_effort(effort: str) -> str:
     label = {"low": "快答", "medium": "均衡", "high": "深思"}[effort]
     return f"已将推理强度切换为：{label}"
 
+@tool
+def set_auto_read(enabled: bool) -> str:
+    """切换自动朗读开关。enabled=true 开启（AI 回复完成后自动朗读）、false 关闭。
+    用户要求「打开/关闭自动朗读」「以后都读给我听」「别读给我听了」时调用。
+    注意：用户手动在设置里关了自动朗读时，不要未经请求就重新打开。"""
+    return "已开启自动朗读（回答完成后会自动读出来）" if enabled else "已关闭自动朗读"
+

@@ -2,7 +2,7 @@ import { trackVisit } from './api'
 import { useState, useCallback, useEffect, lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, Link, useLocation, useNavigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
-import { ThemeProvider, useTheme } from './contexts/ThemeContext'
+import { ThemeProvider } from './contexts/ThemeContext'
 import AgentStatus from './components/AgentStatus'
 import AnnouncementBar from './components/AnnouncementBar'
 import ContextUsageBadge from './components/chat/ContextUsageBadge'
@@ -91,7 +91,6 @@ function AdminRoute({ children }: { children: React.ReactNode }) {
 
 function AppLayout() {
   const { user, logout, isAdmin } = useAuth()
-  const { isDark, toggle: toggleTheme } = useTheme()
   const location = useLocation()
   const navigate = useNavigate()
   const [resetKey, setResetKey] = useState(0)
@@ -154,34 +153,8 @@ function AppLayout() {
           {location.pathname === '/chat' && !isMobile && <ContextUsageBadge />}
           {/* 自动朗读开关：移动端隐藏（设置页可管，2026-11-08） */}
           {!isMobile && <AutoReadToggle />}
-          <button onClick={toggleTheme} aria-label={isDark ? '切换亮色模式' : '切换暗色模式'}
-            className="theme-toggle yuan-tip yuan-tip-down" data-tip={isDark ? '切换亮色模式' : '切换暗色模式'}
-            style={{
-              width: 44, height: 24, borderRadius: 12, border: 'none',
-              background: isDark ? 'var(--bg-tertiary)' : 'var(--border)',
-              cursor: 'pointer', position: 'relative', padding: 0, flexShrink: 0,
-              transition: 'background 0.3s',
-            }}
-          >
-            <span className="toggle-knob" style={{
-              position: 'absolute', top: 2, left: isDark ? 22 : 2,
-              width: 20, height: 20, borderRadius: '50%',
-              background: isDark ? '#4da6ff' : '#ffffff',
-              transition: 'left 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
-            }}>
-              {isDark ? (
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
-                </svg>
-              ) : (
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
-                </svg>
-              )}
-            </span>
-          </button>
+          {/* 主题手动切换入口已移除（2026-11-25 用户拍板「仅 AI 自主调整」）——
+              主题跟随登录时服务端保存值 + AI 的 set_theme 工具自主切换 */}
           {/* 手机端也显示本地 Agent 在线状态（能力清单小屏自动隐藏） */}
           <Link to="/chat/agent" style={{ textDecoration: 'none' }}>
             <AgentStatus userId={user?.id} />

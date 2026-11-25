@@ -38,6 +38,7 @@ _L1 = {
     "remember_user_info",   # 记忆追加，设置页可删
     "save_crawl_data",      # 采集数据落盘
     "save_data_csv",        # CSV 落盘（verified_write 校验）
+    "set_auto_read",        # 自动朗读偏好，可逆（2026-11-25 AI 自主）
     "set_theme",            # UI 偏好，可逆
     "set_chat_backend",     # N3 执行后端偏好，可逆
     "set_reasoning_effort",  # T10 推理强度偏好，可逆（2026-11-22 收尾登记）

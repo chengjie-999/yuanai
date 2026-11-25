@@ -65,6 +65,8 @@ export const SUGGESTIONS: { text: string; desc: string }[] = [
   { text: '当前大模型Agent能力排名', desc: '联网搜索 · 最新资讯' },
   { text: '帮我制定一份本周的学习计划', desc: '计划拆分 · 云端直接完成' },
   { text: '写一篇数据分析入门指南', desc: '写作 · 云端直接完成' },
+  { text: '把自动朗读关掉', desc: 'AI 自主 · 界面联动' },
+  { text: '换成暗色模式', desc: 'AI 自主 · 界面联动' },
   { text: '用 HTML 写一篇 500 字的文章', desc: 'HTML 直渲 · 云端直接完成' },
   { text: '帮我写一段爬虫的 Python 代码', desc: '代码生成 · 云端直接完成' },
   { text: '推荐几本学习数据分析的书', desc: '联网搜索 · 书单推荐' },

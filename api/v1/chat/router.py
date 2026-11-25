@@ -358,6 +358,9 @@ def _ui_events(event: dict) -> list:
         if data.get("name") == "set_reasoning_effort" and isinstance(args, dict) \
                 and args.get("effort") in ("low", "medium", "high"):
             return [{"type": "effort_event", "data": {"effort": args["effort"]}}]
+        if data.get("name") == "set_auto_read" and isinstance(args, dict) \
+                and isinstance(args.get("enabled"), bool):
+            return [{"type": "auto_read_event", "data": {"enabled": args["enabled"]}}]
     return []
 
 

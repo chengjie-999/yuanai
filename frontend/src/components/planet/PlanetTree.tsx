@@ -1,3 +1,5 @@
+
+import Tooltip from '../common/Tooltip'
 import { useEffect, useState } from 'react'
 import { listMaps, listNotes, searchPlanet } from '../../api/planet'
 import { GalaxyIcon, StarIcon, RingPlanetIcon, MoonIcon, PlusIcon, ChevronDownIcon, ChevronRightIcon, SearchIcon, RefreshIcon, UploadIcon, TrashIcon } from '../icons'
@@ -99,10 +101,10 @@ export default function PlanetTree({ planets, selectedPid, selectedMid, selected
               style={{ flex: 1, padding: '7px 0', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', cursor: 'pointer', fontSize: 13, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, lineHeight: 1 }}>
               <PlusIcon size={14} /> 新星球
             </button>
-            <button onClick={onRefresh} className="yuan-tip" data-tip="刷新" aria-label="刷新"
+            <Tooltip tip="刷新"><button onClick={onRefresh} aria-label="刷新"
               style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', cursor: 'pointer', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1 }}>
               <RefreshIcon size={14} />
-            </button>
+            </button></Tooltip>
           </div>
 
           {/* 星球树 */}
@@ -136,16 +138,16 @@ export default function PlanetTree({ planets, selectedPid, selectedMid, selected
                       {p.name}
                     </span>
                     <span style={{ fontSize: 11, color: 'var(--text-muted)', flexShrink: 0 }}>{p.map_count}</span>
-                    <button onClick={(e) => { e.stopPropagation(); onImport(p.id) }} className="yuan-tip" data-tip="导入导图" aria-label="导入导图"
+                    <Tooltip tip="导入导图"><button onClick={(e) => { e.stopPropagation(); onImport(p.id) }} aria-label="导入导图"
                       style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent)', padding: 2, display: 'flex', lineHeight: 1 }}>
                       <UploadIcon size={13} />
-                    </button>
-                    <button onClick={(e) => { e.stopPropagation(); onDeletePlanet(p.id) }} className="yuan-tip" data-tip="删除星球" aria-label="删除星球"
+                    </button></Tooltip>
+                    <Tooltip tip="删除星球"><button onClick={(e) => { e.stopPropagation(); onDeletePlanet(p.id) }} aria-label="删除星球"
                       style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: 2, display: 'flex', lineHeight: 1 }}
                       onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.color = 'var(--danger)')}
                       onMouseLeave={(e) => ((e.currentTarget as HTMLElement).style.color = 'var(--text-muted)')}>
                       <TrashIcon size={13} />
-                    </button>
+                    </button></Tooltip>
                   </div>
                   {open && (
                     <div style={{ paddingLeft: 14 }}>
@@ -166,12 +168,12 @@ export default function PlanetTree({ planets, selectedPid, selectedMid, selected
                               <span style={{ fontSize: 10, color: m.quality === 'full' ? 'var(--success)' : 'var(--text-muted)', flexShrink: 0 }}>
                                 {m.quality === 'full' ? '完整' : '纯文本'}
                               </span>
-                              <button onClick={(e) => { e.stopPropagation(); onDeleteMap(m.id) }} className="yuan-tip" data-tip="删除导图" aria-label="删除导图"
+                              <Tooltip tip="删除导图"><button onClick={(e) => { e.stopPropagation(); onDeleteMap(m.id) }} aria-label="删除导图"
                                 style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: 2, display: 'flex', lineHeight: 1 }}
                                 onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.color = 'var(--danger)')}
                                 onMouseLeave={(e) => ((e.currentTarget as HTMLElement).style.color = 'var(--text-muted)')}>
                                 <TrashIcon size={12} />
-                              </button>
+                              </button></Tooltip>
                             </div>
                             {notes.map((n) => (
                               <div key={n.id} style={{

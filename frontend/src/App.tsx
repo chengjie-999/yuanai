@@ -137,10 +137,9 @@ function AppLayout() {
         <nav style={{ display: 'flex', gap: 0, overflowX: 'auto', minWidth: 0,
           scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
           <Link to="/chat" style={{ ...navLinkStyle('/chat'), flexShrink: 0 }}>对话</Link>
-          {/* 知识星球暂不给普通用户展示（2026-10-31 用户拍板）：导航入口仅 admin */}
-          {isAdmin && (
-            <Link to="/chat/planet" style={{ ...navLinkStyle('/chat/planet'), flexShrink: 0 }}>知识星球</Link>
-          )}
+          {/* 知识星球入口对所有用户开放（2026-11-25 用户拍板：候选采纳/对话沉淀
+              都面向用户，笔记晋升进去看不到是体验断裂） */}
+          <Link to="/chat/planet" style={{ ...navLinkStyle('/chat/planet'), flexShrink: 0 }}>知识星球</Link>
           {isAdmin && (
             <Link to="/chat/admin" style={{ ...navLinkStyle('/chat/admin'), flexShrink: 0 }}>管理</Link>
           )}
@@ -208,7 +207,7 @@ function AppLayout() {
             <Route path="/agent/records" element={<CollectionRecordsPage />} />
             {/* T26（2026-11-23）：工作台文件浏览器——独立路由（ChatPage resolvePanel 已同步注册浮窗形态） */}
             <Route path="/agent/workspace" element={<WorkspacePage />} />
-            <Route path="/planet" element={isAdmin ? <PlanetPage /> : <Navigate to="/chat" replace />} />
+            <Route path="/planet" element={<PlanetPage />} />
             <Route path="/plan" element={<PlanPage />} />
             <Route path="/admin/*" element={
               <AdminRoute><AdminPage isAdmin={isAdmin} /></AdminRoute>

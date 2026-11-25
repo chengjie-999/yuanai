@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import Tooltip from '../components/common/Tooltip'
 import { Link } from 'react-router-dom'
 import {
   listPlanets, createPlanet, deletePlanet, getMap, getNote, deleteMap,
@@ -185,14 +186,14 @@ export default function PlanetPage({ onClose, hideBack }: { onClose?: () => void
         </div>
         <div style={{ flex: 1 }} />
         {vaultStatus && (
-          <span className="yuan-tip yuan-tip-down" data-tip={vaultStatus.tip} aria-label={vaultStatus.tip}
+          <Tooltip tip={vaultStatus.tip}><span aria-label={vaultStatus.tip}
             style={{
               fontSize: 11, fontWeight: 600, padding: '3px 10px', borderRadius: 12,
               color: vaultStatus.tone, border: `1px solid ${vaultStatus.tone}`,
               background: 'var(--bg-primary)', whiteSpace: 'nowrap',
             }}>
             {vaultStatus.label}
-          </span>
+          </span></Tooltip>
         )}
       </div>
 

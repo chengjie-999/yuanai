@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import Tooltip from '../common/Tooltip'
 import { getMapTree, mapOriginUrl, verifyNote } from '../../api/planet'
 import { useSecuredUrl } from '../chat/helpers'
 import MarkdownContent from '../MarkdownContent'
@@ -72,18 +73,20 @@ export default function PlanetReader({ map, note, job, onConvert, onSaveNote, on
           {map.quality === 'full' ? '完整层级' : map.quality === 'text-only' ? '纯文本（层级已丢失）' : '平铺文本'}
           {map.node_count ? ` · ${map.node_count} 节点` : ''}
         </span>
+        <Tooltip tip={map.status === 'converting' ? '转换中...' : '把导图重写为一篇线性文章'}>
         <button onClick={() => onConvert(map.id)} disabled={map.status === 'converting' || job?.status === 'running'}
           style={{
             padding: '7px 14px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600,
             background: 'var(--accent)', color: '#fff', display: 'flex', alignItems: 'center', gap: 6, lineHeight: 1,
             opacity: map.status === 'converting' || job?.status === 'running' ? 0.6 : 1,
           }}
-          className="yuan-tip" data-tip={map.status === 'converting' ? '转换中...' : '把导图重写为一篇线性文章'} aria-label="AI 生成笔记">
+          aria-label="AI 生成笔记">
           {map.status === 'converting' || job?.status === 'running'
             ? <LoaderIcon size={14} style={{ animation: 'spin 0.8s linear infinite' }} />
             : <WandIcon size={14} />}
           AI 生成笔记
         </button>
+        </Tooltip>
       </div>
 
       <JobProgress job={job} />
@@ -131,13 +134,13 @@ export default function PlanetReader({ map, note, job, onConvert, onSaveNote, on
                 {(note.tags || '').split(',').filter(Boolean).map((t) => (
                   <span key={t} style={{ fontSize: 11, padding: '2px 9px', borderRadius: 999, background: 'var(--bg-tertiary)', color: 'var(--text-secondary)' }}>{t.trim()}</span>
                 ))}
+                <Tooltip tip={note.verified ? '撤销已验证' : '确认内容正确后点亮'}>
                 <button onClick={async () => {
                   setVerifying(true)
                   try { await verifyNote(note.id, !note.verified) } catch { /* 失败静默回显 */ }
                   setVerifying(false)
                   onNoteChanged()
-                }} disabled={verifying} className="yuan-tip"
-                  data-tip={note.verified ? '撤销已验证' : '确认内容正确后点亮'} aria-label="复审徽章"
+                }} disabled={verifying} aria-label="复审徽章"
                   style={{
                     display: 'inline-flex', alignItems: 'center', gap: 4, cursor: verifying ? 'wait' : 'pointer',
                     fontSize: 11, padding: '2px 10px', borderRadius: 999, border: '1px solid var(--border)',
@@ -146,6 +149,7 @@ export default function PlanetReader({ map, note, job, onConvert, onSaveNote, on
                   }}>
                   <CheckIcon size={11} /> {note.verified ? '已验证' : '标记已验证'}
                 </button>
+                </Tooltip>
               </div>
               <div style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '16px 20px', background: 'var(--bg-primary)' }}>
                 <MarkdownContent content={note.content} indent onImageExpand={setZoomSrc} />

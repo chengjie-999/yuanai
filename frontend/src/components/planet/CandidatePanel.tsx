@@ -159,7 +159,15 @@ export default function CandidatePanel({ onChanged }: { onChanged?: () => void }
           已处理
         </button>
       </div>
-      {msg && <div style={{ padding: '8px 16px', fontSize: 12, color: msg.includes('失败') ? 'var(--danger)' : 'var(--success)', borderBottom: '1px solid var(--border-light)' }}>{msg}</div>}
+      {msg && <div style={{ padding: '8px 16px', fontSize: 12, color: msg.includes('失败') ? 'var(--danger)' : 'var(--success)', borderBottom: '1px solid var(--border-light)', display: 'flex', alignItems: 'center', gap: 10 }}>
+        <span style={{ flex: 1 }}>{msg}</span>
+        {msg.includes('已采纳') && (
+          <button onClick={() => { window.location.href = '/chat/planet' }}
+            style={{ background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', padding: '3px 12px', fontSize: 11.5, fontWeight: 600, flexShrink: 0 }}>
+            去知识星球查看
+          </button>
+        )}
+      </div>}
       <div style={{ maxHeight: 340, overflowY: 'auto' }}>
         {tab === 'pending'
           ? (pending.length === 0

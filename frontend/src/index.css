@@ -28,6 +28,9 @@
   --success-soft: rgba(22,163,74,0.12);
   --warning-soft: rgba(245,158,11,0.12);
   --hover-bg: rgba(203,213,225,0.35);
+  /* Portal Tooltip（2026-11-25）：反相气泡明暗自适应（与 .yuan-tip::after 同款配色） */
+  --tip-bg: var(--text-primary);
+  --tip-fg: var(--bg-primary);
   /* 弹层遮罩统一色（2026-11-22 UI 统一：子菜单/弹层/抽屉同款遮罩） */
   --overlay: rgba(15,23,42,0.4);
   /* 新增：渐变与品牌色（Hero/CTA/装饰用） */

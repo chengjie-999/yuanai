@@ -706,7 +706,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
           () => {
             done()
             if (seq === readSeqRef.current && segBuf.length) {
-              queue.push({ blob: new Blob(segBuf, { type: 'audio/mpeg' }), isLast: i === segments.length - 1 })
+              queue.push({ blob: new Blob(segBuf, { type: segBuf[0].type || 'audio/mpeg' }), isLast: i === segments.length - 1 })
               pump()
             }
             fetchNext()  // 首段完成即可预取下一段
@@ -719,13 +719,18 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
         })
       }
       fetchNext()
-      // 等待全部完成（全部段处理完或 seq 作废）
+      // 等待全部完成（全部段处理完或 seq 作废）；60s 超时兜底强制收尾——
+      // 2026-11-26 修复「点朗读不读」：异常路径（合成悬挂等）曾让此等待
+      // 永不返回 → speaking 恒 true → 之后点喇叭全被判为「打断」，永不发声
       await new Promise<void>((resolve) => {
+        const started = Date.now()
         const timer = setInterval(() => {
           if (seq !== readSeqRef.current) { clearInterval(timer); resolve(); return }
           if (allFetched && !queue.length && !playing && activeFetches === 0) { clearInterval(timer); resolve(); return }
+          if (Date.now() - started > 60000) { clearInterval(timer); resolve(); return }
         }, 150)
       })
+      if (seq !== readSeqRef.current) { stopReading(); return }
       // 全部段都失败才提示；自动朗读失败静默（P1-6）；
       // 被打断（含其它气泡接走朗读）不提示（审查修复）
       if (!aborted && failedSegments >= segments.length && !isAuto) {

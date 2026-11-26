@@ -1481,6 +1481,11 @@ ${full}
     const userMsg = messages[ui]
     const after = messages.slice(index + 1)
     pendingAfterRef.current = after.length ? { sid: currentSid, index, after } : null
+    // #30 修复（2026-11-26）：「重新生成」此前不收集被替换消息的删除清单——
+    // 旧 AI 回答（有 msg_id）残留库中，刷新后旧新回答混排（展示内容错乱/
+    // 不完整的直接原因）。本条旧回答进显式删除列表，其后消息回挂保留。
+    const replaced = messages.slice(index, index + 1)
+    pendingDeletedIdsRef.current = replaced.map((m) => m.msg_id).filter((x): x is string => !!x)
     setMessages(messages.slice(0, index))
     // 只清理本条反馈态；其后消息的反馈保留（回挂后按 shift 重映射）
     setFeedbackState((p) => {

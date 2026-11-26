@@ -12,6 +12,7 @@ import VoiceCall from './chat/VoiceCall'
 import ZoomableImage from './chat/ZoomableImage'
 import { useVoiceCall } from './chat/useVoiceCall'
 import { useAutoRead, setAutoReadValue, wasAutoReadTouched } from '../hooks/useAutoRead'
+import { useStreamingRead } from '../hooks/useStreamingRead'
 import { useAnswerTone, playAnswerTone } from '../hooks/useAnswerTone'
 import { useTheme } from '../contexts/ThemeContext'
 import { ChevronLeftIcon, ChevronRightIcon, ArrowLeftIcon, LinkIcon, SparklesIcon } from './icons'
@@ -162,6 +163,8 @@ export default function ChatPage({ user }: { user?: any }) {
   const [chatBackend, setChatBackendState] = useState<'auto' | 'cloud' | 'local'>(() => {
     try { const v = localStorage.getItem('chatBackend'); return v === 'cloud' || v === 'local' ? v : 'auto' } catch { return 'auto' }
   })
+  const chatBackendRef = useRef<'auto' | 'cloud' | 'local'>('auto')
+  chatBackendRef.current = chatBackend
   const setChatBackend = (v: 'auto' | 'cloud' | 'local') => {
     setChatBackendState(v)
     try { localStorage.setItem('chatBackend', v) } catch { /* 忽略 */ }
@@ -349,6 +352,10 @@ export default function ChatPage({ user }: { user?: any }) {
 const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; disliked: boolean }>>({})
   // 自动朗读（默认开启，与顶部栏喇叭/设置页开关共享 useAutoRead 同步）
   const autoRead = useAutoRead()
+  const autoReadRef = useRef(autoRead)
+  autoReadRef.current = autoRead
+  // 流式同步朗读（2026-11-26）：主对话云端小元边生成边读
+  const streamingRead = useStreamingRead('orchestrator')
   // 多端同步 P1（2026-11-09）：偏好上云——挂载拉服务端覆盖本地，之后变更回写。
   // prefsReadyRef 防默认值在服务端偏好到达前把服务端冲掉
   const prefsReadyRef = useRef(false)
@@ -439,6 +446,8 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     streamRef.current = null
     setLiveDelegates({})  // T3：停止生成清委派实时状态
     try { s.controller.abort() } catch { /* 忽略 */ }
+    // 2026-11-26：停止生成同时打断流式同步朗读（边生成边读的在途音频）
+    try { streamingRead.stop() } catch { /* 忽略 */ }
     // 2026-10-19 修复：此前 setMessages 后用 messagesRef 落库——ref 仍是旧快照，
     // stopped 标记从未持久化。先算好数组同时用于渲染与保存。
     const stoppedMsgs = (() => {
@@ -956,6 +965,12 @@ ${full}
         // 之后 reasoning 字段复位（下一阶段重新累积）。
         // 2026-11-06：首个 token 同时结算思考时长（发送 → 首 token 间隔）
         setMessages((prev) => { const last = [...prev]; const i = last.length - 1; if (i >= 0) { const firstToken = !last[i].content && !last[i].finalReasoning; const reasoningTime = firstToken && last[i].reasoningTime === undefined && thinkingStartRef.current ? Math.max(1, Math.round((Date.now() - thinkingStartRef.current) / 1000)) : undefined; last[i] = { ...last[i], content: last[i].content + event.data, sender: (last[i].sender || currentSender) as any, ...(reasoningTime ? { reasoningTime } : {}), ...(firstToken && last[i].reasoning ? { finalReasoning: last[i].reasoning, reasoning: '' } : {}) } }; return last })
+        // 流式同步朗读（2026-11-26 用户拍板）：主对话云端小元开启自动朗读时
+        // 边生成边读（生成节奏=朗读节奏）；CC/执行窗口/本地模式保持完成后再读
+        if (autoReadRef.current && agentKindRef.current === 'chat' && !noOrchestratorReset
+            && chatBackendRef.current !== 'local' && typeof event.data === 'string') {
+          streamingRead.feed(event.data)
+        }
       } else if (event.type === 'reasoning') {
         setMessages((prev) => { const last = [...prev]; const i = last.length - 1; if (i >= 0) last[i] = { ...last[i], reasoning: (last[i].reasoning || '') + event.data }; return last })
       } else if (event.type === 'tool_start') {
@@ -1324,7 +1339,14 @@ ${full}
         if (s.sid !== sid) { setLoading(false); return }
         setLoading(false)
         setLiveDelegates({})  // T3：流结束清委派实时状态（task_event 未发 done 的兜底）
-        if (autoRead) setAutoReadTick((t) => t + 1)  // 触发最后一条 AI 气泡自动朗读
+        // 2026-11-26 流式同步朗读：主对话云端小元边生成边读——流结束读剩余缓冲；
+        // 流式已在读时不触发整段朗读（避免双读）；其余场景（本地/CC/未开自动朗读）
+        // 保持 tick 整段读机制
+        if (autoRead && agentKindRef.current === 'chat' && !isClaude && chatBackend !== 'local') {
+          streamingRead.finish()
+        } else if (autoRead) {
+          setAutoReadTick((t) => t + 1)  // 触发最后一条 AI 气泡自动朗读
+        }
         // 重新生成回挂：其后消息接回后再落库（全量替换，顺序错了就是数据丢失）
         const restored = restoreAfterRegenerate(messagesRef.current, sid)
         messagesRef.current = restored

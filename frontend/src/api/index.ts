@@ -716,6 +716,16 @@ export async function voiceMessage(sessionId: string, role: 'user' | 'assistant'
 }
 
 /** 流式 TTS：后端边到边转发豆包音频分片，前端边收边播（首声延迟 ≈ 首个分片合成时间） */
+// 音频 mime 嗅探（2026-11-26 修复朗读跳读）：后端 TTS 流可能是 mp3 或 wav，
+// 统一标 audio/mpeg 会让老内核（微信 X5 等）解码失败 → 该段 onerror 被跳过
+// =「跳读/突然结束」根因。按首字节判定：RIFF=wav、0xFF/ID3=mp3。
+function sniffAudioMime(bytes: Uint8Array): string {
+  if (bytes.length >= 4 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) {
+    return 'audio/wav'
+  }
+  return 'audio/mpeg'
+}
+
 export async function voiceTtsStream(
   text: string,
   sender: string | undefined,
@@ -753,7 +763,7 @@ export async function voiceTtsStream(
     if (!frameMode) {
       // 旧后端裸 mp3：整体交给播放器（每段一个 Audio 由 MessageBubble 处理）
       received += buf.byteLength
-      onFragment(new Blob([buf], { type: 'audio/mpeg' }))
+      onFragment(new Blob([buf], { type: sniffAudioMime(buf) }))
       buf = new Uint8Array(0)
       continue
     }
@@ -768,7 +778,7 @@ export async function voiceTtsStream(
       if (end > buf.length) break  // 半帧
       if (kind === 0x01 && len > 0) {
         received += len
-        onFragment(new Blob([buf.slice(pos + 5, end)], { type: 'audio/mpeg' }))
+        onFragment(new Blob([buf.slice(pos + 5, end)], { type: sniffAudioMime(buf.slice(pos + 5, end)) }))
       } else if (kind === 0x02) {
         try { errored = JSON.parse(new TextDecoder().decode(buf.slice(pos + 5, end))).message || '合成失败' } catch { errored = '语音合成失败' }
       }

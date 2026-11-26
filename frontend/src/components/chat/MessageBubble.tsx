@@ -31,6 +31,8 @@ const iconProps = { width: 13, height: 13, viewBox: '0 0 24 24', fill: 'none', s
 
 // 全局朗读互斥：同一时刻只允许一个气泡出声，新朗读自动打断旧的
 let globalStopReading: (() => void) | null = null
+// 流式同步朗读（2026-11-26）打断入口：边生成边读时旧气泡的整段朗读立刻停
+export function stopOtherReadings() { if (globalStopReading) globalStopReading() }
 
 /* 交互图表 iframe：5 秒 sse token + 沙箱（S1.2，不落长期 JWT、不给 allow-same-origin） */
 function HtmlFrame({ url, title }: { url: string; title: string }) {
@@ -650,7 +652,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
     } catch { /* 提示音失败不影响朗读 */ }
     try {
       const speech = toSpeechText(msg.content)
-      const segments = splitSpeechSegments(speech)
+      const segments = splitSpeechSegments(speech, 120)  // 2026-11-26：细分段降首声延迟
       if (!segments.length) throw new Error('没有可朗读的内容')
 
       // 段级队列：每段完整合成后才入队（天然抖动缓冲，不饿死）
@@ -676,7 +678,12 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
         audio.onended = () => { URL.revokeObjectURL(url); playing = false; pump() }
         audio.onerror = () => { URL.revokeObjectURL(url); playing = false; pump() }
         const p = audio.play()
-        if (p && p.catch) p.catch(() => { playing = false; pump() })
+        if (p && p.catch) p.catch(() => {
+          // 2026-11-26：播放被拦截（autoplay 预算耗尽）重试一次，仍失败才跳段
+          setTimeout(() => {
+            audio.play().then(() => {}).catch(() => { playing = false; pump() })
+          }, 120)
+        })
       }
 
       // 串行预取：发起下一段合成时保持 1 段预取余量（播放第 i 段时第 i+1 段已在途）

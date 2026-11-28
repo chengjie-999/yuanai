@@ -133,60 +133,7 @@ function AgentDownloadCard() {
   return (
     <div style={_C.card}>
       <div style={_C.title}>本地 Agent 下载 <span style={_C.sub}>— 下载后在本机运行，数据在本机计算</span></div>
-      <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-light)' }}>
-        {code?.bound ? (
-          <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-            本账号已绑定 {code.device_count || '多'} 台设备（上限 {code.max_devices || 10} 台：
-            {code.machine_names?.join('、') || ''}）——换新电脑请先在后台解绑旧设备。
-            <button onClick={resetCode} disabled={busy}
-              style={{ marginLeft: 8, padding: '4px 12px', borderRadius: 6, border: '1px solid var(--accent)', background: 'none', color: 'var(--accent)', cursor: 'pointer', fontSize: 12 }}>
-              {busy ? '生成中...' : '重置安装码'}
-            </button>
-          </div>
-        ) : code?.code ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-              你的安装码{code.device_count ? `（本账号已绑定 ${code.device_count} 台设备，新码用于另一台电脑）` : ''}
-            </span>
-            <code style={{ fontFamily: 'monospace', fontSize: 14, fontWeight: 700, color: 'var(--accent)', background: 'var(--bg-secondary)', padding: '6px 12px', borderRadius: 6 }}>{code.code}</code>
-            <button onClick={copyCode} title="复制" aria-label="复制"
-              style={{ padding: '5px 12px', borderRadius: 6, border: '1px solid var(--border)', background: 'none', cursor: 'pointer', fontSize: 12, color: 'var(--text-primary)' }}>
-              {copied ? '已复制' : '复制'}
-            </button>
-            <button onClick={resetCode} disabled={busy}
-              style={{ padding: '5px 12px', borderRadius: 6, border: '1px solid var(--accent)', background: 'none', color: 'var(--accent)', cursor: 'pointer', fontSize: 12 }}>
-              {busy ? '生成中...' : '重新生成'}
-            </button>
-          </div>
-        ) : (
-          <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>安装码加载中...</div>
-        )}
-        {msg && <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 6 }}>{msg}</div>}
-        {/* 终端使用说明书入口（2026-11-15 用户拍板：普通用户在此直达文档） */}
-        <div style={{ marginTop: 10, fontSize: 12.5, color: 'var(--text-secondary)' }}>
-          装好之后怎么用？看{' '}
-          <a href="/api-docs?d=doc-terminal-guide" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>
-            本地终端使用说明书
-          </a>（终端、托盘、CC 三种入口，三步上手）
-        </div>
-        {/* 进阶终端入口（2026-11-15）：CC 终端与 dsh（DeepSeek Harness）
-            都能通过 MCP 调用本机的小元AI 智能体 */}
-        <div style={{ marginTop: 4, fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
-          进阶玩法：装了 <b>Claude Code</b> 或 <b>dsh（DeepSeek Harness）</b> 终端的用户，
-          可把小元AI 本地智能体接进自己的终端。接入指引见{' '}
-          <a href="/api-docs?d=doc-terminal-guide" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>
-            说明书「CC 终端 / dsh」两节
-          </a>。
-        </div>
-        {/* 使用指南（2026-11-28 用户拍板简化：图形一条线 + 终端压缩为三命令） */}
-        <div style={{ marginTop: 10, padding: '10px 12px', background: 'var(--bg-secondary)', borderRadius: 8, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.9 }}>
-          <b style={{ color: 'var(--text-primary)' }}>使用指南</b>
-          <div>① 点上方「下载默认版本」→ 双击运行 → 一路「下一步」→ 右下角出现「小元AI」图标即成功（自动注册，不用输码；下载后勿改安装包文件名）</div>
-          <div style={{ color: 'var(--warning)' }}>如提示「Windows 已保护你的电脑」：更多信息 → 仍要运行（软件未签名的正常提示）</div>
-          <div>② 终端（开发者）：<span style={{ fontFamily: 'monospace', fontSize: 11.5, color: 'var(--text-primary)' }}>yuan --install &lt;安装码&gt;（注册）· yuan --tray（托盘常驻）· yuan --update（更新）</span></div>
-        </div>
-      </div>
-      <div style={{ padding: '14px 20px' }}>
+      <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--border-light)' }}>
         <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
           <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600 }}>版本列表（默认版本优先推荐）</div>
           <div style={{ flex: 1 }} />
@@ -263,6 +210,59 @@ function AgentDownloadCard() {
             </>
           )
         })()}
+      </div>
+      <div style={{ padding: '16px 20px' }}>
+        {code?.bound ? (
+          <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+            本账号已绑定 {code.device_count || '多'} 台设备（上限 {code.max_devices || 10} 台：
+            {code.machine_names?.join('、') || ''}）——换新电脑请先在后台解绑旧设备。
+            <button onClick={resetCode} disabled={busy}
+              style={{ marginLeft: 8, padding: '4px 12px', borderRadius: 6, border: '1px solid var(--accent)', background: 'none', color: 'var(--accent)', cursor: 'pointer', fontSize: 12 }}>
+              {busy ? '生成中...' : '重置安装码'}
+            </button>
+          </div>
+        ) : code?.code ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+              你的安装码{code.device_count ? `（本账号已绑定 ${code.device_count} 台设备，新码用于另一台电脑）` : ''}
+            </span>
+            <code style={{ fontFamily: 'monospace', fontSize: 14, fontWeight: 700, color: 'var(--accent)', background: 'var(--bg-secondary)', padding: '6px 12px', borderRadius: 6 }}>{code.code}</code>
+            <button onClick={copyCode} title="复制" aria-label="复制"
+              style={{ padding: '5px 12px', borderRadius: 6, border: '1px solid var(--border)', background: 'none', cursor: 'pointer', fontSize: 12, color: 'var(--text-primary)' }}>
+              {copied ? '已复制' : '复制'}
+            </button>
+            <button onClick={resetCode} disabled={busy}
+              style={{ padding: '5px 12px', borderRadius: 6, border: '1px solid var(--accent)', background: 'none', color: 'var(--accent)', cursor: 'pointer', fontSize: 12 }}>
+              {busy ? '生成中...' : '重新生成'}
+            </button>
+          </div>
+        ) : (
+          <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>安装码加载中...</div>
+        )}
+        {msg && <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 6 }}>{msg}</div>}
+        {/* 终端使用说明书入口（2026-11-15 用户拍板：普通用户在此直达文档） */}
+        <div style={{ marginTop: 10, fontSize: 12.5, color: 'var(--text-secondary)' }}>
+          装好之后怎么用？看{' '}
+          <a href="/api-docs?d=doc-terminal-guide" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>
+            本地终端使用说明书
+          </a>（终端、托盘、CC 三种入口，三步上手）
+        </div>
+        {/* 进阶终端入口（2026-11-15）：CC 终端与 dsh（DeepSeek Harness）
+            都能通过 MCP 调用本机的小元AI 智能体 */}
+        <div style={{ marginTop: 4, fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
+          进阶玩法：装了 <b>Claude Code</b> 或 <b>dsh（DeepSeek Harness）</b> 终端的用户，
+          可把小元AI 本地智能体接进自己的终端。接入指引见{' '}
+          <a href="/api-docs?d=doc-terminal-guide" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>
+            说明书「CC 终端 / dsh」两节
+          </a>。
+        </div>
+        {/* 使用指南（2026-11-28 用户拍板简化：图形一条线 + 终端压缩为三命令） */}
+        <div style={{ marginTop: 10, padding: '10px 12px', background: 'var(--bg-secondary)', borderRadius: 8, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.9 }}>
+          <b style={{ color: 'var(--text-primary)' }}>使用指南</b>
+          <div>① 点上方「下载默认版本」→ 双击运行 → 一路「下一步」→ 右下角出现「小元AI」图标即成功（自动注册，不用输码；下载后勿改安装包文件名）</div>
+          <div style={{ color: 'var(--warning)' }}>如提示「Windows 已保护你的电脑」：更多信息 → 仍要运行（软件未签名的正常提示）</div>
+          <div>② 终端（开发者）：<span style={{ fontFamily: 'monospace', fontSize: 11.5, color: 'var(--text-primary)' }}>yuan --install &lt;安装码&gt;（注册）· yuan --tray（托盘常驻）· yuan --update（更新）</span></div>
+        </div>
       </div>
     </div>
   )

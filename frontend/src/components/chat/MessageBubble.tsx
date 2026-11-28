@@ -624,6 +624,19 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
     if (globalStopReading) globalStopReading()
     globalStopReading = wrappedStop
     setSpeaking(true)
+    // 2026-11-28 手机无声修复：手机浏览器 autoplay 严格——异步合成完再 play()
+    // 已离开用户手势上下文被拦截。在点按手势内立即播放静音音频解锁（iOS
+    // Safari/Android Chrome 解锁后后续 Audio.play 放行）；失败静默
+    try {
+      const unlockCtx = new (window.AudioContext || (window as any).webkitAudioContext)()
+      const unlockBuf = unlockCtx.createBuffer(1, 1, 22050)
+      const unlockSrc = unlockCtx.createBufferSource()
+      unlockSrc.buffer = unlockBuf
+      unlockSrc.connect(unlockCtx.destination)
+      unlockSrc.start(0)
+      unlockSrc.stop(0.001)
+      setTimeout(() => { unlockCtx.close().catch(() => {}) }, 200)
+    } catch { /* 解锁失败静默——后续 play 重试兜底 */ }
     // C5 音频标识（2026-10-29）：朗读开始前播双音提示音（《标识办法》对合成音频的
     // 提示音要求；Web Audio 合成零依赖；整条消息一次，分段连播不重复；失败静默）
     try {
@@ -686,12 +699,15 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
         })
       }
 
-      // 串行预取：发起下一段合成时保持 1 段预取余量（播放第 i 段时第 i+1 段已在途）
-      const fetchNext = () => {
+      // 串行预取：发起下一段合成时保持 1 段预取余量（播放第 i 段时第 i+1 段已在途）；
+      // retryIdx 指定时重试该段（合成失败重试，2026-11-28）
+      const retried = new Set<number>()
+      const fetchNext = (retryIdx?: number) => {
         if (seq !== readSeqRef.current) return
         if (fetchingIdx >= segments.length) { allFetched = true; pump(); return }
         if (activeFetches >= 2) return  // 在途 ≤2：当前播放段 + 预取段
-        const i = fetchingIdx++
+        const i = retryIdx !== undefined ? retryIdx : fetchingIdx++
+        if (retryIdx === undefined) fetchingIdx = Math.max(fetchingIdx, i + 1)
         activeFetches += 1
         let settled = false
         const done = () => { if (settled) return; settled = true; activeFetches -= 1 }
@@ -712,10 +728,16 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
             fetchNext()  // 首段完成即可预取下一段
           },
         ).catch(() => {
-          done()
-          failedSegments += 1
-          // P1-6：单段失败跳过继续下一段（此前 fetchError → 整体停播，导致「只读一小段」）
-          fetchNext()
+          // 2026-11-28「没读完」修复：单段合成失败重试一次（上游偶发 429/超时
+          // 不该直接跳段丢内容）；重试仍失败才跳过继续（P1-6 口径）
+          if (retried.has(i)) {
+            done()
+            failedSegments += 1
+            fetchNext()
+            return
+          }
+          retried.add(i)
+          setTimeout(() => { fetchNext(i) }, 300)
         })
       }
       fetchNext()
@@ -776,21 +798,22 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
     return segs
   })()
 
-  // 自由复制退出 chip（2026-11-28）：自由复制模式下长按让位系统选词（不再
-  // 弹菜单）——需要独立的退出入口；点按恢复防误触（长按菜单回归）
+  // 自由复制退出 chip（2026-11-28 二修）：浮在气泡右上角（此前在气泡下方
+  // 不显眼，用户「结束只能切页面」）。自由复制模式下长按让位系统选词——
+  // 点 X 恢复防误触（长按菜单回归）
   const freeSelectChip = freeSelect && (
-    <button onClick={() => setFreeSelect(false)} className="yuan-tip" data-tip="恢复防误触（长按菜单回归）"
+    <button onClick={() => setFreeSelect(false)} className="yuan-tip" data-tip="恢复防误触"
       aria-label="结束自由复制"
       style={{
-        marginTop: 6, marginBottom: -4, alignSelf: isUser ? 'flex-end' : 'flex-start',
-        display: 'flex', alignItems: 'center', gap: 4, border: '1px solid var(--accent)',
-        background: 'var(--accent-light)', color: 'var(--accent)', borderRadius: 999,
-        fontSize: 11, padding: '2px 10px', cursor: 'pointer',
+        position: 'absolute', top: 4, right: 4, zIndex: 5,
+        display: 'flex', alignItems: 'center', gap: 3, border: '1px solid var(--accent)',
+        background: 'var(--bg-primary)', color: 'var(--accent)', borderRadius: 999,
+        fontSize: 11, padding: '1px 8px', cursor: 'pointer', boxShadow: '0 1px 4px var(--shadow-sm)',
       }}>
       <svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
         <path d="M18 6 6 18M6 6l12 12" />
       </svg>
-      结束自由复制
+      结束
     </button>
   )
 
@@ -1069,6 +1092,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
       )}
 
       <div className="chat-msg-bubble" style={{
+        position: 'relative',
         padding: '10px 16px',
         // 自由复制（2026-11-25 用户诉求）：长按菜单开启后本气泡文字可选中。
         // 2026-11-28 修复「不能用」：-webkit-touch-callout 必须同时放开——
@@ -1097,6 +1121,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
         overflowWrap: 'anywhere',  // 超长无空格串（长链接/base64/长 token）硬折行
         wordBreak: 'break-word',
       }}>
+      {freeSelectChip}
         {loading && isLast && msg.role === 'assistant' && !msg.content && (!msg.toolCalls || msg.toolCalls.length === 0) ? (
           <LoadingDots />
         ) : isUser ? (
@@ -1135,7 +1160,6 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
                 ))}
               </div>
             )}
-      {freeSelectChip}
       {bubbleActions}
           </>
         ) : (

@@ -29,7 +29,7 @@ const NAV_GROUPS: { label: string; icon: React.ReactNode; items: { key: string; 
   {
     label: '概览',
     icon: <GIcon d={<><rect width="7" height="9" x="3" y="3" rx="1" /><rect width="7" height="5" x="14" y="3" rx="1" /><rect width="7" height="9" x="14" y="12" rx="1" /><rect width="7" height="5" x="3" y="16" rx="1" /></>} />,
-    items: [{ key: 'dashboard', label: '仪表盘' }],
+    items: [{ key: 'dashboard', label: '仪表盘' }, { key: 'acceptance', label: '验收规范' }],
   },
   {
     label: '用户维度',
@@ -77,7 +77,6 @@ const NAV_GROUPS: { label: string; icon: React.ReactNode; items: { key: string; 
       { key: 'models', label: '模型配置' },
       { key: 'monitor', label: '代码监控' },
       { key: 'settings', label: '设置' },
-      { key: 'acceptance', label: '验收规范' },
     ],
   },
 ]

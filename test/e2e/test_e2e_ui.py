@@ -5,9 +5,21 @@
 
 前置：本地三服务运行中（后端 8000 / 前端 5173；Agent 可选）。
 跑法：pytest test/e2e -m e2e -v
+限流：后端需带 RATE_LIMIT_DISABLED=1 启动（官方预留的 pytest 豁免开关，
+见 api/v1/ratelimit.py）——本机所有流量共享 127.0.0.1 一个 60次/分限流桶
+（浏览器+本地 Agent 轮询+套件），不开豁免 9 用例必 429。
 标记说明：慢用例（真实 LLM 对话）标 slow，可 -m "e2e and not slow" 跳过。
+看浏览器执行：E2E_HEADLESS=0 pytest test/e2e -m e2e -v（弹出真实窗口）。
 覆盖：登录/顶栏入口/设置持久化/知识星球/后台验收与版本发布/空态推荐/
 重新生成按钮/工作台入口/手机视口基础布局。
+
+架构教训（2026-11-28 首跑 9 连败后实测定版）：
+① 登录按钮文本带字距空格「登  录」，textContent 匹配 '登录' 必失败——按类名 .login-btn 点；
+② 只勾协议 checkbox（label 含「我已阅读并同意」定位）——点「记住我」会取消勾选，
+   token 进 sessionStorage，整页跳转后丢登录态（后台页 401）；
+③ 每个账号全程只登录一次（module 级共享 page），导航用页面链接 SPA 内跳——
+   整页 goto 一次触发 10+ 次 API，9 用例各自登录实测第 3 次登录即撞 60次/分
+   全局限流 429，ChatPage 崩 ErrorBoundary。
 """
 import os
 
@@ -19,125 +31,142 @@ BASE = os.getenv("E2E_BASE", "http://localhost:5173")
 TEST_USER = os.getenv("E2E_USER", "__test_api_user__")
 TEST_PASS = os.getenv("E2E_PASS", "test1234")
 ADMIN_USER = os.getenv("E2E_ADMIN", "__rel_admin__")
+HEADLESS = os.getenv("E2E_HEADLESS", "1") != "0"
 
 
 @pytest.fixture(scope="module")
 def browser():
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
-        b = p.chromium.launch(channel="msedge", headless=True, args=["--no-sandbox"])
+        b = p.chromium.launch(channel="msedge", headless=HEADLESS)
         yield b
         b.close()
 
 
-@pytest.fixture()
-def page(browser):
+def _login_page(browser, user, pwd):
+    """登录并落主对话（返回 context + page）。每个账号全程只登录一次——
+    见模块注释③限流坑；坑①②的规避写死在实现里。"""
     ctx = browser.new_context(viewport={"width": 1280, "height": 900})
     pg = ctx.new_page()
     pg.set_default_timeout(15000)
+    pg.goto(f"{BASE}/login")
+    pg.fill('input[placeholder="用户名"]', user)
+    pg.fill('input[placeholder="密码"]', pwd)
+    # 协议 checkbox 是 display:none 的 React 受控组件，DOM click 触发 onChange
+    pg.evaluate("""() => {
+      const labels = Array.from(document.querySelectorAll('label'));
+      const agree = labels.find(l => l.textContent.includes('我已阅读并同意'));
+      const cb = agree && agree.querySelector('input[type=checkbox]');
+      if (cb && !cb.checked) cb.click();
+    }""")
+    pg.locator(".login-btn").click()
+    pg.wait_for_selector("textarea", state="visible", timeout=20000)
+    return ctx, pg
+
+
+@pytest.fixture(scope="module")
+def user_page(browser):
+    ctx, pg = _login_page(browser, TEST_USER, TEST_PASS)
     yield pg
     ctx.close()
 
 
-def _login(page, user, pwd):
-    page.goto(f"{BASE}/login")
-    page.fill('input[placeholder="用户名"]', user)
-    page.fill('input[placeholder="密码"]', pwd)
-    page.evaluate("document.querySelectorAll('input[type=checkbox]').forEach(cb=>cb.click())")
-    page.evaluate("""() => {
-      const btns = Array.from(document.querySelectorAll('button')).filter(b => b.textContent.includes('登录'));
-      if (btns.length) btns[btns.length-1].click();
-    }""")
-    page.wait_for_url(f"{BASE}/chat*", timeout=20000)
+@pytest.fixture(scope="module")
+def admin_page(browser):
+    ctx, pg = _login_page(browser, ADMIN_USER, TEST_PASS)
+    yield pg
+    ctx.close()
 
 
-def test_login_lands_chat(page):
+def test_login_lands_chat(user_page):
     """T1 登录 → 落主对话（顶栏/输入区可见）"""
-    _login(page, TEST_USER, TEST_PASS)
-    assert page.locator("textarea").count() >= 1  # 聊天输入框
-    assert page.locator("text=小元AI").count() >= 1  # 品牌
+    assert user_page.locator("textarea").count() >= 1  # 聊天输入框
+    assert user_page.locator("text=小元AI").count() >= 1  # 品牌
 
 
-def test_topbar_entries(page):
+def test_topbar_entries(user_page):
     """T2 顶栏：自动朗读喇叭在、主题切换按钮无（AI 自主拍板）、知识星球入口在"""
-    _login(page, TEST_USER, TEST_PASS)
-    assert page.locator('button[aria-label*="自动朗读"]').count() >= 1
-    assert page.locator('button[aria-label*="切换亮色"], button[aria-label*="切换暗色"]').count() == 0
-    assert page.locator("text=知识星球").count() >= 1
+    assert user_page.locator('button[aria-label*="自动朗读"]').count() >= 1
+    assert user_page.locator('button[aria-label*="切换亮色"], button[aria-label*="切换暗色"]').count() == 0
+    assert user_page.locator("text=知识星球").count() >= 1
 
 
-def test_autoread_toggle_persists(page):
-    """T3 设置开关持久化：切自动朗读 → 刷新 → 状态保持"""
-    _login(page, TEST_USER, TEST_PASS)
-    page.goto(f"{BASE}/chat/settings")
-    page.wait_for_selector('button[role="switch"]', timeout=10000)
-    sw = page.locator('button[role="switch"]').first
+def test_autoread_toggle_persists(user_page):
+    """T3 设置开关持久化：切自动朗读 → 刷新 → 状态保持（SPA 导航进设置）"""
+    user_page.locator("text=设置").first.click()
+    user_page.wait_for_selector('button[role="switch"]', timeout=10000)
+    sw = user_page.locator('button[role="switch"]').first
     before = sw.get_attribute("aria-checked")
     sw.click()
-    page.reload()
-    sw2 = page.locator('button[role="switch"]').first
+    user_page.reload()
+    sw2 = user_page.locator('button[role="switch"]').first
     after = sw2.get_attribute("aria-checked")
     assert before != after  # 切换生效且刷新保持
 
 
-def test_planet_page_renders(page):
-    """T4 知识星球页渲染（普通用户入口开放）"""
-    _login(page, TEST_USER, TEST_PASS)
-    page.goto(f"{BASE}/chat/planet")
-    page.wait_for_selector("text=知识星球", timeout=10000)
-    assert page.locator("text=新星球").count() >= 1  # 建星按钮（入口开放验证）
+def test_planet_page_renders(user_page):
+    """T4 知识星球页渲染（普通用户入口开放）——SPA 导航进入"""
+    user_page.locator("text=知识星球").first.click()
+    user_page.wait_for_selector("text=新星球", timeout=10000)  # 建星按钮（入口开放验证）
 
 
-def test_empty_suggestions_show_ai_autonomy(page):
-    """T5 空对话推荐问题含 AI 自主示例"""
-    _login(page, TEST_USER, TEST_PASS)
-    page.wait_for_selector("text=把自动朗读关掉", timeout=10000)
+def test_empty_suggestions_show_ai_autonomy(user_page):
+    """T5 空对话推荐问题含 AI 自主示例。点「新对话」强制空态——
+    置顶主对话是持久会话，T6 历史轮次的消息会留在里面，回导航后不再空态。"""
+    user_page.locator("text=对话").first.click()
+    user_page.locator('button[aria-label="新对话"]').first.click()
+    user_page.wait_for_selector("text=把自动朗读关掉", timeout=10000)
 
 
-def test_regenerate_button_exists(page):
+@pytest.mark.slow
+def test_regenerate_button_exists(user_page):
     """T6 重新生成按钮存在于 AI 气泡（慢：真实对话）"""
-    pytest.mark.slow
-    _login(page, TEST_USER, TEST_PASS)
-    ta = page.locator("textarea").first
+    ta = user_page.locator("textarea").first
     ta.click()
     ta.fill("你好")
-    page.keyboard.press("Enter")
-    page.wait_for_selector('button[aria-label="重新生成"]', timeout=120000)
+    user_page.keyboard.press("Enter")
+    user_page.wait_for_selector('button[aria-label="重新生成"]', timeout=120000)
 
 
-def test_workspace_entry_in_cc_window(page):
-    """T7 工作台入口：侧栏切 CC 窗口 → 「打开工作台」按钮"""
-    _login(page, TEST_USER, TEST_PASS)
-    # 侧栏智能体切换器（多窗口 v2）
+def test_workspace_entry_in_cc_window(user_page):
+    """T7 工作台入口：顶栏切 CC 窗口 → 「打开工作台」按钮。
+    「打开工作台」只在 CC 窗口空态出现——测试账号有历史 CC 会话时恢复非空
+    会话即不显示，退化直达工作台路由验证面板渲染。"""
+    user_page.locator('button[aria-label="切换到Claude Code 独立窗口"]').first.click()
     try:
-        page.locator("text=CC").first.click()
-        page.wait_for_selector("text=打开工作台", timeout=10000)
+        user_page.wait_for_selector("text=打开工作台", timeout=10000)
     except Exception:
-        # 切换器未现（历史会话空等）→ 直达工作台路由验证面板渲染
-        page.goto(f"{BASE}/chat/agent/workspace")
-        page.wait_for_selector("text=工作目录", timeout=10000)
+        user_page.goto(f"{BASE}/chat/agent/workspace")
+        user_page.wait_for_selector("text=工作目录", timeout=10000)
 
 
-def test_mobile_viewport_layout(page):
-    """T8 手机视口（vivo Chrome 口径）：输入区可见、工具行按钮不被裁"""
-    _login(page, TEST_USER, TEST_PASS)
-    page.set_viewport_size({"width": 390, "height": 844})
-    page.wait_for_selector("textarea")
+def test_mobile_viewport_layout(user_page):
+    """T8 手机视口（vivo Chrome 口径）：输入区可见、工具行按钮不被裁。
+    先回主对话——T7 兜底路径可能停在直达工作台路由（无聊天输入框）。"""
+    user_page.locator("text=对话").first.click()
+    user_page.wait_for_selector("textarea", timeout=10000)
+    user_page.set_viewport_size({"width": 390, "height": 844})
+    user_page.wait_for_selector("textarea")
     # 输入区与发送按钮在视口内
-    box = page.locator("textarea").first.bounding_box()
+    box = user_page.locator("textarea").first.bounding_box()
     assert box is not None and box["y"] + box["height"] <= 844 + 10
-    # 自动朗读喇叭手机端可见（2026-11-28 拍板）
-    assert page.locator('button[aria-label*="自动朗读"]').count() >= 1
+    # 自动朗读喇叭存在（2026-11-28 拍板）
+    assert user_page.locator('button[aria-label*="自动朗读"]').count() >= 1
 
 
-def test_admin_acceptance_and_release_pages(page):
-    """T9 后台：验收规范页 + 版本发布页渲染（管理员）"""
-    _login(page, ADMIN_USER, TEST_PASS)
-    page.goto(f"{BASE}/chat/admin/acceptance")
-    page.wait_for_selector("text=部署验收规范", timeout=10000)
-    page.goto(f"{BASE}/chat/admin/release")
-    page.wait_for_selector("text=版本发布", timeout=10000)
-    assert page.locator("text=放量").count() >= 1 or page.locator("text=待验收").count() >= 1
+def test_admin_acceptance_and_release_pages(admin_page):
+    """T9 后台：验收规范页 + 版本发布页渲染（管理员）——SPA 导航进入。
+    侧栏菜单用 .admin-sidebar 容器定位：页面同时有桌面侧栏+移动 chip 两套
+    同文本按钮（移动版桌面视口隐藏），全局文本匹配首个命中隐藏元素必超时。"""
+    admin_page.locator("text=管理").first.click()
+    side = admin_page.locator(".admin-sidebar")
+    side.locator("button", has_text="验收规范").first.wait_for(state="visible", timeout=10000)
+    side.locator("button", has_text="验收规范").first.click()
+    admin_page.wait_for_selector("text=部署验收规范", timeout=10000)
+    side.locator("button", has_text="版本发布").first.click()
+    admin_page.wait_for_selector("text=发布历史", timeout=10000)
+    # 放量按钮「验收通过 · 放量全体用户」始终随状态卡渲染
+    assert admin_page.locator("text=放量").count() >= 1
 
 
 if __name__ == "__main__":

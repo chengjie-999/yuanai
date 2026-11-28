@@ -512,7 +512,12 @@ export async function listSessions(agentKind?: string): Promise<any[]> {
     // agent_kind：侧栏切换器按窗口过滤（空=当前窗口全量，兼容旧调用）
     const q = agentKind ? `&agent_kind=${encodeURIComponent(agentKind)}` : ''
     const res = await fetch(`${API_BASE}/chat/sessions?own=1${q}`, { headers: authHeaders() })
-    return await res.json()
+    // 429/5xx 时 fetch 不抛错，body 是错误对象而非数组——此前直接 res.json()
+    // 把 {"detail":...} 当数组返回，ChatPage list.some / Sidebar 迭代崩溃整页
+    // ErrorBoundary（E2E 实测 2026-11-28）；非 ok 一律按空列表兜底
+    if (!res.ok) return []
+    const data = await res.json()
+    return Array.isArray(data) ? data : []
   } catch { return [] }
 }
 

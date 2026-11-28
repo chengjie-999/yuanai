@@ -491,10 +491,12 @@ input, textarea, select {
   }
 }
 
-/* iOS 刘海安全区（viewport-fit=cover 时生效） */
+/* iOS 刘海安全区（viewport-fit=cover 时生效）。
+   2026-11-28 vivo Chrome 适配：安卓手势条（vivo 等）不报 safe-area——
+   safe-bottom 兜底 10px 最小留白，防输入区贴底被系统条遮挡 */
 :root {
   --safe-top: env(safe-area-inset-top, 0px);
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), 10px);
 }
 
 /* ===================== P2 移动端与长尾（2026-10-17） ===================== */
@@ -527,7 +529,7 @@ input, textarea, select {
 /* T14 P1-4（2026-11-17）：手机横屏可视区小，压缩消息区/输入区上下留白 */
 @media (max-width: 900px) and (max-height: 500px) {
   .chat-main { padding-top: 8px !important; padding-bottom: 8px !important; }
-  .chat-input-area { padding-top: 6px !important; padding-bottom: calc(8px + var(--safe-bottom, 0px)) !important; }
+  .chat-input-area { padding-top: 6px !important; padding-bottom: var(--safe-bottom, 10px) !important; }
 }
 
 /* 流式打字光标（通用 AI 对话方案，2026-10-25）：生成中文本末尾闪烁块 */

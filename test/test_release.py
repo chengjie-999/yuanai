@@ -6,6 +6,9 @@ promote 目录切换 + 历史落盘 + 幂等拒绝；rollback 备份恢复。
 """
 import json
 import os
+import shutil
+import subprocess
+import threading
 
 import pytest
 
@@ -39,6 +42,34 @@ def html_root(tmp_path, monkeypatch):
     import importlib
     importlib.reload(rel)
     return root
+
+
+@pytest.fixture
+def ops_watcher(html_root):
+    """模拟前端容器入口脚本的 ops watcher：轮询 .ops/*.sh 并执行，
+    写 .out/.done（与 deploy/frontend-entrypoint.sh 同语义）。"""
+    if not shutil.which("sh"):
+        pytest.skip("需要 sh（Git Bash/WSL）执行 ops 脚本")
+    ops_dir = html_root / ".ops"
+    stop = threading.Event()
+
+    def watch():
+        while not stop.is_set():
+            for f in sorted(ops_dir.glob("*.sh")):
+                try:
+                    with open(str(f) + ".out", "w", encoding="utf-8") as out_f:
+                        rc = subprocess.call(["sh", str(f)], stdout=out_f, stderr=subprocess.STDOUT)
+                    with open(str(f) + ".done", "w", encoding="utf-8") as df:
+                        df.write(str(rc))
+                    f.unlink()
+                except Exception:
+                    pass
+            stop.wait(1.0)
+
+    t = threading.Thread(target=watch, daemon=True)
+    t.start()
+    yield
+    stop.set()
 
 
 def test_admin_login_sets_release_cookie(client, monkeypatch):
@@ -82,7 +113,7 @@ def test_release_status_and_auth(client, html_root, monkeypatch):
     assert st["pending_review"] is True
 
 
-def test_release_promote_and_rollback(client, html_root):
+def test_release_promote_and_rollback(client, html_root, ops_watcher):
     from api.v1.auth.utils import create_token
     from db.session import get_db
     db = get_db()
@@ -113,7 +144,7 @@ def test_release_promote_and_rollback(client, html_root):
     assert "promote" in actions and "rollback" in actions
 
 
-def test_release_history_recorded_in_models(client, html_root):
+def test_release_history_recorded_in_models(client, html_root, ops_watcher):
     """历史落 models.json _release（先清理，promote 一次后存在）"""
     from api.v1.models_file import read_models_file
     from api.v1.auth.utils import create_token

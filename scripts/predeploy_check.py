@@ -129,14 +129,50 @@ def _check_nginx() -> list:
     return errs
 
 
+def _check_gray_release() -> list:
+    """灰度发布部署结构校验（2026-11-28 教训 17：stable 初始化放后端容器
+    而目录在前端容器——无共享卷静默落空，/assets 全 404 白屏）。三要件：
+    ① 前端 Dockerfile 引用入口脚本；② 入口脚本存在且含 next 同步/stable
+    初始化/ops 通道；③ compose 两容器共享 html_data 卷。"""
+    from pathlib import Path as _P
+    errs = []
+    df = _P(ROOT) / "deploy" / "Dockerfile.frontend"
+    if not df.is_file():
+        return ["Dockerfile.frontend 不存在"]
+    dsrc = df.read_text(encoding="utf-8")
+    if "frontend-entrypoint.sh" not in dsrc:
+        errs.append("Dockerfile.frontend 未引用 frontend-entrypoint.sh")
+    if "/dist-image/next" not in dsrc:
+        errs.append("Dockerfile.frontend 缺 /dist-image/next（卷掩盖镜像更新的同步源）")
+    ep = _P(ROOT) / "deploy" / "frontend-entrypoint.sh"
+    if not ep.is_file():
+        errs.append("deploy/frontend-entrypoint.sh 不存在")
+    else:
+        # Windows 工作区 CRLF（autocrlf=true 提交时归一为 LF，服务器拿 LF）
+        esrc = ep.read_text(encoding="utf-8").replace("\r\n", "\n")
+        for kw in ("/dist-image/next", '! -d "$ROOT/stable"', ".ops", "exec nginx"):
+            if kw not in esrc:
+                errs.append(f"入口脚本缺关键段: {kw}")
+    cp = _P(ROOT) / "docker-compose.yml"
+    if not cp.is_file():
+        errs.append("docker-compose.yml 不存在")
+    else:
+        csrc = cp.read_text(encoding="utf-8")
+        if csrc.count("html_data:/usr/share/nginx/html") < 2:
+            errs.append("compose 需前后端两容器都挂 html_data:/usr/share/nginx/html")
+        if not any(line.strip() == "html_data:" for line in csrc.splitlines()):
+            errs.append("compose volumes 未声明 html_data")
+    return errs
+
+
 def main() -> int:
     print("=== 部署前检查（全绿再推送）===")
     ok = True
-    print("[1/3] 镜像源可达性")
+    print("[1/4] 镜像源可达性")
     ok = check_sources() and ok
-    print("[2/3] Dockerfile 完整性")
+    print("[2/4] Dockerfile 完整性")
     ok = check_dockerfile() and ok
-    print("[3/3] 依赖清单可解析")
+    print("[3/4] 依赖清单可解析")
     ok = check_deps_resolvable() and ok
     print("[4/4] nginx 结构校验")
     nerrs = _check_nginx()
@@ -146,6 +182,14 @@ def main() -> int:
             print(f"  [FAIL] {e}")
     else:
         print("  [OK] nginx 配置结构合法")
+    print("[5/5] 灰度发布结构校验")
+    gerrs = _check_gray_release()
+    if gerrs:
+        ok = False
+        for e in gerrs:
+            print(f"  [FAIL] {e}")
+    else:
+        print("  [OK] 入口脚本/共享卷就位（文件操作收口前端容器）")
     print("=== 结果：" + ("全部通过，可以部署" if ok else "发现问题，修复后再部署") + " ===")
     return 0 if ok else 1
 

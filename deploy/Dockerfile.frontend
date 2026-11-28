@@ -36,10 +36,20 @@ COPY deploy/snippets/ /etc/nginx/snippets/
 # T28 灰度发布（2026-11-28）：新构建进 next 目录（stable=已验收版不动）——
 # 管理员 cookie 分流验收，后台「版本发布」页放量时 next→stable
 COPY --from=builder /app/dist /usr/share/nginx/html/next
+# 镜像内第二份（2026-11-28 修复）：html 根挂共享卷后卷内容会掩盖镜像
+# 更新——入口脚本每次启动从本路径把新构建同步进卷内 next
+COPY --from=builder /app/dist /dist-image/next
 # 版本号注入：构建时 ARG 传入（无 ARG 时用时间戳占位——后端只读展示）
-RUN echo "{\"version\": \"${FRONTEND_VERSION:-dev-build}\"}" > /usr/share/nginx/html/next/version.json
+RUN echo "{\"version\": \"${FRONTEND_VERSION:-dev-build}\"}" > /usr/share/nginx/html/next/version.json \
+ && cp /usr/share/nginx/html/next/version.json /dist-image/next/version.json
+
+# T28 修复（2026-11-28）：文件操作（stable 初始化/放量/回滚）收口到前端
+# 容器入口脚本——初版放后端容器，跨容器无共享卷，初始化落空致 /assets
+# 全 404 白屏
+COPY deploy/frontend-entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
 
 EXPOSE 80
 EXPOSE 443
 
-CMD ["nginx", "-g", "daemon off;"]
+ENTRYPOINT ["/entrypoint.sh"]

@@ -75,6 +75,9 @@ services:
     volumes:
       - app_data:/app/data
       - ./downloads:/app/downloads
+      # T28 灰度发布共享卷（2026-11-28 修复）：stable/next 文件操作收口到
+      # 前端容器（入口脚本 + ops 通道），后端读写同卷（版本读取/下发指令）
+      - html_data:/usr/share/nginx/html
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 15s
@@ -97,6 +100,8 @@ services:
       - ./deploy/ssl/fullchain.pem:/etc/nginx/ssl/fullchain.pem:ro
       - ./deploy/ssl/privkey.key:/etc/nginx/ssl/privkey.key:ro
       - ./downloads:/usr/share/nginx/html/downloads:ro
+      # T28 灰度发布共享卷（2026-11-28 修复）：见 backend 同名注释
+      - html_data:/usr/share/nginx/html
     depends_on:
       - backend
     healthcheck:
@@ -130,3 +135,4 @@ volumes:
   milvus_data:
   app_data:
   backup_data:
+  html_data:

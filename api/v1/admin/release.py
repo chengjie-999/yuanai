@@ -6,13 +6,13 @@
 - POST /admin/release/promote  验收通过：next → stable（先备份 stable.bak，天然回滚）
 - POST /admin/release/rollback 退回旧版：stable.bak 恢复
 
-历史落 models.json `_release`（列表，新在前）；目录操作 shutil（Python 本地
-代码——服务器命令最少化纪律）。版本号来自各目录 version.json（构建注入）。
+历史落 models.json `_release`（列表，新在前）；目录操作经共享卷 .ops 命令
+通道由前端容器入口脚本执行（2026-11-28 修复——文件在哪个容器由哪个容器
+操作）。版本号来自各目录 version.json（构建注入）。
 """
 import json
 import logging
 import os
-import shutil
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -44,6 +44,49 @@ def _history() -> list:
     return h if isinstance(h, list) else []
 
 
+def _dispatch_ops(name: str, script: str, timeout: float = 20.0):
+    """把文件操作脚本写入共享卷 .ops——前端容器入口脚本的 watcher 每 1s
+    轮询执行（T28 修复 2026-11-28：文件在哪个容器由哪个容器操作，后端跨
+    容器不能直接 shutil——初版 promote/rollback 在后端容器操作前端目录，
+    目录不存在必失败）；同步轮询 .done 取退出码，超时 500。"""
+    import time
+    ops_dir = os.path.join(_HTML_ROOT, ".ops")
+    try:
+        os.makedirs(ops_dir, exist_ok=True)
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"无法创建 ops 目录：{e}")
+    path = os.path.join(ops_dir, f"{name}-{int(time.time() * 1000)}.sh")
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(script)
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"无法写入 ops 脚本：{e}")
+    deadline = time.time() + timeout
+    done = path + ".done"
+    while time.time() < deadline:
+        if os.path.isfile(done):
+            try:
+                with open(done, "r", encoding="utf-8") as f:
+                    rc = int(f.read().strip() or "0")
+            except Exception:
+                rc = 1
+            out = ""
+            try:
+                with open(path + ".out", "r", encoding="utf-8") as f:
+                    out = f.read()[-500:]
+            except Exception:
+                pass
+            for p in (path, done, path + ".out"):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+            return rc, out
+        time.sleep(0.5)
+    raise HTTPException(status_code=500,
+                        detail="前端容器未响应（ops 指令 20 秒未执行）")
+
+
 def _record(action: str, version: str, username: str) -> None:
     """发布历史落 models.json _release（新在前，上限 20 条）"""
     from yuanai_core.pure.beijing_time import beijing_now
@@ -71,29 +114,31 @@ def release_status(request: Request):
 
 @router.post("/promote")
 def release_promote(request: Request):
-    """验收通过：next → stable（stable 先备份 .bak——回滚依据）"""
+    """验收通过：next → stable（stable 先备份 .bak——回滚依据）。
+    T28 修复（2026-11-28）：目录操作经共享卷 .ops 通道交给前端容器执行
+    （原子切换语义不变：stable.new 建好 → 旧 stable 备份 .bak → 交换）。"""
     _require_admin(request)
-    from api.v1.middleware import get_user_id
-    stable = os.path.join(_HTML_ROOT, "stable")
     nxt = os.path.join(_HTML_ROOT, "next")
     if not os.path.isdir(nxt):
         raise HTTPException(status_code=400, detail="next 目录不存在（尚未部署新版本）")
     if _version_of("stable") == _version_of("next"):
         raise HTTPException(status_code=400, detail="stable 与 next 版本一致，无需放量")
-    try:
-        # 备份旧 stable（保留最近一次回滚点）
-        if os.path.isdir(stable):
-            shutil.rmtree(stable + ".bak", ignore_errors=True)
-            shutil.copytree(stable, stable + ".bak")
-        # next → 临时目录 → 原子切换
-        tmp = os.path.join(_HTML_ROOT, "stable.new")
-        shutil.rmtree(tmp, ignore_errors=True)
-        shutil.copytree(nxt, tmp)
-        shutil.rmtree(stable, ignore_errors=True)
-        os.rename(tmp, stable)
-    except OSError as e:
-        logger.error("release promote 失败: %s", e)
-        raise HTTPException(status_code=500, detail=f"版本切换失败：{type(e).__name__}（旧版未受影响）")
+    script = f"""#!/bin/sh
+set -e
+ROOT="{_HTML_ROOT.replace(chr(92), '/')}"
+cd "$ROOT" || exit 1
+[ -d next ] || exit 2
+rm -rf stable.new
+cp -r next stable.new
+rm -rf stable.bak
+[ -d stable ] && mv stable stable.bak
+mv stable.new stable
+"""
+    rc, out = _dispatch_ops("promote", script)
+    if rc != 0:
+        logger.error("release promote ops 失败 rc=%s: %s", rc, out)
+        raise HTTPException(status_code=500,
+                            detail=f"版本切换失败（退出码 {rc}，旧版未受影响）：{out[-200:]}")
     ver = _version_of("stable")
     _record("promote", ver, getattr(request.state, "username", "") or "")
     return {"ok": True, "stable": ver, "message": f"已放量版本 {ver}——全体用户下次访问生效"}
@@ -101,21 +146,26 @@ def release_promote(request: Request):
 
 @router.post("/rollback")
 def release_rollback(request: Request):
-    """退回旧版：stable.bak 恢复（stable 未动时无事可做）"""
+    """退回旧版：stable.bak 恢复（T28 修复：经共享卷 .ops 通道前端容器执行）"""
     _require_admin(request)
-    stable = os.path.join(_HTML_ROOT, "stable")
     bak = os.path.join(_HTML_ROOT, "stable.bak")
     if not os.path.isdir(bak):
         raise HTTPException(status_code=400, detail="没有可回滚的备份（从未放量或备份缺失）")
-    try:
-        tmp = os.path.join(_HTML_ROOT, "stable.new")
-        shutil.rmtree(tmp, ignore_errors=True)
-        shutil.copytree(bak, tmp)
-        shutil.rmtree(stable, ignore_errors=True)
-        os.rename(tmp, stable)
-    except OSError as e:
-        logger.error("release rollback 失败: %s", e)
-        raise HTTPException(status_code=500, detail=f"回滚失败：{type(e).__name__}")
+    script = f"""#!/bin/sh
+set -e
+ROOT="{_HTML_ROOT.replace(chr(92), '/')}"
+cd "$ROOT" || exit 1
+[ -d stable.bak ] || exit 2
+rm -rf stable.new
+cp -r stable.bak stable.new
+rm -rf stable
+mv stable.new stable
+"""
+    rc, out = _dispatch_ops("rollback", script)
+    if rc != 0:
+        logger.error("release rollback ops 失败 rc=%s: %s", rc, out)
+        raise HTTPException(status_code=500,
+                            detail=f"回滚失败（退出码 {rc}）：{out[-200:]}")
     ver = _version_of("stable")
     _record("rollback", ver, getattr(request.state, "username", "") or "")
     return {"ok": True, "stable": ver, "message": f"已退回版本 {ver}——全体用户下次访问生效"}

@@ -76,6 +76,7 @@ python -m agent.main        # 或 --tray 托盘模式；exe 双击自动引导�
 | `docs/compliance-audit-2026-10.md` | 合规审计（C1-C11） |
 | `plans/audit-fix-2026-11.md` | T23 项目全面扫描修复（P0/P1 已落地，P2 收尾） |
 | `plans/current-session.md` | 会话交接单（每次 commit 更新三行：当前任务/最近改动/下一步） |
+| `docs/acceptance-checklist.md` | 部署验收规范（2026-11-28 用户立规：每批交付给管理员的验收清单，通过才部署） |
 
 ## 会话总结惯例
 

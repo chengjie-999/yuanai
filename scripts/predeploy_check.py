@@ -126,6 +126,11 @@ def _check_nginx() -> list:
     si = src.find("server {")
     if mi >= 0 and si >= 0 and mi > si:
         errs.append("map 块必须在 server 之前")
+    # 2026-11-28 教训 20：T28 root 改 $fe_root 后 /downloads/ 失去命中（SPA 兜底
+    # HTML）→ exe 更新检查 json.loads 失败「检查更新失败」+ 下载链接全失效——
+    # downloads 挂在 html 根与灰度目录无关，必须保留独立 location 指回
+    if "location /downloads/" not in src or "root /usr/share/nginx/html;" not in src:
+        errs.append("nginx 缺 /downloads/ 独立 location（root 需指回 html 根，否则 exe 更新检查失败）")
     return errs
 
 

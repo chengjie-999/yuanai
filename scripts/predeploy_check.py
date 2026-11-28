@@ -96,6 +96,39 @@ def check_deps_resolvable() -> bool:
     return True
 
 
+def _check_nginx() -> list:
+    """nginx 配置结构校验（2026-11-28 教训 16：named location 被追加到
+    http 块外=部署必挂）——花括号平衡 + @fe_fallback 位于 server 级 + map
+    在 server 之前。"""
+    from pathlib import Path as _P
+    conf = _P(ROOT) / "deploy" / "frontend-nginx.conf"
+    if not conf.is_file():
+        return ["nginx 配置不存在"]
+    src = conf.read_text(encoding="utf-8")
+    depth = 0
+    for ch in src:
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        if depth < 0:
+            return ["nginx 花括号不平衡（提前闭合）"]
+    errs = []
+    if depth != 0:
+        errs.append(f"nginx 花括号不平衡（残余深度 {depth}）")
+    m = src.find("location @fe_fallback")
+    if m >= 0:
+        before = src[:m]
+        d = before.count("{") - before.count("}")
+        if d != 2:
+            errs.append(f"@fe_fallback 层级错误（应 server 级 depth=2，实际 {d}）")
+    mi = src.find("map $cookie_xy_fe")
+    si = src.find("server {")
+    if mi >= 0 and si >= 0 and mi > si:
+        errs.append("map 块必须在 server 之前")
+    return errs
+
+
 def main() -> int:
     print("=== 部署前检查（全绿再推送）===")
     ok = True
@@ -105,6 +138,14 @@ def main() -> int:
     ok = check_dockerfile() and ok
     print("[3/3] 依赖清单可解析")
     ok = check_deps_resolvable() and ok
+    print("[4/4] nginx 结构校验")
+    nerrs = _check_nginx()
+    if nerrs:
+        ok = False
+        for e in nerrs:
+            print(f"  [FAIL] {e}")
+    else:
+        print("  [OK] nginx 配置结构合法")
     print("=== 结果：" + ("全部通过，可以部署" if ok else "发现问题，修复后再部署") + " ===")
     return 0 if ok else 1
 

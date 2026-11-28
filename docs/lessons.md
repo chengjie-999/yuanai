@@ -13,3 +13,15 @@
 7. **PowerShell 对话框结果回传必须无 BOM**（2026-11-11 真机踩坑）：`[System.Text.Encoding]::UTF8` 自带 BOM（EF BB BF）——WriteAllText 写回的路径带 BOM，Python 按 utf-8 读入后 BOM 变路径首字符 → 路径不再以盘符开头 → abspath 错拼 cwd → 「设置失败：目录不存在: …bin\<BOM>C:\Users\…」。定稿：PowerShell 侧 `[System.Text.UTF8Encoding]::new($false)` 无 BOM 写回 + Python 读取侧 `lstrip('﻿')` 双保险（pick_directory 与 _inputbox_ps 同修，回归测试 4 项锁死）。凡 PowerShell/外部进程写临时文件回传 Python 的通道都要问「带不带 BOM」。
 8. **PyInstaller 单文件 _MEI 残留清理不能只跳过自己**（2026-11-12 真机事故）：`_cleanup_mei_residue` 只跳过当前进程解包目录——托盘在跑（目录 `_MEI182002`）时点「终端对话」，子进程启动清理把父进程**正在使用**的解包目录当残留删（加载中的 DLL 锁住删不掉、`_tcl_data` 等未锁文件被删光）→ 残缺目录被下次启动复用 → `FileNotFoundError: Tcl data directory ..._tcl_data not found` 启动即崩。定稿：目录名 `_MEI{pid}` 解析 PID 后 `OpenProcess` 探测存活——存活进程在用一律跳过（宁留不删），test_tray_updater 补回归。凡清理共享/临时目录的代码都要问「另一个进程正在用这个目录时会发生什么」。
 9. **同一条消息不要走两条通道进模型**（2026-11-18 分享会话实测「最新问题发两遍」）：前端 history 发完整数组（末条=本轮 prompt）+ 后端再追加 prompt 为末条 user——模型把最新问题看两遍（实测模型自报「本条出现 2 次，重复」）。凡「history + prompt」双字段协议：发送侧剥掉与 prompt 同文的末条，接收侧兜底再剥（`_drop_trailing_prompt_dup`，/stream 与 /claude-stream 双链路共用），prompt 信封的 turn 计数也随之归位（此前因重复多算 1）。
+
+## 2026-11-22 ~ 11-28 批次教训（审计三批/UI 统一/朗读/灰度发布）
+
+10. **ruff --fix 会删「函数内 root_path 导入」——那是测试 monkeypatch 注入点**（2026-11-22）：模块级 from-import 的旧绑定绕过 monkeypatch（函数内 import 每次动态取模块属性），ruff 判 F401 误删后测试行为静默改变（审计日志写进真实目录）。定稿：此类函数内导入加 `# noqa: F401` + 注释「测试注入点」；notebook 演示资产按 cell 判定会误删跨 cell import，已 extend-exclude。
+11. **shell `&` 后台启动的进程随命令会话退出被杀**（2026-11-23 前端「起来了又挂」两连发）：本地服务一律用 run_in_background 常驻任务启动；Windows 下路径分隔符在脚本扫描/豁免表里统一 replace('\','/') 再比较。
+12. **本地联调设备绑定错用户 = 「Agent 在线但云端说离线」**（2026-11-26 实锤）：本机 agent_identity.json 的设备在生产注册，本地库绑定在别的用户——get_agent 找不到绑定即回退云端。联调检查项：设备 id 在本地库存在且绑定当前测试账号。
+13. **TTS 流格式标注必须首字节嗅探**（2026-11-26 朗读跳读根因）：后端 DeepSeek TTS 请求 wav 可能返回 mp3（ID3）或 wav——统一标 audio/mpeg 让老内核（微信 X5）解码失败 → 该段 onerror 被跳过 =「跳读/突然结束」。定稿：sniffAudioMime（RIFF=wav / 0xFF/ID3=mp3），帧与裸流都按实际格式；聚合 blob 继承首片段类型。
+14. **所有异步等待循环必须有超时兜底**（2026-11-26 朗读「点喇叭不读」根因）：等待循环悬挂 → speaking 恒 true → 之后点击全被判「打断」。60s 强制收尾 + 状态复位。
+15. **手机浏览器 autoplay：合成完再 play() 已离开手势上下文**（2026-11-28 手机朗读无声）：点按手势内立即播放静音 AudioContext 解锁，后续 play 放行。
+16. **配置文件追加内容必须验证块结构**（2026-11-28 部署雷）：nginx 的 named location 被追加到 http 块外——语法错误部署必挂。predeploy_check 增 nginx 花括号平衡 + named location 层级校验。
+17. **镜像源故障 ≠ 依赖漂移**（2026-11-28）：清华 pypi 403 导致 statsmodels「找不到」——先在备用源验证包真实存在，再决定是修 requirements 还是加源兜底。Dockerfile 双源（清华主+阿里云 extra）已成定式。
+18. **API 路由前缀重复注册 = 404 迷惑**（2026-11-28）：子路由自带全路径前缀又被聚合路由补前缀，路径变成 /api/v1/admin/api/v1/...——聚合到 admin 的子路由只写相对前缀。

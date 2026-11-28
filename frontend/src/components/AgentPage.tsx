@@ -88,6 +88,7 @@ function AgentDownloadCard() {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [copied, setCopied] = useState(false)
+  const [histOpen, setHistOpen] = useState(false)  // 历史版本折叠（2026-11-28 用户拍板）
 
   /* 带码下载链接（2026-11-06）：浏览器原生下载才有进度条——<a href> 导航带不上
      Authorization header，token 走 query（中间件 download-exe 白名单，
@@ -177,18 +178,12 @@ function AgentDownloadCard() {
             说明书「CC 终端 / dsh」两节
           </a>。
         </div>
-        {/* 使用指南（2026-10-30 用户拍板：图形 + yuan/yuancc 终端两套入口） */}
+        {/* 使用指南（2026-11-28 用户拍板简化：图形一条线 + 终端压缩为三命令） */}
         <div style={{ marginTop: 10, padding: '10px 12px', background: 'var(--bg-secondary)', borderRadius: 8, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.9 }}>
           <b style={{ color: 'var(--text-primary)' }}>使用指南</b>
-          <div>① <b>图形安装（推荐，3 步完成）</b>：点上方「下载默认版本」→ 双击运行 → 安装向导一路「下一步」→ 电脑右下角出现「小元AI」图标即成功（自动注册，无需输入任何码；下载后请不要修改安装包文件名）</div>
-          <div style={{ color: 'var(--warning)' }}>如提示「Windows 已保护你的电脑」：点「更多信息」→「仍要运行」即可（软件未签名的正常提示）</div>
-          <div>② <b>终端安装（开发者，本机需 Python 3.10+ 环境）</b>：</div>
-          <div style={{ fontFamily: 'monospace', fontSize: 11.5, paddingLeft: 18, color: 'var(--text-primary)' }}>
-            yuan --install &lt;安装码&gt;&nbsp;&nbsp;注册本机设备（之后 yuan 自动联动云端）
-            <br />yuan --tray&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;托盘常驻（含桌宠/计划执行一体）
-            <br />yuan --update&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;下载默认版本安装包（sha256 校验）
-            <br />yuancc&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Claude Code 原生终端（需本机装有 claude 命令）
-          </div>
+          <div>① 点上方「下载默认版本」→ 双击运行 → 一路「下一步」→ 右下角出现「小元AI」图标即成功（自动注册，不用输码；下载后勿改安装包文件名）</div>
+          <div style={{ color: 'var(--warning)' }}>如提示「Windows 已保护你的电脑」：更多信息 → 仍要运行（软件未签名的正常提示）</div>
+          <div>② 终端（开发者）：<span style={{ fontFamily: 'monospace', fontSize: 11.5, color: 'var(--text-primary)' }}>yuan --install &lt;安装码&gt;（注册）· yuan --tray（托盘常驻）· yuan --update（更新）</span></div>
         </div>
       </div>
       <div style={{ padding: '14px 20px' }}>
@@ -232,8 +227,10 @@ function AgentDownloadCard() {
           <div style={{ textAlign: 'center', padding: '14px 0', fontSize: 12, color: 'var(--text-muted)' }}>
             暂无可用版本——请点右上「刷新」重试，或联系管理员在后台「Agent 管理」发布版本
           </div>
-        ) : (
-          data.versions.map((v) => (
+        ) : (() => {
+          // 历史版本折叠（2026-11-28 用户拍板）：默认版本常驻，其余收进折叠区
+          const hist = data.versions.filter((v) => v.version !== data.default_version)
+          const row = (v: any) => (
             <div key={v.version} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderBottom: '1px solid var(--border-light)', fontSize: 12.5 }}>
               <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>v{v.version}</span>
               {v.version === data.default_version && (
@@ -246,8 +243,26 @@ function AgentDownloadCard() {
                 : `/downloads/versions/${v.filename}`}
                 style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>下载</a>
             </div>
-          ))
-        )}
+          )
+          return (
+            <>
+              {row(data.versions.find((v) => v.version === data.default_version) || data.versions[0])}
+              {hist.length > 0 && (
+                <>
+                  <button onClick={() => setHistOpen(!histOpen)} aria-label={histOpen ? '收起历史版本' : '展开历史版本'}
+                    style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 8, padding: '4px 6px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: 'var(--text-secondary)' }}>
+                    <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
+                      style={{ transform: histOpen ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s' }}>
+                      <path d="m9 18 6-6-6-6"/>
+                    </svg>
+                    历史版本（{hist.length}）
+                  </button>
+                  {histOpen && hist.map(row)}
+                </>
+              )}
+            </>
+          )
+        })()}
       </div>
     </div>
   )

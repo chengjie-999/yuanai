@@ -39,8 +39,11 @@ COPY --from=builder /app/dist /usr/share/nginx/html/next
 # 镜像内第二份（2026-11-28 修复）：html 根挂共享卷后卷内容会掩盖镜像
 # 更新——入口脚本每次启动从本路径把新构建同步进卷内 next
 COPY --from=builder /app/dist /dist-image/next
-# 版本号注入：构建时 ARG 传入（无 ARG 时用时间戳占位——后端只读展示）
-RUN echo "{\"version\": \"${FRONTEND_VERSION:-dev-build}\"}" > /usr/share/nginx/html/next/version.json \
+# 版本号注入：构建时 ARG 传入（如 .env 配 FRONTEND_VERSION=2.1.0）；
+# 无 ARG 用构建时间戳——每次构建唯一，后台「版本发布」页靠 stable/next
+# 版本号差异判定待验收（2026-11-28 教训：写死 dev-build 导致两目录永远
+# 同名、放量按钮永远禁用）
+RUN echo "{\"version\": \"${FRONTEND_VERSION:-build-$(date +%Y%m%d%H%M%S)}\"}" > /usr/share/nginx/html/next/version.json \
  && cp /usr/share/nginx/html/next/version.json /dist-image/next/version.json
 
 # T28 修复（2026-11-28）：文件操作（stable 初始化/放量/回滚）收口到前端

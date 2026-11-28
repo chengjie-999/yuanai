@@ -91,6 +91,8 @@ services:
       args:
         # 备案后如需自定义路径，修改此处
         - VITE_BASE=/
+        # 前端版本标识（.env 可配，如 FRONTEND_VERSION=2.1.0；留空=构建时间戳）
+        - FRONTEND_VERSION=${FRONTEND_VERSION:-}
     container_name: spider-frontend
     restart: always
     ports:

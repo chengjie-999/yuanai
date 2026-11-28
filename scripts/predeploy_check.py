@@ -144,6 +144,10 @@ def _check_gray_release() -> list:
         errs.append("Dockerfile.frontend 未引用 frontend-entrypoint.sh")
     if "/dist-image/next" not in dsrc:
         errs.append("Dockerfile.frontend 缺 /dist-image/next（卷掩盖镜像更新的同步源）")
+    # 2026-11-28 教训 18：version.json 写死 dev-build → stable/next 永远
+    # 同名 → 放量按钮永远禁用；兜底必须每次构建唯一（时间戳）
+    if "date +%Y%m%d%H%M%S" not in dsrc:
+        errs.append("Dockerfile.frontend 版本注入缺构建时间戳兜底（写死版本会废掉放量判定）")
     ep = _P(ROOT) / "deploy" / "frontend-entrypoint.sh"
     if not ep.is_file():
         errs.append("deploy/frontend-entrypoint.sh 不存在")

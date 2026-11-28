@@ -34,10 +34,16 @@ def _get(path: str) -> requests.Response:
     return requests.get(f"{BASE}{path}", timeout=15, allow_redirects=True)
 
 
+def _text(r: requests.Response) -> str:
+    """按 UTF-8 显式解码：nginx 响应头未带 charset，requests 回退
+    ISO-8859-1 中文全乱码（2026-11-28 实测）——网页 meta 声明 UTF-8。"""
+    return r.content.decode("utf-8", errors="replace")
+
+
 def test_homepage_200_and_brand():
     r = _get("/")
     assert r.status_code == 200, f"首页 HTTP {r.status_code}"
-    assert "小元AI" in r.text, "首页缺失品牌标题"
+    assert "小元AI" in _text(r), "首页缺失品牌标题"
 
 
 def test_all_assets_load():
@@ -45,7 +51,7 @@ def test_all_assets_load():
     stable 空目录时全 404 即白屏（2026-11-28 事故就是这个）。"""
     r = _get("/")
     assert r.status_code == 200, f"首页 HTTP {r.status_code}"
-    assets = sorted(set(ASSET_RE.findall(r.text)))
+    assets = sorted(set(ASSET_RE.findall(_text(r))))
     assert assets, "首页未引用任何 /assets 资源（异常）"
     missing = [a for a in assets if _get(a).status_code != 200]
     assert not missing, f"资源 404/异常（白屏风险）：{missing[:8]}"
@@ -73,7 +79,7 @@ def test_llms_txt():
 
 def test_agent_docs_public():
     r = _get("/api/v1/agents/readme.md")
-    assert r.status_code == 200 and r.text.strip()
+    assert r.status_code == 200 and _text(r).strip()
 
 
 def test_pwa_manifest_and_mascot():

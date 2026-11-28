@@ -1,4 +1,5 @@
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom'
+import { useState, useEffect } from 'react'
 import { ErrorBoundary } from './shared'
 import DashboardTab from './DashboardTab'
 import UsersTab from './UsersTab'
@@ -16,6 +17,7 @@ import FilesTab from './FilesTab'
 import ToolsTab from './ToolsTab'
 import SettingsTab from './SettingsTab'
 import AcceptanceTab from './AcceptanceTab'
+import ReleaseTab from './ReleaseTab'
 import MonitorTab from './MonitorTab'
 
 // 分组图标：内联 SVG stroke（lucide 风格，项目零图标库），随文字颜色
@@ -29,7 +31,7 @@ const NAV_GROUPS: { label: string; icon: React.ReactNode; items: { key: string; 
   {
     label: '概览',
     icon: <GIcon d={<><rect width="7" height="9" x="3" y="3" rx="1" /><rect width="7" height="5" x="14" y="3" rx="1" /><rect width="7" height="9" x="14" y="12" rx="1" /><rect width="7" height="5" x="3" y="16" rx="1" /></>} />,
-    items: [{ key: 'dashboard', label: '仪表盘' }, { key: 'acceptance', label: '验收规范' }],
+    items: [{ key: 'dashboard', label: '仪表盘' }, { key: 'acceptance', label: '验收规范' }, { key: 'release', label: '版本发布' }],
   },
   {
     label: '用户维度',
@@ -84,6 +86,15 @@ const NAV_GROUPS: { label: string; icon: React.ReactNode; items: { key: string; 
 function AdminPageInner({ isAdmin }: { isAdmin: boolean }) {
   const navigate = useNavigate()
   const location = useLocation()
+  // 版本待验收红点（T28 2026-11-28，微信式未读/已读）：pending_review 时
+  // 「版本发布」导航项挂红点；放量后（已验收）红点消失
+  const [pendingReview, setPendingReview] = useState(false)
+  useEffect(() => {
+    fetch('/api/v1/admin/release', { headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d?.pending_review) setPendingReview(true) })
+      .catch(() => {})
+  }, [])
   // Extract current tab from URL path: /admin/dashboard → dashboard
   const currentTab = location.pathname.split('/').pop() || 'dashboard'
 
@@ -119,7 +130,16 @@ function AdminPageInner({ isAdmin }: { isAdmin: boolean }) {
               style={itemBtnStyle(currentTab === t.key)}
               onMouseEnter={(e) => { if (currentTab !== t.key) e.currentTarget.style.background = 'var(--hover-bg)' }}
               onMouseLeave={(e) => { if (currentTab !== t.key) e.currentTarget.style.background = 'transparent' }}
-            >{t.label}</button>
+            >{t.label}
+              {/* T28 微信式红点：版本待验收 → 「版本发布」项挂红点；放量后消失 */}
+              {t.key === 'release' && pendingReview && (
+                <span style={{
+                  display: 'inline-block', minWidth: 16, height: 16, borderRadius: 8,
+                  background: 'var(--danger)', color: '#fff', fontSize: 10.5,
+                  lineHeight: '16px', textAlign: 'center', padding: '0 4px', marginLeft: 6,
+                }}>1</span>
+              )}
+            </button>
           ))}
         </div>
       ))}
@@ -139,7 +159,11 @@ function AdminPageInner({ isAdmin }: { isAdmin: boolean }) {
               width: 'auto', padding: '7px 14px', borderRadius: 16,
               border: currentTab === t.key ? '1px solid var(--accent)' : '1px solid var(--border)',
               flexShrink: 0,
-            }}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>{group?.icon} {t.label}</span></button>
+            }}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>{group?.icon} {t.label}
+              {t.key === 'release' && pendingReview && (
+                <span style={{ display: 'inline-block', minWidth: 16, height: 16, borderRadius: 8, background: 'var(--danger)', color: '#fff', fontSize: 10.5, lineHeight: '16px', textAlign: 'center', padding: '0 4px' }}>1</span>
+              )}
+            </span></button>
         )
       })}
     </div>
@@ -187,6 +211,7 @@ function AdminPageInner({ isAdmin }: { isAdmin: boolean }) {
             <Route path="monitor" element={<MonitorTab />} />
             <Route path="settings" element={<SettingsTab />} />
             <Route path="acceptance" element={<AcceptanceTab />} />
+            <Route path="release" element={<ReleaseTab />} />
           </Routes>
         </div>
       </div>

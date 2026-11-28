@@ -33,7 +33,11 @@ RUN mkdir -p /etc/nginx/ssl
 COPY deploy/frontend-nginx.conf /etc/nginx/nginx.conf
 # S2.1：安全头片段（主配置内 include 引用）
 COPY deploy/snippets/ /etc/nginx/snippets/
-COPY --from=builder /app/dist /usr/share/nginx/html
+# T28 灰度发布（2026-11-28）：新构建进 next 目录（stable=已验收版不动）——
+# 管理员 cookie 分流验收，后台「版本发布」页放量时 next→stable
+COPY --from=builder /app/dist /usr/share/nginx/html/next
+# 版本号注入：构建时 ARG 传入（无 ARG 时用时间戳占位——后端只读展示）
+RUN echo "{\"version\": \"${FRONTEND_VERSION:-dev-build}\"}" > /usr/share/nginx/html/next/version.json
 
 EXPOSE 80
 EXPOSE 443

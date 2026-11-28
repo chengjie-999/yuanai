@@ -491,7 +491,15 @@ export default function LoginPage() {
           忘记密码？请联系管理员为你重置密码
         </p>
 
-        {/* C11 ICP 备案页脚（登录页同展示） */}
+        {/* C11 ICP 备案页脚（登录页同展示）*/}
+        {/* T28 灰度发布（2026-11-28）：版本号显示（/version.json 构建注入；
+           本地开发无文件显示「开发版」——验收时确认自己在看哪一版） */}
+        <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}
+          id="fe-version">开发版</span>
+        <script dangerouslySetInnerHTML={{ __html: `
+          fetch('/version.json', {cache:'no-store'}).then(r=>r.ok?r.json():null)
+            .then(d=>{ if(d&&d.version){ const el=document.getElementById('fe-version'); if(el) el.textContent='v'+d.version } })
+            .catch(()=>{})` }} />
         <div style={{ textAlign: 'center', marginTop: 16, fontSize: 11, color: 'var(--text-muted)' }}>
           <a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer" style={{ color: 'var(--text-muted)' }}>鲁ICP备2026043700号</a>
         </div>

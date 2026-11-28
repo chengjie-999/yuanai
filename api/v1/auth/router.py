@@ -178,7 +178,10 @@ def login(req: AuthRequest, request: Request):
     exp_ts = _exp if isinstance(_exp, (int, float)) else (
         _exp.timestamp() if hasattr(_exp, "timestamp") else time.time() + 86400)
     register_login_session(user.id, _pl.get("jti", ""), exp_ts)
-    return {
+    # T28 灰度发布（2026-11-28）：管理员登录标记「看新版」cookie——nginx 据此
+    # 分流到 next 前端目录（非 HttpOnly：nginx 需读；仅 UI 层不涉鉴权）
+    from fastapi.responses import JSONResponse as _JR
+    _resp = _JR(content={
         "token": token,
         "user": {
             "id": user.id,
@@ -192,7 +195,10 @@ def login(req: AuthRequest, request: Request):
             # 多端同步 P1（2026-11-09）：协议已勾选留痕——前端据此记住勾选态
             "agreed": bool(user.agreed_at),
         },
-    }
+    })
+    if user.role == "admin":
+        _resp.set_cookie("xy_fe", "next", max_age=86400, path="/")
+    return _resp
 
 
 # ===================== R1' 邮箱验证码登录（2026-11-05，注册登录合一） =====================

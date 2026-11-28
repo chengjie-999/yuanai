@@ -12,6 +12,8 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 router.include_router(users_router)
 router.include_router(agent_devices_router)
 router.include_router(resources_router)
+from api.v1.admin.release import router as release_router  # T28 灰度发布（2026-11-28）
+router.include_router(release_router)
 
 
 # ===================== 仪表盘 =====================

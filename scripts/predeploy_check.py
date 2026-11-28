@@ -148,6 +148,21 @@ def _check_gray_release() -> list:
     # 同名 → 放量按钮永远禁用；兜底必须每次构建唯一（时间戳）
     if "date +%Y%m%d%H%M%S" not in dsrc:
         errs.append("Dockerfile.frontend 版本注入缺构建时间戳兜底（写死版本会废掉放量判定）")
+    # 2026-11-28 教训 19：exe 打包漏 certifi 证书 → 工作模式聊天 FileNotFoundError
+    # （[Errno 2]，娱乐模式纯云端不炸故未被发现）——spec 必须显式打包 cacert.pem
+    spec = _P(ROOT) / "agent" / "yuanai_agent.spec"
+    if not spec.is_file():
+        errs.append("agent/yuanai_agent.spec 不存在")
+    else:
+        ssrc = spec.read_text(encoding="utf-8").replace("\r\n", "\n")
+        if "(certifi.where(), 'certifi')" not in ssrc or "import certifi" not in ssrc:
+            errs.append("spec 缺 certifi 证书打包（exe 工作模式聊天会 FileNotFoundError）")
+    try:
+        import certifi as _certifi
+        if not Path(str(_certifi.where())).is_file():
+            errs.append(f"venv certifi 证书文件缺失: {_certifi.where()}")
+    except Exception:
+        errs.append("venv 无 certifi（打包环境异常）")
     ep = _P(ROOT) / "deploy" / "frontend-entrypoint.sh"
     if not ep.is_file():
         errs.append("deploy/frontend-entrypoint.sh 不存在")

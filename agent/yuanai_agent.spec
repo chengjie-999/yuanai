@@ -4,6 +4,7 @@
 import sys
 from pathlib import Path
 
+import certifi
 from PyInstaller.utils.hooks import collect_data_files
 
 ROOT = Path(SPECPATH).resolve().parent  # agent/ → 项目根
@@ -13,6 +14,11 @@ a = Analysis(
     pathex=[str(ROOT)],
     binaries=[],
     datas=[
+        # SSL 根证书（2026-11-28 修复「工作模式聊天 [Errno 2] No such file or
+        # directory」）：依赖刷新后 langchain 走 httpx 客户端，create_ssl_context
+        # 默认分支读 certifi.where()——exe 里没打包 cacert.pem 必炸 FileNotFoundError。
+        # 打包后 certifi.where() 落到 _MEIPASS/certifi/cacert.pem
+        (certifi.where(), 'certifi'),
         # 注意：不打包 .env（内含 API Key，分发会泄露；运行时从数据根 %LOCALAPPDATA%\\XiaoYuanAI\\.env 读取）
         (str(ROOT / 'skills'), 'skills'),
         (str(ROOT / 'agent' / 'datanalysis' / 'scripts'), 'agent/datanalysis/scripts'),

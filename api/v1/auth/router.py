@@ -197,7 +197,9 @@ def login(req: AuthRequest, request: Request):
         },
     })
     if user.role == "admin":
-        _resp.set_cookie("xy_fe", "next", max_age=86400, path="/")
+        # domain 带上主域（2026-11-28 修复）：不带时 cookie 仅对当前 host 生效，
+        # 管理员从 www.cjyuanai.cn 访问拿不到 xy_fe=next，永远看 stable 旧版
+        _resp.set_cookie("xy_fe", "next", max_age=86400, path="/", domain=".cjyuanai.cn")
     return _resp
 
 

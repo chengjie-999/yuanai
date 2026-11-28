@@ -4,16 +4,23 @@
 
 ## 当前任务
 
-用户部署中（推拉建）；**E2E 自动化已跑通（9/9 全绿 ×2 连跑，~25s）**——三大根因已修：登录按钮字距空格、共享会话+限流豁免、隐藏元素选择器。用户部署结果待反馈。
+**生产白屏已定位并修复（02240d9），等用户推拉建重部署**——部署后跑生产冒烟
+（SMOKE_BASE=https://cjyuanai.cn）全绿才走验收放量。用户部署结果待反馈。
 
 ## 最近改动
 
-- **E2E UI 自动化跑通**（test/e2e/test_e2e_ui.py 9 用例：登录/顶栏/设置持久化/
-  知识星球/空态推荐/重新生成/工作台入口/手机视口/后台验收与版本发布页）：
-  共享登录会话+SPA 内导航（9 用例各自登录撞 60次/分限流必 429）；后端需
-  RATE_LIMIT_DISABLED=1 启动（官方 pytest 豁免开关）；E2E_HEADLESS=0 可看
-  有头演示；顺手修产品 bug——listSessions 429 时把错误对象当数组返回导致
-  整页 ErrorBoundary（frontend/src/api/index.ts）
+- **生产白屏事故修复**（T28 跨容器文件操作 bug）：stable 初始化原放后端容器
+  而目录在前端容器（无共享卷）→ 静默落空 → /assets 全 404 白屏。修复=文件
+  操作收口前端容器：入口脚本（sync next/init stable/ops 通道）+ html_data
+  共享卷 + release.py 改 ops 指令轮询 + predeploy_check +[5/5] 结构校验
+- **生产冒烟测试**（test/e2e/test_prod_smoke.py 7 项纯 HTTP）：部署后先跑
+  再放量——已实测对故障现场报 4 项 FAIL（assets/version.json/静态文件）
+- **E2E UI 自动化跑通**（test/e2e/test_e2e_ui.py 9 用例）：
+  共享登录会话+SPA 内导航（各自登录必撞 60次/分限流）；后端需
+  RATE_LIMIT_DISABLED=1 启动；E2E_HEADLESS=0 可看有头演示；顺手修产品
+  bug——listSessions 429 时把错误对象当数组返回致整页 ErrorBoundary
+- **Agent v20261128 已打包并上传发布**（双产物 sha256 对账一致，令牌文件
+  已清空保留）
 - T28 灰度发布全套（stable/next 双目录/cookie 分流/版本发布页/微信式红点/
   自动初始化）+ 部署前检查三修（nginx 语法雷/清华源 403 双源兜底/check 脚本
   对齐）+ 经验沉淀（docs/lessons.md +9 条、predeploy_check +nginx 校验）
@@ -24,8 +31,10 @@
 
 ## 下一步
 
-- 等部署结果：出问题先查前端是否新版（登录页版本号）、nginx 分流是否生效
-  （管理员 cookie 看 next）
-- 部署后走灰度流程：管理员验收 → 后台「版本发布」放量
+- **用户推拉建重部署（含 02240d9 修复）**→ 说一声我立刻跑生产冒烟验证：
+  SMOKE_BASE=https://cjyuanai.cn pytest test/e2e/test_prod_smoke.py -v
+  （全绿 = 白屏修复生效：assets 逐一 200 + version.json 合法）
+- 冒烟全绿后走灰度流程：管理员验收 → 后台「版本发布」放量（放量/回滚
+  已修好，经 ops 通道由前端容器执行）
 - 本地后端现带 RATE_LIMIT_DISABLED=1 运行（E2E 需要）——重启时保持
 - 保留挂账：②剩余信封化、T9 CC 浏览器 MCP、T11 星球远期、UI 配色选项 A

@@ -15,6 +15,7 @@ import KnowledgeTab from './KnowledgeTab'
 import FilesTab from './FilesTab'
 import ToolsTab from './ToolsTab'
 import SettingsTab from './SettingsTab'
+import AcceptanceTab from './AcceptanceTab'
 import MonitorTab from './MonitorTab'
 
 // 分组图标：内联 SVG stroke（lucide 风格，项目零图标库），随文字颜色
@@ -76,6 +77,7 @@ const NAV_GROUPS: { label: string; icon: React.ReactNode; items: { key: string; 
       { key: 'models', label: '模型配置' },
       { key: 'monitor', label: '代码监控' },
       { key: 'settings', label: '设置' },
+      { key: 'acceptance', label: '验收规范' },
     ],
   },
 ]
@@ -185,6 +187,7 @@ function AdminPageInner({ isAdmin }: { isAdmin: boolean }) {
             <Route path="tools" element={<ToolsTab />} />
             <Route path="monitor" element={<MonitorTab />} />
             <Route path="settings" element={<SettingsTab />} />
+            <Route path="acceptance" element={<AcceptanceTab />} />
           </Routes>
         </div>
       </div>

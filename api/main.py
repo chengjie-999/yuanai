@@ -107,6 +107,21 @@ app.middleware("http")(rate_limit_middleware)  # 先限流
 app.middleware("http")(auth_middleware)        # 再鉴权
 
 
+# T28 灰度发布（2026-11-28）：首次部署自动初始化——stable 缺失时从 next
+# 复制一份（用户立规「能在代码解决的不要交给我，我当前只做推拉建」——
+# 部署零手动步骤）
+try:
+    _fe_root = os.getenv("FRONTEND_HTML_ROOT", "/usr/share/nginx/html")
+    _stable = os.path.join(_fe_root, "stable")
+    _next = os.path.join(_fe_root, "next")
+    if not os.path.isdir(_stable) and os.path.isdir(_next):
+        import shutil as _shutil
+        _shutil.copytree(_next, _stable)
+        logger.info("灰度发布首次初始化：stable 目录已从 next 复制")
+except Exception:
+    pass  # 初始化失败不阻断启动（nginx @fe_fallback 兜底）
+
+
 @app.get("/")
 def root():
     return {"message": "小元AI API 运行中"}

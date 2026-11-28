@@ -776,6 +776,24 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
     return segs
   })()
 
+  // 自由复制退出 chip（2026-11-28）：自由复制模式下长按让位系统选词（不再
+  // 弹菜单）——需要独立的退出入口；点按恢复防误触（长按菜单回归）
+  const freeSelectChip = freeSelect && (
+    <button onClick={() => setFreeSelect(false)} className="yuan-tip" data-tip="恢复防误触（长按菜单回归）"
+      aria-label="结束自由复制"
+      style={{
+        marginTop: 6, marginBottom: -4, alignSelf: isUser ? 'flex-end' : 'flex-start',
+        display: 'flex', alignItems: 'center', gap: 4, border: '1px solid var(--accent)',
+        background: 'var(--accent-light)', color: 'var(--accent)', borderRadius: 999,
+        fontSize: 11, padding: '2px 10px', cursor: 'pointer',
+      }}>
+      <svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M18 6 6 18M6 6l12 12" />
+      </svg>
+      结束自由复制
+    </button>
+  )
+
   // 气泡内操作行（常显，按钮本体 0.65 → 1 hover 微反馈）；
   // 多窗口 P2：执行窗口裁剪——无朗读/点赞/点踩/举报/重新生成/继续生成，只留复制与修改
   const bubbleActions = showActions && !isMobile ? (
@@ -938,8 +956,10 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
         // 长按 500ms 弹菜单（滑动取消；松手即清除计时器）；松手补发的 click
         // 由 suppressBackdropClickRef 吞掉防「即开即关」，700ms 后放行后续点按。
         // T16 批次 2 互斥：命中块区域（data-block-area）不弹消息菜单（块长按
-        // 归块级菜单）；查看器打开时长按直接跳过（放大后长按不生效）
+        // 归块级菜单）；查看器打开时长按直接跳过（放大后长按不生效）。
+        // 2026-11-28：自由复制模式下长按让位系统选词（不再弹菜单打断选择）
         const t = e.target as HTMLElement
+        if (freeSelect) return
         if (isZoomViewerOpen() || (t.closest && t.closest('[data-block-area]'))) return
         clearLongPress()
         longPressTimerRef.current = window.setTimeout(() => {
@@ -1050,9 +1070,12 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
 
       <div className="chat-msg-bubble" style={{
         padding: '10px 16px',
-        // 自由复制（2026-11-25 用户诉求）：长按菜单开启后本气泡文字可选中
+        // 自由复制（2026-11-25 用户诉求）：长按菜单开启后本气泡文字可选中。
+        // 2026-11-28 修复「不能用」：-webkit-touch-callout 必须同时放开——
+        // 微信/X5 的原生选词由 touch-callout 控制，只改 user-select 无效
         userSelect: freeSelect ? 'text' : undefined,
         WebkitUserSelect: freeSelect ? 'text' : undefined,
+        WebkitTouchCallout: freeSelect ? 'default' : undefined,
         borderRadius: isDelegation ? 12 : isExec ? 8 : (isUser ? '18px 18px 4px 18px' : '4px 14px 14px 14px'),
         maxWidth: (isExec || isDelegation) ? '100%' : '75%',
         minWidth: 0,  // 2026-10-26 溢出修复：flex 项默认 min-width:auto 会被
@@ -1112,7 +1135,8 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
                 ))}
               </div>
             )}
-            {bubbleActions}
+      {freeSelectChip}
+      {bubbleActions}
           </>
         ) : (
           <>

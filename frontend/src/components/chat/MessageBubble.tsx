@@ -802,18 +802,15 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   // 不显眼，用户「结束只能切页面」）。自由复制模式下长按让位系统选词——
   // 点 X 恢复防误触（长按菜单回归）
   const freeSelectChip = freeSelect && (
-    <button onClick={() => setFreeSelect(false)} className="yuan-tip" data-tip="恢复防误触"
+    <button onClick={() => setFreeSelect(false)} className="yuan-tip" data-tip="恢复防误触（长按菜单回归）"
       aria-label="结束自由复制"
       style={{
-        position: 'absolute', top: 4, right: 4, zIndex: 5,
-        display: 'flex', alignItems: 'center', gap: 3, border: '1px solid var(--accent)',
-        background: 'var(--bg-primary)', color: 'var(--accent)', borderRadius: 999,
-        fontSize: 11, padding: '1px 8px', cursor: 'pointer', boxShadow: '0 1px 4px var(--shadow-sm)',
+        marginTop: 8, alignSelf: isUser ? 'flex-end' : 'flex-start',
+        display: 'flex', alignItems: 'center', gap: 4, border: '1px solid var(--accent)',
+        background: 'var(--accent-light)', color: 'var(--accent)', borderRadius: 999,
+        fontSize: 12, padding: '3px 14px', cursor: 'pointer',
       }}>
-      <svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M18 6 6 18M6 6l12 12" />
-      </svg>
-      结束
+      结束自由复制
     </button>
   )
 
@@ -1121,7 +1118,6 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
         overflowWrap: 'anywhere',  // 超长无空格串（长链接/base64/长 token）硬折行
         wordBreak: 'break-word',
       }}>
-      {freeSelectChip}
         {loading && isLast && msg.role === 'assistant' && !msg.content && (!msg.toolCalls || msg.toolCalls.length === 0) ? (
           <LoadingDots />
         ) : isUser ? (
@@ -1160,6 +1156,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
                 ))}
               </div>
             )}
+      {freeSelectChip}
       {bubbleActions}
           </>
         ) : (

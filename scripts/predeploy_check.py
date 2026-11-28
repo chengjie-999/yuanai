@@ -81,7 +81,8 @@ def check_deps_resolvable() -> bool:
     # 的根因；必须带依赖解析才算验证）
     r = subprocess.run(
         [sys.executable, "-m", "pip", "install", "--dry-run", "--quiet",
-         "-r", str(tmp), "--index-url", "https://pypi.tuna.tsinghua.edu.cn/simple"],
+         "-r", str(tmp), "--index-url", "https://pypi.tuna.tsinghua.edu.cn/simple",
+         "--extra-index-url", "https://mirrors.aliyun.com/pypi/simple/"],
         capture_output=True, text=True, timeout=600)
     err = r.stderr + r.stdout
     bad = [ln for ln in err.splitlines()

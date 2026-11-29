@@ -119,6 +119,38 @@ def test_message_render_images_embedded(img_dir, monkeypatch):
     assert "evil.example" not in html2
 
 
+def test_message_render_markdown_like_bubble():
+    """2026-11-29：正文按聊天气泡同款 GFM 渲染（加粗/表格/代码块/任务清单/
+    自动链接新标签），原始 HTML 仍全量转义"""
+    html = render_message_share_html("m1", "2026-11-29 12:00", {
+        "role": "assistant",
+        "content": "要点 **加粗** 见 https://example.com\n\n"
+                   "| 项 | 值 |\n|---|---|\n| a | 1 |\n\n"
+                   "```python\nprint('hi')\n```\n\n- [ ] 待办",
+    }, "sid")
+    assert "<strong>加粗</strong>" in html
+    assert 'href="https://example.com"' in html
+    assert 'target="_blank"' in html
+    assert "<table>" in html
+    assert "print(&#x27;hi&#x27;)" in html
+    assert "codehead" in html            # 代码块语言标签头
+    assert "task-list-item-checkbox" in html
+
+
+def test_message_title_short_role_based_not_excerpt():
+    """2026-11-29：标题=说话人短标题（不截正文——与气泡内容不重复、不过长）"""
+    long_content = "这是一段" + "非常长" * 30 + "的正文"
+    html = render_message_share_html("m1", "2026-11-29 12:00",
+                                     {"role": "assistant", "content": long_content,
+                                      "sender": "claude"}, "sid")
+    title_zone = html.split("</h1>")[0]
+    assert "Claude Code 的回复" in title_zone
+    assert "非常长" not in title_zone
+    html2 = render_message_share_html("m1", "2026-11-29 12:00",
+                                      {"role": "user", "content": long_content}, "sid")
+    assert "用户的消息" in html2.split("</h1>")[0]
+
+
 def test_brand_links_in_both_templates():
     session_html = render_share_html("s1", "标题", "2026-11-06 12:00",
                                      [{"role": "user", "content": "你好"}])

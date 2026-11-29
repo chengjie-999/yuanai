@@ -10,7 +10,7 @@
 - 分享是用户主动动作（默认不公开）；会话归属校验（verify_session_owner）
 - C5：页脚「内容由 AI 生成」标识（生成式 AI 内容标识办法硬要求）
 - C7：页脚举报入口（平台邮箱 mailto，附会话 id 便于处置）
-- HTML 转义（消息内容来自用户/模型，防注入）；无 JS 零依赖自包含
+- 正文按聊天气泡同款 GFM markdown 渲染（HTML 全量转义防注入）；无 JS 零依赖自包含
 """
 import base64
 import hashlib
@@ -23,6 +23,8 @@ import uuid
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
+from markdown_it import MarkdownIt
+from mdit_py_plugins.tasklists import tasklists_plugin
 
 from utils.data_path import root_path
 
@@ -119,6 +121,40 @@ def _render_page(title: str, share_id: str, created_at: str, body_html: str,
              line-height:1.7; word-break:break-word; }}
   .bubble img.svg, .bubble img.img {{ max-width:100%; height:auto; display:block;
              margin:8px 0 0; border-radius:8px; }}
+  /* markdown 元素（2026-11-29 与聊天气泡渲染对齐） */
+  .bubble p {{ margin:4px 0; }}
+  .bubble h1,.bubble h2,.bubble h3,.bubble h4 {{ margin:12px 0 6px; }}
+  .bubble h1 {{ font-size:19px; }} .bubble h2 {{ font-size:17px; }}
+  .bubble h3 {{ font-size:15px; }} .bubble h4 {{ font-size:14px; }}
+  .bubble ul,.bubble ol {{ padding-left:22px; margin:4px 0; }}
+  .bubble li {{ margin-bottom:2px; }}
+  .bubble li.task-list-item {{ list-style:none; margin-left:-20px; }}
+  .bubble input.task-list-item-checkbox {{ margin-right:6px; }}
+  .bubble blockquote {{ margin:6px 0; padding:4px 12px; border-left:3px solid #cbd5e1;
+             color:#64748b; }}
+  .bubble hr {{ border:none; border-top:1px solid #e2e8f0; margin:8px 0; }}
+  .bubble code {{ background:#f1f5f9; padding:1px 4px; border-radius:3px;
+             font-size:12.5px; font-family:Consolas,Menlo,monospace; }}
+  .bubble a {{ color:#2563eb; }}
+  .bubble table {{ border-collapse:collapse; margin:6px 0; font-size:13px;
+             display:block; overflow-x:auto; max-width:100%; }}
+  .bubble th,.bubble td {{ border:1px solid #e2e8f0; padding:6px 10px; }}
+  .bubble th {{ background:#f8fafc; }}
+  .codeblock {{ margin:6px 0; border:1px solid #e2e8f0; border-radius:8px;
+             overflow:hidden; background:#f8fafc; }}
+  .codehead {{ padding:4px 12px; font-size:11px; color:#64748b; background:#f1f5f9;
+             border-bottom:1px solid #e2e8f0;
+             font-family:Consolas,Menlo,monospace; }}
+  .codeblock pre {{ margin:0; padding:10px 12px; overflow-x:auto; font-size:12.5px;
+             line-height:1.55; font-family:Consolas,Menlo,monospace; }}
+  .user .bubble a {{ color:#fff; text-decoration:underline; }}
+  .user .bubble code {{ background:rgba(255,255,255,.25); }}
+  .user .bubble th {{ background:rgba(255,255,255,.15); }}
+  .user .bubble td {{ border-color:rgba(255,255,255,.35); }}
+  .user .codeblock {{ border-color:rgba(255,255,255,.25); background:rgba(0,0,0,.15); }}
+  .user .codehead {{ background:rgba(0,0,0,.15); border-color:rgba(255,255,255,.25);
+             color:#dbeafe; }}
+  .user .codeblock pre {{ color:#fff; }}
   .sender {{ font-size:11px; font-weight:600; margin-bottom:4px; }}
   .user .bubble {{ background:#2563eb; color:#fff; border-bottom-right-radius:3px; }}
   .ai .bubble {{ background:#fff; border:1px solid #e2e8f0; border-bottom-left-radius:3px; }}
@@ -149,11 +185,12 @@ def _render_page(title: str, share_id: str, created_at: str, body_html: str,
 
 
 def _render_html(title: str, session_id: str, created_at: str, messages: list) -> str:
-    """会话分享：整段对话 rows 组装后套公共页面壳"""
+    """会话分享：整段对话 rows 组装后套公共页面壳（2026-11-29 气泡内容与
+    单条消息分享同款 markdown 渲染）"""
     rows = []
     for m in messages:
         role = m.get("role", "user")
-        content = _html.escape(_strip_meta(m.get("content", ""))).replace("\n", "<br/>")
+        content = _content_html(m.get("content", ""))
         if not content.strip():
             continue
         is_user = role == "user"
@@ -211,17 +248,58 @@ def _write_share(share_id: str, html: str) -> None:
     os.replace(tmp, _share_path(share_id))
 
 
+def _code_fence_rule(self, tokens, idx, options, env):
+    """代码块：语言标签头 + pre（对齐聊天气泡 CodeBlock 视觉；无 JS 无按钮）"""
+    token = tokens[idx]
+    lang = _html.escape((token.info or "").strip())
+    code = _html.escape(token.content)
+    head = f'<div class="codehead"><span>{lang or "code"}</span></div>'
+    return f'<div class="codeblock">{head}<pre><code>{code}</code></pre></div>'
+
+
+def _link_open_rule(self, tokens, idx, options, env):
+    """链接一律新标签打开（对齐聊天气泡 a 组件 target=_blank）"""
+    token = tokens[idx]
+    token.attrSet("target", "_blank")
+    token.attrSet("rel", "noreferrer")
+    return self.renderToken(tokens, idx, options, env)
+
+
+def _md_renderer() -> "MarkdownIt":
+    """分享页 markdown 渲染器（2026-11-29）：与聊天气泡 react-markdown +
+    remark-gfm 同口径——表格/删除线/任务清单/自动链接；html:False 全量转义
+    （防注入）；代码块走自定义 fence 规则"""
+    md = MarkdownIt("commonmark", {"html": False, "linkify": True})
+    md.enable("table")
+    md.enable("strikethrough")
+    md.enable("linkify")
+    tasklists_plugin(md, enabled=False)
+    md.add_render_rule("fence", _code_fence_rule)
+    md.add_render_rule("link_open", _link_open_rule)
+    return md
+
+
+_MD = _md_renderer()
+
+
+def _md_html(text: str) -> str:
+    """markdown 段 → HTML（空段/纯空白返回空串）"""
+    if not text or not text.strip():
+        return ""
+    return _MD.render(text).strip()
+
+
 def _content_html(content: str) -> str:
-    """消息正文 → 分享页 HTML：```svg 围栏内嵌为 data URI 图片（img 上下文
-    不执行脚本、不加载外部资源，无需服务端 sanitize），其余文本全量转义"""
+    """消息正文 → 分享页 HTML（2026-11-29 对齐聊天气泡渲染）：```svg 围栏内嵌
+    为 data URI 图片（img 上下文不执行脚本、不加载外部资源，无需服务端
+    sanitize）；其余段落走 GFM markdown 渲染（HTML 全量转义防注入）；
+    超限/超量 SVG 围栏按源码代码块展示"""
     text = _strip_meta(content or "")
     out = []
     last = 0
     n_svg = 0
     for m in _SVG_FENCE_RE.finditer(text):
-        seg = text[last:m.start()]
-        if seg.strip():
-            out.append(_html.escape(seg).replace("\n", "<br/>"))
+        out.append(_md_html(text[last:m.start()]))
         svg = m.group(1).strip()
         if svg and n_svg < _MAX_SVGS and len(svg.encode("utf-8")) <= _MAX_SVG_BYTES:
             b64 = base64.b64encode(svg.encode("utf-8")).decode("ascii")
@@ -229,11 +307,9 @@ def _content_html(content: str) -> str:
                        f'alt="SVG 图形" loading="lazy"/>')
             n_svg += 1
         else:
-            out.append(_html.escape(svg).replace("\n", "<br/>"))
+            out.append(_md_html(m.group(0)))
         last = m.end()
-    seg = text[last:]
-    if seg.strip():
-        out.append(_html.escape(seg).replace("\n", "<br/>"))
+    out.append(_md_html(text[last:]))
     return "".join(out)
 
 
@@ -291,10 +367,20 @@ def _images_html(images, session_id: str) -> str:
     return "".join(out)
 
 
+def _message_title(message: dict) -> str:
+    """标题精简（2026-11-29 用户反馈）：不再截正文摘录（与气泡内容重复且过长），
+    改按说话人固定短标题"""
+    if message.get("role") == "user":
+        return "用户的消息"
+    sender = _sender_of(message)
+    label = _SENDER_META.get(sender, ("小元AI", "#2563eb"))[0]
+    return f"{label} 的回复"
+
+
 def render_message_share_html(share_id: str, created_at: str, message: dict,
                               session_id: str) -> str:
-    """渲染单条消息分享 HTML（纯函数，测试可注入）。标题取正文摘录
-    （剥 META 与代码围栏），纯图片消息兜底「图片消息」"""
+    """渲染单条消息分享 HTML（纯函数，测试可注入）。标题按说话人短标题
+    （不截正文）；正文与聊天气泡同款 markdown 渲染"""
     content = _content_html(message.get("content", ""))
     images = _images_html(message.get("images") or "", session_id)
     is_user = (message.get("role") == "user")
@@ -306,11 +392,7 @@ def render_message_share_html(share_id: str, created_at: str, message: dict,
             sender_html = f'<div class="sender" style="color:{color}">{_html.escape(label)}</div>'
     body = (f'<div class="msg {"user" if is_user else "ai"}">'
             f'<div class="bubble">{sender_html}{content}{images}</div></div>')
-    excerpt = re.sub(r"\s+", " ", _SVG_FENCE_RE.sub("", _strip_meta(message.get("content") or ""))).strip()
-    if not excerpt and images:
-        excerpt = "图片消息"
-    title = (excerpt or "消息分享")[:60]
-    return _render_page(title, share_id, created_at, body,
+    return _render_page(_message_title(message), share_id, created_at, body,
                         description="小元AI 平台用户分享的消息内容")
 
 

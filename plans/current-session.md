@@ -10,6 +10,11 @@
 
 ## 最近改动
 
+- **分享页气泡对齐聊天气泡渲染**（2026-11-29 批次 commit4）：正文 GFM
+  markdown（markdown-it-py 表格/删除线/任务清单/自动链接，HTML 全量转义，
+  自定义 fence 语言标签头代码块）+ 消息分享标题改说话人短标题（「用户的
+  消息」/「{sender} 的回复」不截正文——用户反馈初版摘录与气泡内容重复且
+  过长）；会话分享气泡同口径；test_message_share.py 24 用例全绿
 - **消息分享入口全端统一**（2026-11-29 批次 commit3）：api/index.ts
   shareMessage + ChatPage handleShareMessage（copyText 统一复制）+ ChatView
   透传 onShareMessage；MessageBubble 桌面操作行/块头/长按菜单分享入口；
@@ -44,10 +49,11 @@
 
 ## 下一步
 
-- **手机长按菜单升级批次（3 commit：a211d84/5c7a46a/8375378）已落地待部署**：
-  后端 1116+9 E2E+22 分享用例全绿、前端 build 绿；无迁移无 Agent 改动。
-  用户本地手机 Chrome 按 docs/acceptance-checklist.md J1-J12 自测 → 没问题
-  再推拉建 → 部署后重新分享任一会话验证品牌回链 + 生产冒烟
+- **手机长按菜单升级批次（4 commit：a211d84/5c7a46a/8375378 + 分享页
+  渲染对齐修复）已落地待部署**：后端 1118 全量 + 24 分享用例全绿、前端
+  build 绿（末次修复纯后端）；无迁移无 Agent 改动。用户本地手机 Chrome
+  按 docs/acceptance-checklist.md J1-J12 自测 → 没问题再推拉建 → 部署后
+  重新分享任一会话验证品牌回链 + 生产冒烟
 - **用户重启 exe Agent（关两个开一个）→ 验证工作模式聊天恢复**
 - 管理员验收：cjyuanai.cn（www 已 301）管理员登录自动带 xy_fe=next cookie
   看 next 版，对照后台「验收规范」页 18 项清单逐项过 → 后台「版本发布」

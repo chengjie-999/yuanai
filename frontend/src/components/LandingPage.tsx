@@ -299,7 +299,8 @@ export default function LandingPage() {
 
       {/* ============ Footer ============ */}
       <footer className="landing-footer">
-        <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>小元AI</span>
+        {/* 品牌回链（2026-11-29 与分享页模板统一：品牌文字点回项目首页） */}
+        <Link to="/" style={{ fontWeight: 700, color: 'var(--text-primary)', textDecoration: 'none' }}>小元AI</Link>
         <span style={{ color: 'var(--text-secondary)' }}>云边协同 · 对话即执行</span>
         <Link to="/about" style={{ fontSize: 12, color: 'var(--text-muted)', textDecoration: 'none' }}>关于我们</Link>
         <Link to="/api-docs" style={{ fontSize: 12, color: 'var(--text-muted)', textDecoration: 'none' }}>API 文档</Link>

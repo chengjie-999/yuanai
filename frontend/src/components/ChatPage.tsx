@@ -1,8 +1,8 @@
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
-import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, API_BASE, getToken, authHeaders, shareSession, fetchUserPrefs, putUserPrefs } from '../api'
+import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, API_BASE, getToken, authHeaders, shareSession, shareMessage, fetchUserPrefs, putUserPrefs } from '../api'
 import type { ChatMessage } from '../types'
 import { senderFromTool, AGENT_CONFIG, WINDOW_AGENTS } from '../config/agents'
-import { encodeMsg, newMsgId, buildHistoryWithToolContext } from './chat/helpers'
+import { encodeMsg, newMsgId, buildHistoryWithToolContext, copyText } from './chat/helpers'
 import { setContextSid } from './chat/ContextUsageBadge'
 import Modal from './Modal'
 import Sidebar from './chat/Sidebar'
@@ -766,11 +766,27 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     try {
       const { url } = await shareSession(sid)
       const full = window.location.origin + url
-      try { await navigator.clipboard.writeText(full) } catch { /* 忽略 */ }
+      void copyText(full)  // 2026-11-29：切统一复制（微信/HTTP 无 clipboard 权限有兜底）
       window.alert(`分享链接已生成并复制：
 ${full}
 
 任何访客均可查看（含 AI 生成标识）。取消分享可再次点击分享按钮。`)
+    } catch (e: any) {
+      window.alert(e.message || '分享失败，请重试')
+    }
+  }
+
+  // 单条消息分享（2026-11-29）：与会话分享同架构，生成公开链接并复制；
+  // 确定性 ID 幂等——同一条消息重复分享返回同一链接
+  const handleShareMessage = async (msgId: string) => {
+    try {
+      const { url } = await shareMessage(currentSid, msgId)
+      const full = window.location.origin + url
+      void copyText(full)
+      window.alert(`分享链接已生成并复制：
+${full}
+
+任何访客均可查看该条消息（含 AI 生成标识）。`)
     } catch (e: any) {
       window.alert(e.message || '分享失败，请重试')
     }
@@ -1787,6 +1803,7 @@ ${full}
             sendTick={sendTick}
             onOpenPanel={handleOpenPanel}
             onSwitchWindow={handleSwitchKind}
+            onShareMessage={handleShareMessage}
           />
       </>
         )}

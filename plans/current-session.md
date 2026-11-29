@@ -10,6 +10,10 @@
 
 ## 最近改动
 
+- **消息分享入口全端统一**（2026-11-29 批次 commit3）：api/index.ts
+  shareMessage + ChatPage handleShareMessage（copyText 统一复制）+ ChatView
+  透传 onShareMessage；MessageBubble 桌面操作行/块头/长按菜单分享入口；
+  Landing/About 页脚品牌回链；docs/features.md 增补
 - **手机块菜单统一 + PNG 高清 + 图片下载**（2026-11-29 批次 commit2）：
   长按菜单删「放大」恢复「查看/复制源码」（4590d21 只搬了下载的回归）+
   三块菜单同构复用同一数组；svgToPngBlob 按 viewBox 分辨率矢量重栅格化

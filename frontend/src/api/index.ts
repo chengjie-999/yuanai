@@ -493,6 +493,24 @@ export async function unshareSession(session_id: string) {
   return res.json()
 }
 
+// 单条消息分享（2026-11-29）：与 V1-4 会话分享同架构——服务端渲染静态页
+// 落盘 + 公开 GET；确定性 ID（m+sha256）幂等，同消息重复分享返回同一链接
+export async function shareMessage(session_id: string, msg_id: string): Promise<{ url: string }> {
+  const res = await fetch(`${API_BASE}/chat/share/message/${session_id}/${encodeURIComponent(msg_id)}`, {
+    method: 'POST', headers: { ...authHeaders() },
+  })
+  if (!res.ok) throw new Error(await _errorDetail(res))
+  return res.json()
+}
+
+export async function unshareMessage(session_id: string, msg_id: string) {
+  const res = await fetch(`${API_BASE}/chat/share/message/${session_id}/${encodeURIComponent(msg_id)}`, {
+    method: 'DELETE', headers: { ...authHeaders() },
+  })
+  if (!res.ok) throw new Error(await _errorDetail(res))
+  return res.json()
+}
+
 // ---- Sessions ----
 // 多窗口 P1（2026-11-13）：agentKind 打标（chat/claude/automation）——
 // 执行窗口会话由后端按 kind 隔离（过滤/记忆折叠/分享收口）

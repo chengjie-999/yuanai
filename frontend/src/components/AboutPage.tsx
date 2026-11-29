@@ -189,7 +189,8 @@ export default function AboutPage() {
 
       {/* ============ Footer ============ */}
       <footer className="about-footer">
-        <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>小元AI</span>
+        {/* 品牌回链（2026-11-29 与分享页模板统一：品牌文字点回项目首页） */}
+        <Link to="/" style={{ fontWeight: 700, color: 'var(--text-primary)', textDecoration: 'none' }}>小元AI</Link>
         <span style={{ color: 'var(--text-secondary)' }}>数据分析师 · AI 应用开发者</span>
         <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>© 2026 小元AI</span>
       </footer>

@@ -8,11 +8,11 @@ import { AGENT_CONFIG } from '../../config/agents'
 import { useTheme } from '../../contexts/ThemeContext'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { voiceTtsStream } from '../../api'
-import { LoadingDots, addToken, toSpeechText, splitSpeechSegments, useSecuredUrl, splitSpecialBlocks, fmtTokens, downloadBlob, downloadTs, svgToPngBlob, injectBrandFooter } from './helpers'
+import { LoadingDots, addToken, toSpeechText, splitSpeechSegments, useSecuredUrl, splitSpecialBlocks, fmtTokens, downloadBlob, downloadTs, svgToPngBlob, injectBrandFooter, copyText, downloadImage } from './helpers'
 import sanitizeSvg from './svgSanitize'
-import { BarChartIcon, BotIcon, ClipboardIcon, PlanetIcon, LinkIcon, CheckIcon, CopyIcon, DownloadIcon, SpeakerIcon, EditIcon } from '../icons'
+import { BarChartIcon, BotIcon, ClipboardIcon, PlanetIcon, LinkIcon, CheckIcon, CopyIcon, DownloadIcon, SpeakerIcon, EditIcon, TerminalIcon } from '../icons'
 import { ZoomViewer, isZoomViewerOpen } from './ZoomableImage'
-import MobileSheetMenu from './MobileSheetMenu'
+import MobileSheetMenu, { type MobileMenuItem } from './MobileSheetMenu'
 import BlockLongPress from './BlockLongPress'
 import SourcesBlock from './SourcesBlock'
 
@@ -92,7 +92,7 @@ let _iframeMenuOpenedAt = 0
 
 /* 模型输出 HTML 直渲（2026-10-26）：srcDoc + 沙箱 iframe——脚本允许（图表可交互）
    但 opaque origin 无法触碰页面数据（不给 allow-same-origin，同 HtmlFrame 口径） */
-function InlineHtmlFrame({ html }: { html: string }) {
+function InlineHtmlFrame({ html, onShare }: { html: string; onShare?: () => void }) {
   const [showSource, setShowSource] = useState(false)
   const [copied, setCopied] = useState(false)
   const [zoom, setZoom] = useState(false)
@@ -121,17 +121,24 @@ function InlineHtmlFrame({ html }: { html: string }) {
     return () => window.removeEventListener('message', onMsg)
   }, [])
   const copy = () => {
-    navigator.clipboard?.writeText(html).catch(() => {})
+    void copyText(html)
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
   }
+  // 块级长按菜单（2026-11-29 统一）：删「放大」（块本身点击即放大）、恢复
+  // 「查看/复制源码」、加「分享此消息」；BlockLongPress 与 iframe 桥接菜单
+  // 复用同一数组（此前两处手写两份已漂移）
+  const menuItems: MobileMenuItem[] = [
+    { label: showSource ? '隐藏源码' : '查看源码', icon: <TerminalIcon size={16} />,
+      onClick: () => setShowSource((s) => !s) },
+    { label: '复制源码', icon: <CopyIcon size={16} />, onClick: copy },
+    { label: '下载 HTML', icon: <DownloadIcon size={16} />, onClick: () => downloadBlob(
+      `xiaoyuan-html-${downloadTs()}.html`,
+      `<!-- 内容由 AI 生成 -->\n${injectBrandFooter(baseSrcDoc)}`, 'text/html') },
+    ...(onShare ? [{ label: '分享此消息', icon: <LinkIcon size={16} />, onClick: onShare }] : []),
+  ]
   return (
-    <BlockLongPress ariaLabel="HTML 渲染块" menuItems={[
-      { label: '放大', onClick: () => setZoom(true) },
-      { label: '下载 HTML', onClick: () => downloadBlob(
-        `xiaoyuan-html-${downloadTs()}.html`,
-        `<!-- 内容由 AI 生成 -->\n${injectBrandFooter(baseSrcDoc)}`, 'text/html') },
-    ]} style={{
+    <BlockLongPress ariaLabel="HTML 渲染块" menuItems={menuItems} style={{
       margin: '8px 0', borderRadius: 10, overflow: 'hidden',
       border: '1px solid var(--border)', background: 'var(--bg-primary)',
     }}>
@@ -171,6 +178,15 @@ function InlineHtmlFrame({ html }: { html: string }) {
             }}>
             <DownloadIcon size={13} />
           </button>
+          {/* 分享（2026-11-29 块菜单统一）：桌面块头与手机长按菜单同构 */}
+          {onShare && (
+            <button onClick={onShare} className="yuan-tip" data-tip="分享此消息"
+              aria-label="分享此消息"
+              style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2,
+                       color: 'var(--text-muted)', display: 'flex' }}>
+              <LinkIcon size={13} />
+            </button>
+          )}
           </>
         )}
       </div>
@@ -185,12 +201,7 @@ function InlineHtmlFrame({ html }: { html: string }) {
         style={{ width: '100%', height: 420, border: 'none', display: 'block', cursor: 'zoom-in' }} />
       {/* iframe 内长按桥接 → 块级菜单（非微信；点击放大吞掉由 _iframeMenuOpenedAt 负责） */}
       {blockMenuOpen && (
-        <MobileSheetMenu items={[
-          { label: '放大', onClick: () => setZoom(true) },
-          { label: '下载 HTML', onClick: () => downloadBlob(
-            `xiaoyuan-html-${downloadTs()}.html`,
-            `<!-- 内容由 AI 生成 -->\n${injectBrandFooter(baseSrcDoc)}`, 'text/html') },
-        ]} onClose={() => setBlockMenuOpen(false)} />
+        <MobileSheetMenu items={menuItems} onClose={() => setBlockMenuOpen(false)} />
       )}
       {zoom && <HtmlViewer html={html} onClose={() => setZoom(false)} />}
     </BlockLongPress>
@@ -253,7 +264,7 @@ function SvgZoomViewer({ svg, dark, onClose }: { svg: string; dark: boolean; onC
 
 /* Mermaid 图表直渲（2026-10-26）：动态 import 按需加载，不进主包；
    主题跟随明暗切换重渲染；语法错误回退显示源码；可像图片一样放大（2026-10-29） */
-function MermaidBlock({ code }: { code: string }) {
+function MermaidBlock({ code, onShare }: { code: string; onShare?: () => void }) {
   const [svg, setSvg] = useState('')
   const [err, setErr] = useState('')
   const [showSource, setShowSource] = useState(false)
@@ -276,19 +287,25 @@ function MermaidBlock({ code }: { code: string }) {
     return () => { alive = false }
   }, [code, isDark])
   const copy = () => {
-    navigator.clipboard?.writeText(code).catch(() => {})
+    void copyText(code)
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
   }
+  // 块级长按菜单（2026-11-29 统一，与 HTML/SVG 块同构）：删「放大」（图表
+  // 本身点击即放大）、恢复「查看/复制源码」、加「分享此消息」
+  const menuItems: MobileMenuItem[] = [
+    { label: showSource ? '隐藏源码' : '查看源码', icon: <TerminalIcon size={16} />,
+      onClick: () => setShowSource((s) => !s) },
+    { label: '复制源码', icon: <CopyIcon size={16} />, onClick: copy },
+    { label: '下载 PNG', icon: <DownloadIcon size={16} />, disabled: !svg, onClick: async () => {
+      const png = await svgToPngBlob(svg)
+      if (png) downloadBlob(`xiaoyuan-chart-${downloadTs()}.png`, png, 'image/png')
+      else window.alert('PNG 转换失败：该图表引用了外部资源，请改下 SVG 格式')
+    } },
+    ...(onShare ? [{ label: '分享此消息', icon: <LinkIcon size={16} />, onClick: onShare }] : []),
+  ]
   return (
-    <BlockLongPress ariaLabel="图表块" menuItems={[
-      { label: '放大', onClick: () => setZoom(true), disabled: !svg },
-      { label: '下载 PNG', onClick: async () => {
-        const png = await svgToPngBlob(svg)
-        if (png) downloadBlob(`xiaoyuan-chart-${downloadTs()}.png`, png, 'image/png')
-        else window.alert('PNG 转换失败：该图表引用了外部资源，请改下 SVG 格式')
-      }, disabled: !svg },
-    ]} style={{
+    <BlockLongPress ariaLabel="图表块" menuItems={menuItems} style={{
       margin: '8px 0', borderRadius: 10, overflow: 'hidden',
       border: '1px solid var(--border)', background: 'var(--bg-primary)',
     }}>
@@ -336,6 +353,15 @@ function MermaidBlock({ code }: { code: string }) {
               </button>
             </>
           )}
+          {/* 分享（2026-11-29 块菜单统一）：桌面块头与手机长按菜单同构 */}
+          {onShare && (
+            <button onClick={onShare} className="yuan-tip" data-tip="分享此消息"
+              aria-label="分享此消息"
+              style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2,
+                       color: 'var(--text-muted)', display: 'flex' }}>
+              <LinkIcon size={13} />
+            </button>
+          )}
           </>
         )}
       </div>
@@ -364,7 +390,7 @@ function MermaidBlock({ code }: { code: string }) {
 }
 
 /* SVG 直渲（2026-10-26）：img + data URI——img 上下文不执行脚本，天然安全 */
-function SvgBlock({ code }: { code: string }) {
+function SvgBlock({ code, onShare }: { code: string; onShare?: () => void }) {
   const { isDark } = useTheme()
   const isMobile = useIsMobile()
   const [showSource, setShowSource] = useState(false)
@@ -372,19 +398,26 @@ function SvgBlock({ code }: { code: string }) {
   const [zoom, setZoom] = useState(false)
   const uri = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(code)))}`
   const copy = () => {
-    navigator.clipboard?.writeText(code).catch(() => {})
+    void copyText(code)
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
   }
+  // 块级长按菜单（2026-11-29 统一，与 HTML/Mermaid 块同构）：删「放大」（图形
+  // 本身点击即放大）、恢复「查看/复制源码」、加「分享此消息」；下载 PNG 走高
+  // 清重构版 svgToPngBlob（viewBox 分辨率矢量重栅格化）
+  const menuItems: MobileMenuItem[] = [
+    { label: showSource ? '隐藏源码' : '查看源码', icon: <TerminalIcon size={16} />,
+      onClick: () => setShowSource((s) => !s) },
+    { label: '复制源码', icon: <CopyIcon size={16} />, onClick: copy },
+    { label: '下载 PNG', icon: <DownloadIcon size={16} />, onClick: async () => {
+      const png = await svgToPngBlob(code)
+      if (png) downloadBlob(`xiaoyuan-svg-${downloadTs()}.png`, png, 'image/png')
+      else window.alert('PNG 转换失败：该图形引用了外部资源，请改下 SVG 格式')
+    } },
+    ...(onShare ? [{ label: '分享此消息', icon: <LinkIcon size={16} />, onClick: onShare }] : []),
+  ]
   return (
-    <BlockLongPress ariaLabel="SVG 图形块" menuItems={[
-      { label: '放大', onClick: () => setZoom(true) },
-      { label: '下载 PNG', onClick: async () => {
-        const png = await svgToPngBlob(code)
-        if (png) downloadBlob(`xiaoyuan-svg-${downloadTs()}.png`, png, 'image/png')
-        else window.alert('PNG 转换失败：该图形引用了外部资源，请改下 SVG 格式')
-      } },
-    ]} style={{
+    <BlockLongPress ariaLabel="SVG 图形块" menuItems={menuItems} style={{
       margin: '8px 0', borderRadius: 10, overflow: 'hidden',
       border: '1px solid var(--border)', background: 'var(--bg-primary)',
     }}>
@@ -427,6 +460,15 @@ function SvgBlock({ code }: { code: string }) {
                      color: 'var(--text-muted)', padding: '2px 4px' }}>
             SVG
           </button>
+          {/* 分享（2026-11-29 块菜单统一）：桌面块头与手机长按菜单同构 */}
+          {onShare && (
+            <button onClick={onShare} className="yuan-tip" data-tip="分享此消息"
+              aria-label="分享此消息"
+              style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2,
+                       color: 'var(--text-muted)', display: 'flex' }}>
+              <LinkIcon size={13} />
+            </button>
+          )}
           </>
         )}
       </div>
@@ -452,7 +494,7 @@ function SvgBlock({ code }: { code: string }) {
 // 跨挂载的已朗读 tick（模块级单例）：MessageBubble 卸载重挂后不重读
 const _lastReadTick: { current: number } = { current: 0 }
 
-const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLast, loading, liked, disliked, editing, user, setExpandedImage, onEditStart, onEditConfirm, onEditCancel, onFeedback, onReport, onRegenerate, onContinue, onFollowup, autoRead, autoReadTick, onOpenPanel, onSwitchWindow, ccActivity, variant }: {
+const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLast, loading, liked, disliked, editing, user, setExpandedImage, onEditStart, onEditConfirm, onEditCancel, onFeedback, onReport, onRegenerate, onContinue, onFollowup, autoRead, autoReadTick, onOpenPanel, onSwitchWindow, ccActivity, variant, onShareMessage }: {
   msg: ChatMessage; index: number; isLast: boolean; loading: boolean
   liked?: boolean; disliked?: boolean; editing?: boolean
   user?: any; setExpandedImage: (v: string | null) => void
@@ -474,6 +516,9 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   // 多窗口 P2（2026-11-13）：exec=执行窗口渲染（长任务智能体执行时间线：
   // 扁平块+全宽+操作行裁剪，无点赞点踩朗读重生成追问）；chat=气泡对话式
   variant?: 'chat' | 'exec'
+  // 单条消息分享（2026-11-29）：公开链接分享整条消息；无 msg_id 的旧消息
+  // 不显示入口；执行窗口/委派卡不分享（后端 400 双保险）
+  onShareMessage?: (msgId: string) => void
 }) {
   const isUser = msg.role === 'user'
   const sender = !isUser ? (msg.sender || 'orchestrator') : null
@@ -487,6 +532,11 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
     || ((msg.toolCalls || []).some((tc) => (tc.name || '').startsWith('delegate_to_claude')) ? 'claude' : '')
     || ((msg.toolCalls || []).some((tc) => (tc.name || '').startsWith('delegate_to_automation')) ? 'automation' : '')) as 'claude' | 'automation' | ''
   const isDelegation = !isExec && !!delegationKind
+  // 块级分享入口（2026-11-29）：块菜单「分享此消息」= 分享整条消息（HTML/
+  // Mermaid/SVG 三块共用）；无 msg_id 旧消息/执行窗口/委派卡无入口
+  const blockShare = onShareMessage && msg.msg_id && !isExec && !isDelegation
+    ? () => onShareMessage!(msg.msg_id!)
+    : undefined
   // 摘要消息是落库产物（不在流中）——恒显示「已完成」；实时任务卡才有执行中
   const delegationRunning = isDelegation && !msg.windowKind && loading && isLast
   const delegationFailed = isDelegation && !!msg.error
@@ -767,8 +817,12 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
     }
   }
 
-  // 编辑态用保存/取消替换操作行；空内容的占位/工具气泡不显示操作行
-  const showActions = !editing && msg.content.trim().length > 0
+  // 编辑态用保存/取消替换操作行；空内容的占位/工具气泡不显示操作行。
+  // 2026-11-29：此前只认文本——纯图片消息既无操作行也无长按菜单；改为
+  // 文本或图片任一存在即显示，文本系操作（朗读/复制/自由复制）按 hasText 守卫
+  const hasText = msg.content.trim().length > 0
+  const hasImages = (msg.images?.length || 0) > 0
+  const showActions = !editing && (hasText || hasImages)
 
   // B 流式替换展示（2026-11-03 用户拍板）：生成中只显示当前进行中的一段——
   // 当前思考 / 当前工具卡，新段替换旧段；完成后全部收进折叠区
@@ -818,7 +872,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   // 多窗口 P2：执行窗口裁剪——无朗读/点赞/点踩/举报/重新生成/继续生成，只留复制与修改
   const bubbleActions = showActions && !isMobile ? (
     <div className="msg-actions" style={{ display: 'flex', gap: 2, justifyContent: 'flex-end', marginTop: 6, marginBottom: -4 }}>
-      {!isUser && !isExec && !isDelegation && (
+      {hasText && !isUser && !isExec && !isDelegation && (
         <button onClick={() => toggleRead()} className="yuan-tip" data-tip={speaking ? '打断朗读' : '朗读'} aria-label={speaking ? '打断朗读' : '朗读'}
           style={iconBtnStyle(false, speaking)}
           onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
@@ -840,6 +894,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
           )}
         </button>
       )}
+      {hasText && (
       <button onClick={copyContent} className="yuan-tip" data-tip="复制" aria-label="复制"
         style={iconBtnStyle(isUser, copied)}
         onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
@@ -853,6 +908,26 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
           </svg>
         )}
       </button>
+      )}
+      {/* 分享（2026-11-29 单条消息公开链接）：旧消息无 msg_id 无入口 */}
+      {!isExec && !isDelegation && onShareMessage && msg.msg_id && (
+        <button onClick={() => onShareMessage!(msg.msg_id!)} className="yuan-tip" data-tip="分享" aria-label="分享"
+          style={iconBtnStyle(isUser)}
+          onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
+          onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
+          <LinkIcon size={13} />
+        </button>
+      )}
+      {/* 保存图片（2026-11-29）：气泡内上传图此前无下载入口（仅 SVG 块有） */}
+      {hasImages && !isExec && !isDelegation && (
+        <button onClick={() => { void (msg.images || []).forEach((img, i) => { void downloadImage(addToken(img), `xiaoyuan-image-${i + 1}`) }) }}
+          className="yuan-tip" data-tip={(msg.images?.length || 0) > 1 ? `保存图片（${msg.images!.length}张）` : '保存图片'} aria-label="保存图片"
+          style={iconBtnStyle(isUser)}
+          onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
+          onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
+          <DownloadIcon size={13} />
+        </button>
+      )}
       {isUser ? (
         <button onClick={() => onEditStart(index)} disabled={loading} className="yuan-tip" data-tip="修改" aria-label="修改"
           style={iconBtnStyle(isUser)}
@@ -925,15 +1000,29 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
 
   // 移动端长按菜单项（与桌面操作行一一对应；执行窗口仅复制）
   // 2026-11-25 用户拍板：菜单居中 + 图标 + 「自由复制」（恢复系统选词复制）
-  const mobileMenuItems: { label: string; onClick: () => void; disabled?: boolean; icon?: React.ReactNode }[] = []
+  const mobileMenuItems: MobileMenuItem[] = []
   if (showActions) {
-    if (!isUser && !isExec && !isDelegation) {
+    if (hasText && !isUser && !isExec && !isDelegation) {
       mobileMenuItems.push({ label: speaking ? '打断朗读' : '朗读', onClick: () => toggleRead(),
         icon: <SpeakerIcon size={16} /> })
     }
-    mobileMenuItems.push({ label: '复制', onClick: () => { void copyContent() },
+    if (hasText) mobileMenuItems.push({ label: '复制', onClick: () => { void copyContent() },
       icon: <CopyIcon size={16} /> })
-    mobileMenuItems.push(freeSelect
+    // 分享（2026-11-29 单条消息公开链接）：旧消息无 msg_id 无入口；流式期间
+    // 置灰（消息未落库会 404）
+    if (!isExec && !isDelegation && onShareMessage && msg.msg_id) {
+      mobileMenuItems.push({ label: '分享', onClick: () => onShareMessage!(msg.msg_id!),
+        icon: <LinkIcon size={16} />, disabled: loading })
+    }
+    // 保存图片（2026-11-29）：纯图片消息此前无任何菜单——补下载入口
+    if (hasImages) {
+      mobileMenuItems.push({
+        label: (msg.images?.length || 0) > 1 ? `保存图片（${msg.images!.length}张）` : '保存图片',
+        onClick: () => { void (msg.images || []).forEach((img, i) => { void downloadImage(addToken(img), `xiaoyuan-image-${i + 1}`) }) },
+        icon: <DownloadIcon size={16} />,
+      })
+    }
+    if (hasText) mobileMenuItems.push(freeSelect
       ? { label: '关闭自由复制', onClick: () => setFreeSelect(false),
           icon: <CheckIcon size={16} /> }
       : { label: '自由复制', onClick: () => setFreeSelect(true),
@@ -961,9 +1050,10 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
         'text/html') })
     }
     if (svgSeg) {
-      mobileMenuItems.push({ label: '下载图表 PNG', onClick: () => {
+      mobileMenuItems.push({ label: '下载图表 PNG', icon: <DownloadIcon size={16} />, onClick: () => {
         void svgToPngBlob(svgSeg.value).then((png) => {
           if (png) downloadBlob(`xiaoyuan-chart-${downloadTs()}.png`, png, 'image/png')
+          else window.alert('PNG 转换失败：该图表引用了外部资源，请改下 SVG 格式')
         }).catch(() => {})
       } })
     }
@@ -1269,11 +1359,11 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
             ) : (
               splitSpecialBlocks(msg.content).map((seg, si) => (
                 seg.type === 'html' ? (
-                  <InlineHtmlFrame key={si} html={seg.value} />
+                  <InlineHtmlFrame key={si} html={seg.value} onShare={blockShare} />
                 ) : seg.type === 'mermaid' ? (
-                  <MermaidBlock key={si} code={seg.value} />
+                  <MermaidBlock key={si} code={seg.value} onShare={blockShare} />
                 ) : seg.type === 'svg' ? (
-                  <SvgBlock key={si} code={seg.value} />
+                  <SvgBlock key={si} code={seg.value} onShare={blockShare} />
                 ) : (
                   <MarkdownContent key={si} content={seg.value} onImageExpand={setExpandedImage} />
                 )

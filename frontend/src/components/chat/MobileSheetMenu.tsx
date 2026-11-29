@@ -1,10 +1,19 @@
 import { createPortal } from 'react-dom'
 
+/** 移动端底部 sheet 菜单项（行级长按菜单与块级长按菜单共用同一类型） */
+export interface MobileMenuItem {
+  label: string
+  onClick: () => void
+  danger?: boolean
+  disabled?: boolean
+  icon?: React.ReactNode
+}
+
 /** 移动端长按底部 sheet 菜单（T14 P1-1 从 MessageBubble 抽出，2026-11-18 起
     BlockLongPress 块级菜单复用）：复用 voiceSheetIn 入场动画，
     操作项与桌面操作行一一对应。 */
 export default function MobileSheetMenu({ items, onClose }: {
-  items: { label: string; onClick: () => void; danger?: boolean; disabled?: boolean; icon?: React.ReactNode }[]
+  items: MobileMenuItem[]
   onClose: () => void
 }) {
   return createPortal(

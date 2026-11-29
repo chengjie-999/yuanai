@@ -111,32 +111,120 @@ export function downloadTs(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`
 }
 
-/** SVG 渲染成 PNG（canvas，2x 清晰度）——微信/Windows 双击打不开 SVG 的通用兜底。
-    返回 null = 转换失败（svg 含外部资源致 canvas 污染等）。 */
-export function svgToPngBlob(svg: string): Promise<Blob | null> {
-  return new Promise((resolve) => {
-    const img = new Image()
-    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }))
-    img.onload = () => {
-      try {
-        const w = img.naturalWidth || 800
-        const h = img.naturalHeight || 600
-        const scale = 2
-        const canvas = document.createElement('canvas')
-        canvas.width = w * scale
-        canvas.height = h * scale
-        const ctx = canvas.getContext('2d')
-        if (!ctx) { resolve(null); return }
-        ctx.scale(scale, scale)
-        ctx.drawImage(img, 0, 0, w, h)
-        canvas.toBlob((b) => resolve(b), 'image/png')
-      } catch { resolve(null) } finally {
-        URL.revokeObjectURL(url)
-      }
+/** 统一复制文本：clipboard API + textarea/execCommand 兜底（微信/HTTP 等无
+    clipboard 权限场景）——复制源码/消息/分享链接复用同一实现 */
+export async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      document.execCommand('copy')
+      document.body.removeChild(ta)
+    } catch { /* 复制失败静默（调用方负责提示） */ }
+  }
+}
+
+/** SVG → PNG 目标尺寸（2026-11-29 修复下载模糊）：真实内容分辨率优先级
+    = viewBox > 根节点数值 width/height > 固有尺寸 > 800×600——viewBox-only
+    SVG 的 naturalWidth 按屏显像素很小，旧实现 ×2 放大位图必糊。清晰度系数
+    2x-4x（按设备 dpr），最长边封顶 2048 防爆内存。导出供测试。 */
+export function computeSvgPngTarget(
+  svg: string, naturalW: number, naturalH: number, dpr: number,
+): { w: number; h: number } {
+  let w = 0
+  let h = 0
+  try {
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+    const root = doc.documentElement
+    const vb = (root.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number)
+    if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) { w = vb[2]; h = vb[3] }
+    if (!w) {
+      const nw = parseFloat(root.getAttribute('width') || '')
+      const nh = parseFloat(root.getAttribute('height') || '')
+      if (nw > 0 && nh > 0) { w = nw; h = nh }
     }
-    img.onerror = () => { URL.revokeObjectURL(url); resolve(null) }
-    img.src = url
+  } catch { /* 解析失败走兜底 */ }
+  if (!w || !h) {
+    if (naturalW > 0 && naturalH > 0) { w = naturalW; h = naturalH }
+    else { w = 800; h = 600 }
+  }
+  let scale = Math.min(4, Math.max(2, dpr || 2))
+  if (Math.max(w, h) * scale > 2048) scale = 2048 / Math.max(w, h)
+  return { w: Math.max(1, Math.round(w * scale)), h: Math.max(1, Math.round(h * scale)) }
+}
+
+/** SVG 栅格化前改写根节点：width/height = 目标尺寸（缺 viewBox 补上、清根
+    style 宽高防覆盖）——同一矢量按目标分辨率重栅格化，而非放大低分辨率位图 */
+export function prepareSvgForRaster(svg: string, w: number, h: number): string {
+  try {
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+    const root = doc.documentElement
+    if (!root || root.nodeName.toLowerCase() !== 'svg') return svg
+    root.setAttribute('width', String(w))
+    root.setAttribute('height', String(h))
+    if (!root.getAttribute('viewBox')) root.setAttribute('viewBox', `0 0 ${w} ${h}`)
+    root.style.width = ''
+    root.style.height = ''
+    return new XMLSerializer().serializeToString(root)
+  } catch { return svg }
+}
+
+/** SVG 渲染成 PNG（高清）——微信/Windows 双击打不开 SVG 的通用兜底。
+    先加载一次取固有尺寸（兜底 + 外部资源校验）→ 按 viewBox/根尺寸定目标
+    分辨率 → 改写根节点矢量重栅格化。返回 null = 转换失败（含外部资源等）。 */
+export function svgToPngBlob(svg: string, opts?: { background?: string }): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    const probe = new Image()
+    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }))
+    probe.onload = () => {
+      const { w, h } = computeSvgPngTarget(
+        svg, probe.naturalWidth, probe.naturalHeight, window.devicePixelRatio || 2)
+      URL.revokeObjectURL(url)
+      const prepared = prepareSvgForRaster(svg, w, h)
+      const img = new Image()
+      const url2 = URL.createObjectURL(new Blob([prepared], { type: 'image/svg+xml;charset=utf-8' }))
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas')
+          canvas.width = w
+          canvas.height = h
+          const ctx = canvas.getContext('2d')
+          if (!ctx) { resolve(null); return }
+          // 白底（SVG 默认透明，直接贴图到微信等黑底场景会发黑）
+          ctx.fillStyle = opts?.background || '#ffffff'
+          ctx.fillRect(0, 0, w, h)
+          ctx.drawImage(img, 0, 0, w, h)
+          canvas.toBlob((b) => resolve(b), 'image/png')
+        } catch { resolve(null) } finally {
+          URL.revokeObjectURL(url2)
+        }
+      }
+      img.onerror = () => { URL.revokeObjectURL(url2); resolve(null) }
+      img.src = url2
+    }
+    probe.onerror = () => { URL.revokeObjectURL(url); resolve(null) }
+    probe.src = url
   })
+}
+
+/** 图片下载（聊天上传图等）：fetch → Blob → 统一下载链路；扩展名从 MIME 推 */
+export async function downloadImage(url: string, baseName: string) {
+  try {
+    const res = await fetch(url)
+    if (!res.ok) throw new Error(String(res.status))
+    const blob = await res.blob()
+    const ext = (blob.type.split('/')[1] || 'png')
+      .replace('jpeg', 'jpg').replace('svg+xml', 'svg')
+    downloadBlob(`${baseName}-${downloadTs()}.${ext}`, blob, blob.type || 'image/png')
+  } catch {
+    window.alert('图片下载失败，请检查网络后重试')
+  }
 }
 
 export function downloadChat(messages: ChatMessage[], filename: string) {

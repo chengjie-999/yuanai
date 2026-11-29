@@ -2,13 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactNode, CSSProperties } from 'react'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { isZoomViewerOpen } from './ZoomableImage'
-import MobileSheetMenu from './MobileSheetMenu'
+import MobileSheetMenu, { type MobileMenuItem } from './MobileSheetMenu'
 
-export interface BlockMenuItem {
-  label: string
-  onClick: () => void
-  disabled?: boolean
-}
+/** 块级长按菜单项（与行级菜单同构，复用 MobileMenuItem 类型） */
+export type BlockMenuItem = MobileMenuItem
 
 /** 块级长按容器（T16 批次 2，2026-11-18）：HTML/SVG/Mermaid 块统一标
  *  `data-block-area` + 500ms 长按计时（滑动取消）+ 块级底部菜单。

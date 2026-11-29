@@ -9,7 +9,7 @@ import MessageBubble from './MessageBubble'
 import InputArea from './InputArea'
 import ApprovalCard from './ApprovalCard'
 
-export default function ChatView({ messages, loading, user, setExpandedImage, agentKind, input, setInput, handleSend, images, setImages, currentSid, sessions, dmTarget, ccActivity, claudeOnline, autoRead, autoReadTick, pendingApproval, handleDecision, likes, editingIndex, setEditingIndex, onEditMessage, onFeedback, onReport, onRegenerate, onContinue, onStartVoiceCall, entMode, toggleEntMode, onStop, notice, onSuggest, sendTick, onOpenPanel, onSwitchWindow, onShareMessage }: {
+export default function ChatView({ messages, loading, user, setExpandedImage, agentKind, input, setInput, handleSend, images, setImages, currentSid, sessions, dmTarget, ccActivity, claudeOnline, autoRead, autoReadTick, pendingApproval, handleDecision, likes, editingIndex, setEditingIndex, onEditMessage, onFeedback, onReport, onRegenerate, onContinue, onStartVoiceCall, entMode, toggleEntMode, onStop, notice, onSuggest, sendTick, onOpenPanel, onSwitchWindow, onShareMessage, onShareCodeBlock }: {
   messages: ChatMessage[]; loading: boolean; user?: any
   agentKind: 'chat' | 'claude' | 'automation'
   // 多窗口 #16：sid 可选——任务卡「去执行窗口」精确定位到执行会话
@@ -43,6 +43,8 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
   onOpenPanel: (link: string) => void
   // 单条消息分享（2026-11-29）：透传 MessageBubble（公开链接，同会话分享架构）
   onShareMessage?: (msgId: string) => void
+  // 代码块粒度分享（2026-11-29）：只分享该代码块本身
+  onShareCodeBlock?: (msgId: string, fenceIndex: number) => void
 }) {
   const chatEndRef = useRef<HTMLDivElement>(null)
   const lastSidRef = useRef(currentSid)
@@ -207,7 +209,8 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
               onOpenPanel={onOpenPanel}
               onSwitchWindow={onSwitchWindow}
               ccActivity={ccActivity}
-              onShareMessage={onShareMessage} />
+              onShareMessage={onShareMessage}
+              onShareCodeBlock={onShareCodeBlock} />
             </Fragment>
             )
           })}

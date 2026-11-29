@@ -37,12 +37,24 @@ _SID_RE = re.compile(r"^[0-9a-zA-Z\-]{8,64}$")
 
 # 单条消息分享（2026-11-29）：确定性 ID + 内容/图片内嵌上限
 _MSG_ID_RE = re.compile(r"^[0-9A-Za-z\-]{1,64}$")
-_SVG_FENCE_RE = re.compile(r"```svg\s*\n(.*?)```", re.S | re.I)
+_SPECIAL_FENCE_RE = re.compile(r"```(html|mermaid|svg)\s*\n(.*?)```", re.S | re.I)
+# 通用围栏（代码块分享索引口径：全文第 index 个匹配，与前端 matchAll 计数一致）
+_FENCE_ANY_RE = re.compile(r"```([^\n]*)\n(.*?)```", re.S)
 _IMG_URL_RE = re.compile(r"^/api/v1/chat/image/([0-9a-fA-F\-]{36})/([^/]+)$")
 _MAX_SVG_BYTES = 512 * 1024        # 单个 SVG 内嵌上限
 _MAX_SVGS = 4                      # 单条消息内嵌 SVG 数量上限
+_MAX_HTML_BYTES = 512 * 1024       # 单个 HTML 块上限
+_MAX_HTMLS = 4                     # 单条消息 HTML 块数量上限
+_MAX_MMD_BYTES = 256 * 1024        # 单个 Mermaid 块上限
+_MAX_MMDS = 4                      # 单条消息 Mermaid 块数量上限
 _MAX_IMG_BYTES = 4 * 1024 * 1024   # 单图上限
 _MAX_IMG_TOTAL = 12 * 1024 * 1024  # 消息图片总量上限
+# Mermaid CDN（双源容错；10.9.1 = UMD 自包含，沙箱 srcdoc 内可用——
+# 12.x ESM 含动态 import，会按分享页 origin 解析而 404）
+_MMD_CDNS = [
+    "https://registry.npmmirror.com/mermaid/10.9.1/files/dist/mermaid.min.js",
+    "https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js",
+]
 
 
 def _shares_dir() -> str:
@@ -121,6 +133,9 @@ def _render_page(title: str, share_id: str, created_at: str, body_html: str,
              line-height:1.7; word-break:break-word; }}
   .bubble img.svg, .bubble img.img {{ max-width:100%; height:auto; display:block;
              margin:8px 0 0; border-radius:8px; }}
+  .bubble iframe.hblock, .bubble iframe.mmd {{ width:100%; height:420px; display:block;
+             margin:8px 0 0; border:1px solid #e2e8f0; border-radius:8px; background:#fff; }}
+  .user .bubble iframe.hblock, .user .bubble iframe.mmd {{ border-color:rgba(255,255,255,.35); }}
   /* markdown 元素（2026-11-29 与聊天气泡渲染对齐） */
   .bubble p {{ margin:4px 0; }}
   .bubble h1,.bubble h2,.bubble h3,.bubble h4 {{ margin:12px 0 6px; }}
@@ -289,24 +304,114 @@ def _md_html(text: str) -> str:
     return _MD.render(text).strip()
 
 
+def _wrap_fragment_doc(html_src: str) -> str:
+    """HTML 块包自包含文档壳（对齐前端 buildInlineHtmlSrcDoc 亮色口径）：
+    完整文档补 color-scheme meta（尊重文档自带配色）；片段套壳上色"""
+    if re.match(r"^\s*<!DOCTYPE html", html_src, re.I) or \
+            re.match(r"^\s*<html[\s>]", html_src, re.I):
+        return re.sub(r"(<head[^>]*>)", r"\1<meta name=\"color-scheme\" content=\"light dark\">",
+                      html_src, count=1, flags=re.I)
+    return ("<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+            "<style>body{font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;"
+            "margin:16px;line-height:1.7;color:#1f2937}"
+            "table{border-collapse:collapse}td,th{border:1px solid #d1d5db;padding:6px 10px}"
+            "a{color:#60a5fa}</style></head><body>"
+            + html_src + "</body></html>")
+
+
+def _html_block_html(src: str) -> str:
+    """```html 围栏 → 沙箱 iframe 直渲（2026-11-29 对齐聊天气泡口径）：srcDoc
+    自包含 + sandbox=allow-scripts——脚本可跑（图表可交互）但 opaque origin
+    碰不到分享页（不给 allow-same-origin）；公开页少弹窗面故不给 allow-popups"""
+    doc = _wrap_fragment_doc(src)
+    return ('<iframe class="hblock" sandbox="allow-scripts" '
+            f'srcdoc="{_html.escape(doc, quote=True)}" title="HTML 渲染" loading="lazy"></iframe>')
+
+
+# Mermaid 沙箱渲染模板：__PAYLOAD__ = JSON 转义后的图表代码（< 全部 < 化，
+# 无 </script 逃逸面）；__CDNS__ = 双源列表。双源容错 loader，渲染失败显示
+# 错误文字（失败可感知，不静默白块）。
+# 关键实测契约（Edge 真机验证，2026-11-29）：mermaid.render 会【自行移除】
+# 目标 #mm1 元素再把 svg 字符串交给调用方插入（失败时则保留原 div 并额外
+# 造出 #dmm1 包装 + id=mm1 的错误 svg）——所以 .then 里必须重建 #mm1 再
+# innerHTML，fail 里必须先清掉 dmm1/mm1 残留再展示错误文字
+_MMD_TPL = """<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;padding:14px;background:#fff}
+.mm-err{color:#b91c1c;font:12px/1.7 Consolas,Menlo,monospace;white-space:pre-wrap;word-break:break-all}
+#mm1{display:flex;justify-content:center}
+#mm1 svg{max-width:100%;height:auto}</style></head>
+<body><div id="mm1"></div>
+<script id="mmcode" type="application/json">__PAYLOAD__</script>
+<script>
+(function(){var cds=__CDNS__;
+var code=JSON.parse(document.getElementById('mmcode').textContent);
+function fail(msg){var a=document.getElementById('mm1'),b=document.getElementById('dmm1');
+if(a)a.remove();if(b)b.remove();
+var d=document.createElement('div');d.className='mm-err';
+d.textContent='图表渲染失败：'+String(msg).slice(0,500);
+document.body.appendChild(d)}
+function draw(){mermaid.render('mm1',code).then(function(r){
+var t=document.getElementById('mm1');
+if(!t){t=document.createElement('div');t.id='mm1';document.body.appendChild(t)}
+t.innerHTML=r.svg;
+var s=t.querySelector('svg');if(s)s.removeAttribute('id')}).catch(fail)}
+function load(i){if(i>=cds.length)return fail('CDN 加载失败');
+var s=document.createElement('script');s.src=cds[i];
+s.onload=function(){if(!window.mermaid)return load(i+1);
+try{mermaid.initialize({startOnLoad:false,theme:'default',securityLevel:'strict',
+fontFamily:'-apple-system, PingFang SC, Microsoft YaHei, sans-serif'});draw()}
+catch(e){fail(e)}};
+s.onerror=function(){load(i+1)};
+document.body.appendChild(s)}
+load(0)})();
+</script></body></html>"""
+
+
+def _mermaid_block_html(code: str) -> str:
+    """```mermaid 围栏 → 沙箱 iframe + CDN mermaid 渲染（2026-11-29 对齐聊天
+    气泡口径）。图表代码 JSON 内嵌（< 全 < 化防 script 上下文逃逸），
+    整个文档再按 srcdoc 属性转义"""
+    payload = json.dumps(code).replace("<", "\\u003c")
+    doc = (_MMD_TPL.replace("__PAYLOAD__", payload)
+           .replace("__CDNS__", json.dumps(_MMD_CDNS)))
+    return ('<iframe class="mmd" sandbox="allow-scripts" '
+            f'srcdoc="{_html.escape(doc, quote=True)}" title="Mermaid 图表" loading="lazy"></iframe>')
+
+
 def _content_html(content: str) -> str:
     """消息正文 → 分享页 HTML（2026-11-29 对齐聊天气泡渲染）：```svg 围栏内嵌
-    为 data URI 图片（img 上下文不执行脚本、不加载外部资源，无需服务端
-    sanitize）；其余段落走 GFM markdown 渲染（HTML 全量转义防注入）；
-    超限/超量 SVG 围栏按源码代码块展示"""
+    data URI 图片（img 上下文不执行脚本）；```html/```mermaid 围栏走沙箱
+    iframe 直渲（同聊天气泡口径）；其余段落 GFM markdown（HTML 全量转义）；
+    超限/超量特殊围栏按源码代码块展示"""
     text = _strip_meta(content or "")
     out = []
     last = 0
-    n_svg = 0
-    for m in _SVG_FENCE_RE.finditer(text):
+    n_svg = n_html = n_mmd = 0
+    for m in _SPECIAL_FENCE_RE.finditer(text):
         out.append(_md_html(text[last:m.start()]))
-        svg = m.group(1).strip()
-        if svg and n_svg < _MAX_SVGS and len(svg.encode("utf-8")) <= _MAX_SVG_BYTES:
-            b64 = base64.b64encode(svg.encode("utf-8")).decode("ascii")
-            out.append(f'<img class="svg" src="data:image/svg+xml;base64,{b64}" '
-                       f'alt="SVG 图形" loading="lazy"/>')
-            n_svg += 1
-        else:
+        lang = m.group(1).lower()
+        body = (m.group(2) or "").strip()
+        rendered = False
+        if body:
+            if lang == "svg":
+                if n_svg < _MAX_SVGS and len(body.encode("utf-8")) <= _MAX_SVG_BYTES:
+                    b64 = base64.b64encode(body.encode("utf-8")).decode("ascii")
+                    out.append(f'<img class="svg" src="data:image/svg+xml;base64,{b64}" '
+                               f'alt="SVG 图形" loading="lazy"/>')
+                    n_svg += 1
+                    rendered = True
+            elif lang == "html":
+                if n_html < _MAX_HTMLS and len(body.encode("utf-8")) <= _MAX_HTML_BYTES:
+                    out.append(_html_block_html(body))
+                    n_html += 1
+                    rendered = True
+            else:  # mermaid
+                if n_mmd < _MAX_MMDS and len(body.encode("utf-8")) <= _MAX_MMD_BYTES:
+                    out.append(_mermaid_block_html(body))
+                    n_mmd += 1
+                    rendered = True
+        if not rendered:
             out.append(_md_html(m.group(0)))
         last = m.end()
     out.append(_md_html(text[last:]))
@@ -394,6 +499,34 @@ def render_message_share_html(share_id: str, created_at: str, message: dict,
             f'<div class="bubble">{sender_html}{content}{images}</div></div>')
     return _render_page(_message_title(message), share_id, created_at, body,
                         description="小元AI 平台用户分享的消息内容")
+
+
+def _code_blocks(content: str):
+    """消息内代码块列表 [(lang, code), ...]——代码块粒度分享（2026-11-29 用户
+    拍板「代码块应该只分享代码」）。索引口径 = 通用围栏在全文中的第 index 个
+    匹配（含 ```svg/```html/```mermaid 等特殊围栏——它们占据索引但前端只对
+    普通代码块弹「分享代码」，与前端 matchAll 计数严格一致）"""
+    text = _strip_meta(content or "")
+    blocks = []
+    for m in _FENCE_ANY_RE.finditer(text):
+        blocks.append(((m.group(1) or "").strip() or "code", m.group(2)))
+    return blocks
+
+
+def _code_share_id(session_id: str, msg_id: str, index: int) -> str:
+    """代码块分享确定性 ID：b+32hex（命中 _SID_RE，公开 GET/自动展开零改动兼容）"""
+    digest = hashlib.sha256(f"{session_id}\0{msg_id}\0{index}".encode("utf-8")).hexdigest()[:32]
+    return f"b{digest}"
+
+
+def render_code_share_html(share_id: str, created_at: str, lang: str, code: str) -> str:
+    """渲染代码块分享 HTML（纯函数，测试可注入）。标题固定短标题「代码分享」；
+    正文=该代码块本身（语言标签头 + 转义 pre，与消息分享页代码块同款视觉）"""
+    body = (f'<div class="msg ai"><div class="bubble">'
+            f'<div class="codeblock"><div class="codehead"><span>{_html.escape(lang)}</span></div>'
+            f'<pre><code>{_html.escape(code)}</code></pre></div></div></div>')
+    return _render_page("代码分享", share_id, created_at, body,
+                        description="小元AI 平台用户分享的代码片段")
 
 
 @router.post("/chat/share/{session_id}")
@@ -503,6 +636,77 @@ async def unshare_message(session_id: str, msg_id: str, request: Request):
     path = _share_path(share_id)
     if not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="该消息未分享")
+    os.remove(path)
+    return {"ok": True}
+
+
+@router.post("/chat/share/message/{session_id}/{msg_id}/block/{index}")
+async def share_message_block(session_id: str, msg_id: str, index: str, request: Request):
+    """分享消息中的单个代码块（2026-11-29 用户拍板「代码块应该只分享代码」）：
+    标题固定「代码分享」，正文=该代码块本身。index = 通用围栏在消息全文中的
+    序号（前后端同口径计数，越界 404）"""
+    from api.v1.db_helpers import verify_session_owner
+    from api.v1.middleware import get_user_id
+    from db.session import AIChat, get_db
+    uid = get_user_id(request)
+    if not uid:
+        raise HTTPException(status_code=401, detail="未登录")
+    if not _SID_RE.match(session_id or ""):
+        raise HTTPException(status_code=400, detail="会话 ID 格式不正确")
+    if not _MSG_ID_RE.match(msg_id or ""):
+        raise HTTPException(status_code=400, detail="消息 ID 格式不正确")
+    if not (index or "").isdigit():
+        raise HTTPException(status_code=400, detail="代码块序号格式不正确")
+    db = get_db()
+    verify_session_owner(db, session_id, uid)
+    _, kind = _session_meta(db, session_id)
+    if kind != "chat":
+        raise HTTPException(status_code=400, detail="执行窗口会话暂不支持分享")
+    try:
+        with db.session() as sess:
+            rec = sess.query(AIChat).filter_by(session_id=session_id, msg_id=msg_id).first()
+            if rec is None:
+                raise HTTPException(status_code=404, detail="消息不存在")
+            content = rec.content or ""
+    except HTTPException:
+        raise
+    except Exception:
+        logger.warning("代码块分享读取失败: sid=%s msg=%s", session_id, msg_id, exc_info=True)
+        raise HTTPException(status_code=500, detail="消息读取失败，请稍后重试")
+    blocks = _code_blocks(content)
+    idx = int(index)
+    if idx >= len(blocks):
+        raise HTTPException(status_code=404, detail="代码块不存在")
+    lang, code = blocks[idx]
+    share_id = _code_share_id(session_id, msg_id, idx)
+    from yuanai_core.pure.beijing_time import beijing_now
+    created = beijing_now().strftime("%Y-%m-%d %H:%M")
+    _write_share(share_id, render_code_share_html(share_id, created, lang, code))
+    logger.info("代码块已分享: sid=%s msg=%s block=%s share=%s user=%s",
+                session_id, msg_id, idx, share_id, uid)
+    return {"ok": True, "url": f"/api/v1/share/{share_id}", "share_id": share_id}
+
+
+@router.delete("/chat/share/message/{session_id}/{msg_id}/block/{index}")
+async def unshare_message_block(session_id: str, msg_id: str, index: str, request: Request):
+    """取消代码块分享：确定性 ID 删文件即下线"""
+    from api.v1.db_helpers import verify_session_owner
+    from api.v1.middleware import get_user_id
+    from db.session import get_db
+    uid = get_user_id(request)
+    if not uid:
+        raise HTTPException(status_code=401, detail="未登录")
+    if not _SID_RE.match(session_id or ""):
+        raise HTTPException(status_code=400, detail="会话 ID 格式不正确")
+    if not _MSG_ID_RE.match(msg_id or ""):
+        raise HTTPException(status_code=400, detail="消息 ID 格式不正确")
+    if not (index or "").isdigit():
+        raise HTTPException(status_code=400, detail="代码块序号格式不正确")
+    verify_session_owner(get_db(), session_id, uid)
+    share_id = _code_share_id(session_id, msg_id, int(index))
+    path = _share_path(share_id)
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="该代码块未分享")
     os.remove(path)
     return {"ok": True}
 

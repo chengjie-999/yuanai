@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import type { ChatMessage, ToolCall } from '../../types'
 import ToolCallCard from '../ToolCallCard'
 import TerminalView, { isTerminalCall } from './TerminalView'
-import MarkdownContent from '../MarkdownContent'
+import MarkdownContent, { CodeBlock } from '../MarkdownContent'
 import { AGENT_CONFIG } from '../../config/agents'
 import { useTheme } from '../../contexts/ThemeContext'
 import { useIsMobile } from '../../hooks/useIsMobile'
@@ -494,7 +494,7 @@ function SvgBlock({ code, onShare }: { code: string; onShare?: () => void }) {
 // 跨挂载的已朗读 tick（模块级单例）：MessageBubble 卸载重挂后不重读
 const _lastReadTick: { current: number } = { current: 0 }
 
-const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLast, loading, liked, disliked, editing, user, setExpandedImage, onEditStart, onEditConfirm, onEditCancel, onFeedback, onReport, onRegenerate, onContinue, onFollowup, autoRead, autoReadTick, onOpenPanel, onSwitchWindow, ccActivity, variant, onShareMessage }: {
+const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLast, loading, liked, disliked, editing, user, setExpandedImage, onEditStart, onEditConfirm, onEditCancel, onFeedback, onReport, onRegenerate, onContinue, onFollowup, autoRead, autoReadTick, onOpenPanel, onSwitchWindow, ccActivity, variant, onShareMessage, onShareCodeBlock }: {
   msg: ChatMessage; index: number; isLast: boolean; loading: boolean
   liked?: boolean; disliked?: boolean; editing?: boolean
   user?: any; setExpandedImage: (v: string | null) => void
@@ -519,6 +519,9 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   // 单条消息分享（2026-11-29）：公开链接分享整条消息；无 msg_id 的旧消息
   // 不显示入口；执行窗口/委派卡不分享（后端 400 双保险）
   onShareMessage?: (msgId: string) => void
+  // 代码块粒度分享（2026-11-29 用户拍板「代码块应该只分享代码」）：index =
+  // 通用围栏在消息全文中的序号（前后端同口径计数），只分享该代码块本身
+  onShareCodeBlock?: (msgId: string, fenceIndex: number) => void
 }) {
   const isUser = msg.role === 'user'
   const sender = !isUser ? (msg.sender || 'orchestrator') : null
@@ -536,6 +539,10 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   // Mermaid/SVG 三块共用）；无 msg_id 旧消息/执行窗口/委派卡无入口
   const blockShare = onShareMessage && msg.msg_id && !isExec && !isDelegation
     ? () => onShareMessage!(msg.msg_id!)
+    : undefined
+  // 代码块分享入口：普通代码块长按菜单 + 块头分享图标（只分享该块代码）
+  const codeShare = onShareCodeBlock && msg.msg_id && !isExec && !isDelegation
+    ? (fenceIndex: number) => onShareCodeBlock!(msg.msg_id!, fenceIndex)
     : undefined
   // 摘要消息是落库产物（不在流中）——恒显示「已完成」；实时任务卡才有执行中
   const delegationRunning = isDelegation && !msg.windowKind && loading && isLast
@@ -1364,6 +1371,17 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
                   <MermaidBlock key={si} code={seg.value} onShare={blockShare} />
                 ) : seg.type === 'svg' ? (
                   <SvgBlock key={si} code={seg.value} onShare={blockShare} />
+                ) : seg.type === 'code' ? (
+                  // 代码块粒度分享（2026-11-29）：普通代码围栏独立成段——长按
+                  // 菜单「分享代码」只分享该块；块头分享图标同入口
+                  <BlockLongPress key={si} ariaLabel="代码块"
+                    menuItems={codeShare ? [{
+                      label: '分享代码', icon: <LinkIcon size={16} />,
+                      onClick: () => codeShare(seg.index! as number),
+                    }] : []}>
+                    <CodeBlock lang={seg.lang || 'code'} text={seg.text || ''}
+                      onShare={codeShare ? () => codeShare(seg.index! as number) : undefined} />
+                  </BlockLongPress>
                 ) : (
                   <MarkdownContent key={si} content={seg.value} onImageExpand={setExpandedImage} />
                 )

@@ -468,36 +468,56 @@ export function LoadingDots() {
 }
 
 /* 从回复正文中切分 HTML 渲染段（2026-10-26）：完整 HTML 文档或 ```html 围栏块
-   独立成段交给沙箱 iframe 渲染，其余仍走 Markdown。 */
+   独立成段交给沙箱 iframe 渲染，其余仍走 Markdown。
+   代码块粒度分享（2026-11-29）：普通代码围栏也独立成段（code），index = 通用
+   围栏在全文中的序号——与后端 _FENCE_ANY_RE 计数严格一致（特殊围栏同样占据
+   索引但归特殊块渲染，前端只对普通代码块弹「分享代码」） */
 export interface ContentSegment {
-  type: 'md' | 'html' | 'mermaid' | 'svg'
+  type: 'md' | 'html' | 'mermaid' | 'svg' | 'code'
   value: string
+  index?: number  // code 段：代码块分享的全局围栏序号
+  lang?: string   // code 段：语言标签
+  text?: string   // code 段：代码正文
 }
 
 const _HTML_DOC_RE = /<!DOCTYPE html[\s\S]*?<\/html>|<html[\s>][\s\S]*?<\/html>/gi
 const _FENCE_RE = /```(html|mermaid|svg)\s*\n([\s\S]*?)```/g
+const _FENCE_ANY_RE = /```([^\n]*)\n([\s\S]*?)```/g
 
 export function splitSpecialBlocks(content: string): ContentSegment[] {
   if (!content) return []
   const segments: ContentSegment[] = []
   let last = 0
-  // 围栏块与完整文档统一按位置合并处理：先收集所有匹配区间
-  const spans: { start: number; end: number; html: string; full: boolean; lang?: string }[] = []
+  // 围栏块/代码块/完整文档统一按位置合并处理：先收集所有匹配区间
+  const spans: { start: number; end: number; html: string; full: boolean; lang?: string;
+                 prio: number; index?: number; text?: string }[] = []
   for (const m of content.matchAll(_HTML_DOC_RE)) {
     const i = m.index ?? 0
-    spans.push({ start: i, end: i + m[0].length, html: m[0], full: true })
+    spans.push({ start: i, end: i + m[0].length, html: m[0], full: true, prio: 1 })
   }
   for (const m of content.matchAll(_FENCE_RE)) {
     const i = m.index ?? 0
     const lang = m[1].toLowerCase()
-    spans.push({ start: i, end: i + m[0].length, html: m[2], full: false, lang })
+    spans.push({ start: i, end: i + m[0].length, html: m[2], full: false, lang, prio: 1 })
+  }
+  let fenceIdx = 0
+  for (const m of content.matchAll(_FENCE_ANY_RE)) {
+    const i = m.index ?? 0
+    spans.push({ start: i, end: i + m[0].length, html: m[0], full: false, prio: 2,
+                 index: fenceIdx++, lang: (m[1] || '').trim() || 'code', text: m[2] })
   }
   if (!spans.length) return [{ type: 'md', value: content }]
-  spans.sort((a, b) => a.start - b.start)
+  // 稳定排序 + 优先级：同起点特殊块（prio 1）先于代码块（prio 2）——
+  // ```html 等围栏按聊天既有口径归特殊块渲染，代码块不被吞
+  spans.sort((a, b) => a.start - b.start || a.prio - b.prio)
   for (const s of spans) {
     if (s.start < last) continue  // 重叠区间跳过（围栏在文档内的情形）
     if (s.start > last) segments.push({ type: 'md', value: content.slice(last, s.start) })
-    segments.push({ type: (s.lang === 'mermaid' || s.lang === 'svg') ? s.lang : 'html', value: s.html })
+    if (s.prio === 2) {
+      segments.push({ type: 'code', value: s.html, index: s.index, lang: s.lang, text: s.text })
+    } else {
+      segments.push({ type: (s.lang === 'mermaid' || s.lang === 'svg') ? s.lang : 'html', value: s.html })
+    }
     last = s.end
   }
   if (last < content.length) segments.push({ type: 'md', value: content.slice(last) })

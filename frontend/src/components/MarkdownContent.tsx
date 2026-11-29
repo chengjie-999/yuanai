@@ -2,7 +2,7 @@ import React, { useState, useEffect, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { getToken } from '../api'
-import { CopyIcon, CheckIcon, DownloadIcon, ChevronDownIcon, ChevronUpIcon, BarChartIcon } from './icons'
+import { CopyIcon, CheckIcon, DownloadIcon, ChevronDownIcon, ChevronUpIcon, BarChartIcon, LinkIcon } from './icons'
 
 /* 递归提取代码块文本（react-markdown 的 children 可能是 string/数组/元素） */
 function codeText(children: ReactNode): string {
@@ -54,7 +54,9 @@ function TaskItem({ initial, children }: { initial: boolean; children: ReactNode
   )
 }
 
-function CodeBlock({ lang, text }: { lang: string; text: string }) {
+/* 代码块（导出供 MessageBubble 代码段直渲复用——代码块粒度分享 2026-11-29，
+   onShare=分享代码入口，仅该块本身而非整条消息） */
+export function CodeBlock({ lang, text, onShare }: { lang: string; text: string; onShare?: () => void }) {
   const [copied, setCopied] = useState(false)
   const [folded, setFolded] = useState(true)
   const [showChart, setShowChart] = useState(false)
@@ -109,6 +111,14 @@ function CodeBlock({ lang, text }: { lang: string; text: string }) {
                      display: 'flex', lineHeight: 1, transition: 'color 0.15s' }}>
             {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
           </button>
+          {onShare && (
+            <button className="yuan-tip" data-tip="分享代码" aria-label="分享代码"
+              onClick={onShare}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4,
+                       color: 'var(--text-muted)', display: 'flex', lineHeight: 1 }}>
+              <LinkIcon size={13} />
+            </button>
+          )}
         </span>
       </div>
       <pre style={{

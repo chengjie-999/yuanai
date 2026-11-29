@@ -9,8 +9,8 @@ import sys
 
 import pytest
 
-from api.v1.chat.share import (_msg_share_id, render_message_share_html,
-                               render_share_html)
+from api.v1.chat.share import (_msg_share_id, _code_share_id,
+                               render_message_share_html, render_share_html)
 from db.session import get_db
 
 
@@ -151,6 +151,71 @@ def test_message_title_short_role_based_not_excerpt():
     assert "用户的消息" in html2.split("</h1>")[0]
 
 
+def test_message_render_html_fence_sandbox_iframe():
+    """2026-11-29：```html 围栏同聊天气泡沙箱 iframe 直渲（allow-scripts、
+    不给 allow-same-origin）；srcdoc 属性全量转义防逃逸"""
+    html = render_message_share_html("m1", "2026-11-29 12:00", {
+        "role": "assistant",
+        "content": '```html\n<div onclick="alert(1)">图表</div>\n```',
+    }, "sid")
+    assert '<iframe class="hblock" sandbox="allow-scripts" ' in html
+    assert '&lt;div onclick=&quot;' in html      # srcdoc 属性转义（html.escape quote）
+    assert 'allow-same-origin' not in html       # opaque origin 安全边界
+
+
+def test_message_render_mermaid_fence_sandbox():
+    """2026-11-29：```mermaid 围栏走沙箱 iframe + 双 CDN 容错 loader；
+    图表代码 JSON 内嵌（< 全 < 化，无 </script 逃逸面）"""
+    code = 'graph TD\n  A["</script>"] --> B'
+    html = render_message_share_html("m1", "2026-11-29 12:00", {
+        "role": "assistant", "content": f"```mermaid\n{code}\n```"}, "sid")
+    assert '<iframe class="mmd" sandbox="allow-scripts" ' in html
+    assert "registry.npmmirror.com/mermaid/10.9.1" in html
+    assert "cdn.jsdelivr.net/npm/mermaid@10.9.1" in html
+    assert "securityLevel:&#x27;strict&#x27;" in html   # srcdoc 属性转义（引号 → &#x27;）
+    assert "\\u003c/script" in html                # < 全 < 化
+    assert "</script>" not in html                 # 全页无裸 script 闭合（srcdoc 已转义）
+
+
+def test_message_render_html_over_limit_falls_back_to_source(monkeypatch):
+    """超限 HTML 块回退源码代码块（不进沙箱 iframe）"""
+    import api.v1.chat.share as sh
+    monkeypatch.setattr(sh, "_MAX_HTML_BYTES", 32)
+    html = render_message_share_html("m1", "2026-11-29 12:00", {
+        "role": "assistant",
+        "content": "```html\n<div>这是一段超出上限的 HTML 内容</div>\n```"}, "sid")
+    assert 'class="hblock"' not in html
+    assert "codehead" in html
+    assert "&lt;div&gt;" in html
+
+
+def test_code_blocks_index_counts_all_fences():
+    """代码块索引口径：通用围栏在全文中的序号（特殊围栏同样占据索引，
+    与前端 matchAll 计数严格一致）"""
+    from api.v1.chat.share import _code_blocks
+    content = ("```html\n<div>a</div>\n```\n中间文字\n```python\nprint(1)\n```\n"
+               "```svg\n<svg/>\n```")
+    blocks = _code_blocks(content)
+    assert [lang for lang, _ in blocks] == ["html", "python", "svg"]
+    assert blocks[1][1].strip() == "print(1)"
+    # META 前缀无围栏，剥不剥序列一致（闭栏换行保留，与前端 matchAll 同口径）
+    assert _code_blocks("\x00META\x00{}\x00```py\nx\n```") == [("py", "x\n")]
+
+
+def test_code_share_render():
+    """代码块分享页：短标题「代码分享」+ 只含该块代码（转义）+ 品牌回链"""
+    from api.v1.chat.share import render_code_share_html
+    html = render_code_share_html("babc123", "2026-11-29 12:00",
+                                  "python", "print('<x>')\nprint('hi')")
+    assert "代码分享" in html.split("</h1>")[0]
+    assert "codehead" in html
+    assert "&lt;x&gt;" in html
+    assert "print(" in html
+    assert '<a href="/">小元AI 平台</a>' in html
+    assert "AI 生成" in html and "举报入口" in html
+    assert "canonical" in html
+
+
 def test_brand_links_in_both_templates():
     session_html = render_share_html("s1", "标题", "2026-11-06 12:00",
                                      [{"role": "user", "content": "你好"}])
@@ -233,6 +298,67 @@ def test_message_share_empty_content_400(client, db, user_session, shares_dir):
         with db.session() as sess:
             from db.session import AIChat
             sess.query(AIChat).filter_by(session_id=sid, msg_id="msg-empty-0003").delete()
+            sess.commit()
+
+
+# ---------------- 代码块粒度分享 ----------------
+
+def test_code_share_roundtrip(client, db, user_session, shares_dir):
+    """2026-11-29：代码块分享只含该块代码——确定性 ID 幂等/公开 GET/撤销下线"""
+    h = {"Authorization": f"Bearer {user_session['token']}"}
+    sid = user_session["sid"]
+    db.add_chat(sid, "assistant",
+                "第一步\n```python\nprint(1)\n```\n第二步\n```python\nprint(2)\n```",
+                msg_id="msg-code-0004")
+    try:
+        r = client.post(f"/api/v1/chat/share/message/{sid}/msg-code-0004/block/1", headers=h)
+        assert r.status_code == 200, r.text
+        url = r.json()["url"]
+        assert url == f"/api/v1/share/{_code_share_id(sid, 'msg-code-0004', 1)}"
+        pub = client.get(url)
+        assert pub.status_code == 200
+        body = pub.text
+        assert "代码分享" in body
+        assert "print(2)" in body
+        assert "print(1)" not in body          # 只分享该代码块，不含消息其余内容
+        assert "AI 生成" in body and "举报入口" in body
+        assert '<a href="/">小元AI 平台</a>' in body
+        # 幂等：同块再次分享 → 同一链接
+        r2 = client.post(f"/api/v1/chat/share/message/{sid}/msg-code-0004/block/1", headers=h)
+        assert r2.status_code == 200
+        assert r2.json()["url"] == url
+        # 撤销 → 下线
+        d = client.delete(f"/api/v1/chat/share/message/{sid}/msg-code-0004/block/1", headers=h)
+        assert d.status_code == 200
+        assert client.get(url).status_code == 404
+    finally:
+        with db.session() as sess:
+            from db.session import AIChat
+            sess.query(AIChat).filter_by(session_id=sid, msg_id="msg-code-0004").delete()
+            sess.commit()
+
+
+def test_code_share_bad_index(client, db, user_session, shares_dir):
+    h = {"Authorization": f"Bearer {user_session['token']}"}
+    sid = user_session["sid"]
+    db.add_chat(sid, "assistant", "```python\nprint(1)\n```", msg_id="msg-code-0005")
+    try:
+        # 索引越界 → 404
+        assert client.post(f"/api/v1/chat/share/message/{sid}/msg-code-0005/block/3",
+                           headers=h).status_code == 404
+        # 非数字索引 → 400
+        assert client.post(f"/api/v1/chat/share/message/{sid}/msg-code-0005/block/abc",
+                           headers=h).status_code == 400
+        # 消息不存在 → 404
+        assert client.post(f"/api/v1/chat/share/message/{sid}/no-such-msg/block/0",
+                           headers=h).status_code == 404
+        # 未登录 → 401
+        assert client.post(f"/api/v1/chat/share/message/{sid}/msg-code-0005/block/0"
+                           ).status_code == 401
+    finally:
+        with db.session() as sess:
+            from db.session import AIChat
+            sess.query(AIChat).filter_by(session_id=sid, msg_id="msg-code-0005").delete()
             sess.commit()
 
 

@@ -511,6 +511,16 @@ export async function unshareMessage(session_id: string, msg_id: string) {
   return res.json()
 }
 
+// 代码块粒度分享（2026-11-29 用户拍板「代码块应该只分享代码」）：分享消息中
+// 第 index 个代码块（前后端同口径围栏计数）；确定性 ID（b+sha256）幂等
+export async function shareCodeBlock(session_id: string, msg_id: string, index: number): Promise<{ url: string }> {
+  const res = await fetch(`${API_BASE}/chat/share/message/${session_id}/${encodeURIComponent(msg_id)}/block/${index}`, {
+    method: 'POST', headers: { ...authHeaders() },
+  })
+  if (!res.ok) throw new Error(await _errorDetail(res))
+  return res.json()
+}
+
 // ---- Sessions ----
 // 多窗口 P1（2026-11-13）：agentKind 打标（chat/claude/automation）——
 // 执行窗口会话由后端按 kind 隔离（过滤/记忆折叠/分享收口）

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
-import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, API_BASE, getToken, authHeaders, shareSession, shareMessage, fetchUserPrefs, putUserPrefs } from '../api'
+import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, API_BASE, getToken, authHeaders, shareSession, shareMessage, shareCodeBlock, fetchUserPrefs, putUserPrefs } from '../api'
 import type { ChatMessage } from '../types'
 import { senderFromTool, AGENT_CONFIG, WINDOW_AGENTS } from '../config/agents'
 import { encodeMsg, newMsgId, buildHistoryWithToolContext, copyText } from './chat/helpers'
@@ -787,6 +787,22 @@ ${full}
 ${full}
 
 任何访客均可查看该条消息（含 AI 生成标识）。`)
+    } catch (e: any) {
+      window.alert(e.message || '分享失败，请重试')
+    }
+  }
+
+  // 代码块粒度分享（2026-11-29 用户拍板「代码块应该只分享代码」）：
+  // 分享页只含该代码块本身，标题「代码分享」
+  const handleShareCodeBlock = async (msgId: string, fenceIndex: number) => {
+    try {
+      const { url } = await shareCodeBlock(currentSid, msgId, fenceIndex)
+      const full = window.location.origin + url
+      void copyText(full)
+      window.alert(`代码分享链接已生成并复制：
+${full}
+
+任何访客均可查看该代码块（含 AI 生成标识）。`)
     } catch (e: any) {
       window.alert(e.message || '分享失败，请重试')
     }
@@ -1804,6 +1820,7 @@ ${full}
             onOpenPanel={handleOpenPanel}
             onSwitchWindow={handleSwitchKind}
             onShareMessage={handleShareMessage}
+            onShareCodeBlock={handleShareCodeBlock}
           />
       </>
         )}

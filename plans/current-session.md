@@ -4,12 +4,23 @@
 
 ## 当前任务
 
-**生产修复批次全部落地（2026-11-28 晚）**：白屏/放量判定/www 域名/exe 证书
-四修全部部署+冒烟 7/7 绿；等用户重启 exe Agent 验证工作模式聊天，然后走
-管理员验收 18 项 → 放量。
+**分享页气泡对齐聊天气泡渲染批次收尾（2026-11-29）**：HTML/Mermaid 块沙箱
+iframe 直渲 + 代码块粒度分享全部落地（浏览器冒烟绿），待全量测试+前端
+build 后提交；生产修复批次（2026-11-28 晚白屏/放量判定/www/exe 证书）仍
+等用户重启 exe Agent 验证后走管理员验收 18 项 → 放量。
 
 ## 最近改动
 
+- **分享页 Mermaid/HTML 块沙箱直渲 + 代码块粒度分享**（2026-11-29）：
+  ```html 围栏沙箱 iframe 直渲（自包含套壳 + sandbox=allow-scripts）；
+  ```mermaid 围栏 srcdoc 内双 CDN 容错加载 mermaid 10.9.1 渲染图表——
+  真浏览器（Edge）调试定位关键契约：**mermaid.render 会自行移除目标元素
+  再把 svg 交回调用方**（初版 loader 直取 getElementById 空指针，div「凭空
+  消失」即此因非解析器 bug）——.then 重建容器 + 剥 svg 重复 id，失败先清
+  dmm1/错误 svg 残留再显示「图表渲染失败」文字；代码块分享 POST/DELETE
+  /chat/share/message/{sid}/{msg_id}/block/{index}（确定性 ID b+sha256，
+  只分享该代码块；前后端同一围栏索引口径）；冒烟 scripts/smoke_browser_
+  share.py + scripts/smoke_block_share.py 全绿
 - **分享页气泡对齐聊天气泡渲染**（2026-11-29 批次 commit4）：正文 GFM
   markdown（markdown-it-py 表格/删除线/任务清单/自动链接，HTML 全量转义，
   自定义 fence 语言标签头代码块）+ 消息分享标题改说话人短标题（「用户的
@@ -50,10 +61,11 @@
 ## 下一步
 
 - **手机长按菜单升级批次（4 commit：a211d84/5c7a46a/8375378 + 分享页
-  渲染对齐修复）已落地待部署**：后端 1118 全量 + 24 分享用例全绿、前端
-  build 绿（末次修复纯后端）；无迁移无 Agent 改动。用户本地手机 Chrome
-  按 docs/acceptance-checklist.md J1-J12 自测 → 没问题再推拉建 → 部署后
-  重新分享任一会话验证品牌回链 + 生产冒烟
+  渲染对齐修复 + HTML/Mermaid 块直渲与代码块分享，待最后 commit）**：
+  后端 1134 全量 + 31 分享用例全绿、前端 build 绿、真浏览器冒烟绿；
+  无迁移无 Agent 改动。用户本地手机 Chrome 按 docs/acceptance-checklist.md
+  J1-J13 自测（J7 已改为图表/HTML 块渲染口径，J13 新增代码块分享）→
+  没问题再推拉建 → 部署后重新分享任一会话验证品牌回链 + 生产冒烟
 - **用户重启 exe Agent（关两个开一个）→ 验证工作模式聊天恢复**
 - 管理员验收：cjyuanai.cn（www 已 301）管理员登录自动带 xy_fe=next cookie
   看 next 版，对照后台「验收规范」页 18 项清单逐项过 → 后台「版本发布」

@@ -10,6 +10,10 @@
 
 ## 最近改动
 
+- **单条消息分享后端**（2026-11-29 手机长按菜单升级批次）：share.py 抽公共
+  页面壳 + 品牌两处回链 `<a href="/">` + POST/DELETE /chat/share/message/
+  {session_id}/{msg_id}（确定性 ID m+sha256[:32]，幂等免索引）+ 渲染 ```svg
+  围栏/图片 base64 内嵌（img 上下文不执行脚本）+ 22 用例全绿
 - **生产白屏事故修复**（T28 跨容器文件操作 bug）：文件操作收口前端容器
   （入口脚本 sync/init/ops 通道 + html_data 共享卷 + release.py ops 轮询）
   + predeploy_check [5/5] 结构校验

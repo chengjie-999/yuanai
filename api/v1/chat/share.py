@@ -12,10 +12,14 @@
 - C7：页脚举报入口（平台邮箱 mailto，附会话 id 便于处置）
 - HTML 转义（消息内容来自用户/模型，防注入）；无 JS 零依赖自包含
 """
+import base64
+import hashlib
 import html as _html
+import json
 import logging
 import os
 import re
+import uuid
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
@@ -28,6 +32,15 @@ router = APIRouter(prefix="/api/v1", tags=["share"])
 
 _SHARES_DIR = os.path.join(root_path(), "data", "shares")
 _SID_RE = re.compile(r"^[0-9a-zA-Z\-]{8,64}$")
+
+# 单条消息分享（2026-11-29）：确定性 ID + 内容/图片内嵌上限
+_MSG_ID_RE = re.compile(r"^[0-9A-Za-z\-]{1,64}$")
+_SVG_FENCE_RE = re.compile(r"```svg\s*\n(.*?)```", re.S | re.I)
+_IMG_URL_RE = re.compile(r"^/api/v1/chat/image/([0-9a-fA-F\-]{36})/([^/]+)$")
+_MAX_SVG_BYTES = 512 * 1024        # 单个 SVG 内嵌上限
+_MAX_SVGS = 4                      # 单条消息内嵌 SVG 数量上限
+_MAX_IMG_BYTES = 4 * 1024 * 1024   # 单图上限
+_MAX_IMG_TOTAL = 12 * 1024 * 1024  # 消息图片总量上限
 
 
 def _shares_dir() -> str:
@@ -73,8 +86,70 @@ def _sender_of(m: dict) -> str:
     return sender
 
 
+def _render_page(title: str, share_id: str, created_at: str, body_html: str,
+                 description: str = "小元AI 平台用户分享的对话内容") -> str:
+    """公共页面壳（会话分享与单条消息分享共用；内联样式自包含，无 JS）。
+    品牌文字两处均为回链（2026-11-29 用户要求：点击回项目首页）。"""
+    title_esc = _html.escape(title or "小元AI 对话分享")
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title_esc} - 小元AI</title>
+<meta name="description" content="{_html.escape(description)}">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="/api/v1/share/{_html.escape(share_id)}">
+<meta property="og:title" content="{title_esc}">
+<meta property="og:type" content="article">
+<meta property="og:description" content="小元AI 对话分享">
+<style>
+  body {{ font-family: 'PingFang SC','Microsoft YaHei',sans-serif; background:#f1f5f9;
+         margin:0; padding:24px 12px; color:#0f172a; }}
+  .wrap {{ max-width:720px; margin:0 auto; }}
+  header {{ background:#fff; border-radius:12px; padding:20px 24px; margin-bottom:16px;
+            border:1px solid #e2e8f0; }}
+  h1 {{ font-size:20px; margin:0 0 6px; }}
+  .meta {{ font-size:12px; color:#64748b; }}
+  .meta a {{ color:#2563eb; text-decoration:none; }}
+  .msg {{ display:flex; margin-bottom:10px; }}
+  .msg.user {{ justify-content:flex-end; }}
+  .msg.ai {{ justify-content:flex-start; }}
+  .bubble {{ max-width:85%; padding:10px 14px; border-radius:10px; font-size:14px;
+             line-height:1.7; word-break:break-word; }}
+  .bubble img.svg, .bubble img.img {{ max-width:100%; height:auto; display:block;
+             margin:8px 0 0; border-radius:8px; }}
+  .sender {{ font-size:11px; font-weight:600; margin-bottom:4px; }}
+  .user .bubble {{ background:#2563eb; color:#fff; border-bottom-right-radius:3px; }}
+  .ai .bubble {{ background:#fff; border:1px solid #e2e8f0; border-bottom-left-radius:3px; }}
+  .empty {{ text-align:center; color:#64748b; }}
+  footer {{ margin-top:24px; padding:16px 24px; background:#fff; border-radius:12px;
+            border:1px solid #e2e8f0; font-size:12px; color:#64748b; line-height:1.9; }}
+  footer a {{ color:#2563eb; }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>{title_esc}</h1>
+    <div class="meta">分享于 {_html.escape(created_at)} · <a href="/">小元AI 平台</a></div>
+  </header>
+  {body_html}
+  <footer>
+    <div>本页面内容由 <b>AI 生成</b>，可能存在不准确之处，仅供参考。</div>
+    <div>如内容涉嫌违规或侵权，请通过
+      <a href="mailto:chengjie2017020@163.com?subject=%E4%B8%BE%E6%8A%A5%E5%88%86%E4%BA%AB%E5%86%85%E5%AE%B9%20{_html.escape(share_id)}">举报入口</a>
+      联系我们处理（附上本页链接）。</div>
+    <div>—— <a href="/">小元AI</a></div>
+  </footer>
+</div>
+</body>
+</html>
+"""
+
+
 def _render_html(title: str, session_id: str, created_at: str, messages: list) -> str:
-    """服务端静态 HTML（内联样式自包含；无 JS）"""
+    """会话分享：整段对话 rows 组装后套公共页面壳"""
     rows = []
     for m in messages:
         role = m.get("role", "user")
@@ -94,64 +169,149 @@ def _render_html(title: str, session_id: str, created_at: str, messages: list) -
             f'<div class="bubble">{sender_html}{content}</div></div>'
         )
     body = "\n".join(rows) if rows else '<p class="empty">该会话暂无内容</p>'
-    title_esc = _html.escape(title or "小元AI 对话分享")
-    return f"""<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title_esc} - 小元AI</title>
-<meta name="description" content="小元AI 平台用户分享的对话内容">
-<meta name="robots" content="index, follow">
-<link rel="canonical" href="/api/v1/share/{session_id}">
-<meta property="og:title" content="{title_esc}">
-<meta property="og:type" content="article">
-<meta property="og:description" content="小元AI 对话分享">
-<style>
-  body {{ font-family: 'PingFang SC','Microsoft YaHei',sans-serif; background:#f1f5f9;
-         margin:0; padding:24px 12px; color:#0f172a; }}
-  .wrap {{ max-width:720px; margin:0 auto; }}
-  header {{ background:#fff; border-radius:12px; padding:20px 24px; margin-bottom:16px;
-            border:1px solid #e2e8f0; }}
-  h1 {{ font-size:20px; margin:0 0 6px; }}
-  .meta {{ font-size:12px; color:#64748b; }}
-  .msg {{ display:flex; margin-bottom:10px; }}
-  .msg.user {{ justify-content:flex-end; }}
-  .msg.ai {{ justify-content:flex-start; }}
-  .bubble {{ max-width:85%; padding:10px 14px; border-radius:10px; font-size:14px;
-             line-height:1.7; word-break:break-word; }}
-  .sender {{ font-size:11px; font-weight:600; margin-bottom:4px; }}
-  .user .bubble {{ background:#2563eb; color:#fff; border-bottom-right-radius:3px; }}
-  .ai .bubble {{ background:#fff; border:1px solid #e2e8f0; border-bottom-left-radius:3px; }}
-  .empty {{ text-align:center; color:#64748b; }}
-  footer {{ margin-top:24px; padding:16px 24px; background:#fff; border-radius:12px;
-            border:1px solid #e2e8f0; font-size:12px; color:#64748b; line-height:1.9; }}
-  footer a {{ color:#2563eb; }}
-</style>
-</head>
-<body>
-<div class="wrap">
-  <header>
-    <h1>{title_esc}</h1>
-    <div class="meta">分享于 {_html.escape(created_at)} · 小元AI 平台</div>
-  </header>
-  {body}
-  <footer>
-    <div>本页面内容由 <b>AI 生成</b>，可能存在不准确之处，仅供参考。</div>
-    <div>如内容涉嫌违规或侵权，请通过
-      <a href="mailto:chengjie2017020@163.com?subject=%E4%B8%BE%E6%8A%A5%E5%88%86%E4%BA%AB%E5%86%85%E5%AE%B9%20{_html.escape(session_id)}">举报入口</a>
-      联系我们处理（附上本页链接）。</div>
-    <div>—— 小元AI</div>
-  </footer>
-</div>
-</body>
-</html>
-"""
+    return _render_page(title, session_id, created_at, body)
 
 
 def render_share_html(session_id: str, title: str, created_at: str, messages: list) -> str:
     """渲染分享 HTML（纯函数，测试可注入）"""
     return _render_html(title, session_id, created_at, messages)
+
+
+def _session_meta(db, session_id: str) -> tuple:
+    """(title, kind)——会话标题与窗口类型；异常兜底 ('', 'chat')"""
+    from db.session import ChatSession
+    try:
+        with db.session() as sess:
+            row = sess.query(ChatSession).filter_by(session_id=session_id).first()
+            if row:
+                return row.title or "", row.agent_kind or "chat"
+    except Exception:
+        pass
+    return "", "chat"
+
+
+def _chat_images_dir() -> str:
+    """聊天图片目录（独立函数便于测试 monkeypatch）"""
+    return os.path.join(root_path(), "data", "chat_images")
+
+
+def _msg_share_id(session_id: str, msg_id: str) -> str:
+    """确定性分享 ID：同一条消息永远同一公开链接（幂等、免索引、可撤销）；
+    m+32hex 命中 _SID_RE，公开 GET 与聊天自动展开零改动兼容"""
+    digest = hashlib.sha256(f"{session_id}\0{msg_id}".encode("utf-8")).hexdigest()[:32]
+    return f"m{digest}"
+
+
+def _write_share(share_id: str, html: str) -> None:
+    """原子落盘（临时文件加随机后缀防并发撞名；os.replace 覆盖式幂等）"""
+    os.makedirs(_shares_dir(), exist_ok=True)
+    tmp = _share_path(share_id) + f".{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(html)
+    os.replace(tmp, _share_path(share_id))
+
+
+def _content_html(content: str) -> str:
+    """消息正文 → 分享页 HTML：```svg 围栏内嵌为 data URI 图片（img 上下文
+    不执行脚本、不加载外部资源，无需服务端 sanitize），其余文本全量转义"""
+    text = _strip_meta(content or "")
+    out = []
+    last = 0
+    n_svg = 0
+    for m in _SVG_FENCE_RE.finditer(text):
+        seg = text[last:m.start()]
+        if seg.strip():
+            out.append(_html.escape(seg).replace("\n", "<br/>"))
+        svg = m.group(1).strip()
+        if svg and n_svg < _MAX_SVGS and len(svg.encode("utf-8")) <= _MAX_SVG_BYTES:
+            b64 = base64.b64encode(svg.encode("utf-8")).decode("ascii")
+            out.append(f'<img class="svg" src="data:image/svg+xml;base64,{b64}" '
+                       f'alt="SVG 图形" loading="lazy"/>')
+            n_svg += 1
+        else:
+            out.append(_html.escape(svg).replace("\n", "<br/>"))
+        last = m.end()
+    seg = text[last:]
+    if seg.strip():
+        out.append(_html.escape(seg).replace("\n", "<br/>"))
+    return "".join(out)
+
+
+def _images_html(images, session_id: str) -> str:
+    """消息图片 → 分享页 HTML：只读本会话 data/chat_images 文件转 base64 内嵌
+    （聊天图片端点非公开白名单，不能直接引用 URL）；已有 data URL 直接复用。
+    realpath 前缀校验防软链逃逸 + 单图/总量上限，失败静默跳过"""
+    try:
+        items = json.loads(images) if isinstance(images, str) else images
+    except Exception:
+        return ""
+    if not isinstance(items, list):
+        return ""
+    out = []
+    total = 0
+    for it in items:
+        if not isinstance(it, str) or not it:
+            continue
+        if it.startswith("data:image/"):
+            header, _, b64 = it.partition(",")
+            if re.fullmatch(r"data:image/(png|jpeg|gif|webp);base64", header) \
+                    and len(b64) <= _MAX_IMG_BYTES * 4 // 3 + 8:
+                total += len(b64) * 3 // 4
+                if total <= _MAX_IMG_TOTAL:
+                    out.append(f'<img class="img" src="{_html.escape(it)}" '
+                               f'alt="消息图片" loading="lazy"/>')
+            continue
+        m = _IMG_URL_RE.match(it)
+        if not m or m.group(1) != session_id:
+            continue
+        fname = m.group(2)
+        if fname.startswith("."):
+            continue
+        fpath = os.path.join(_chat_images_dir(), m.group(1), fname)
+        try:
+            real = os.path.realpath(fpath)
+            root_real = os.path.realpath(_chat_images_dir())
+            if real != root_real and not real.startswith(root_real + os.sep):
+                continue
+            if not os.path.isfile(real):
+                continue
+            size = os.path.getsize(real)
+            if size > _MAX_IMG_BYTES or total + size > _MAX_IMG_TOTAL:
+                continue
+            total += size
+            with open(real, "rb") as f:
+                b64 = base64.b64encode(f.read()).decode("ascii")
+        except Exception:
+            continue
+        ext = fname.rsplit(".", 1)[-1].lower()
+        mime = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+                "gif": "image/gif", "webp": "image/webp"}.get(ext, "image/png")
+        out.append(f'<img class="img" src="data:{mime};base64,{b64}" '
+                   f'alt="消息图片" loading="lazy"/>')
+    return "".join(out)
+
+
+def render_message_share_html(share_id: str, created_at: str, message: dict,
+                              session_id: str) -> str:
+    """渲染单条消息分享 HTML（纯函数，测试可注入）。标题取正文摘录
+    （剥 META 与代码围栏），纯图片消息兜底「图片消息」"""
+    content = _content_html(message.get("content", ""))
+    images = _images_html(message.get("images") or "", session_id)
+    is_user = (message.get("role") == "user")
+    sender_html = ""
+    if not is_user:
+        sender = _sender_of(message)
+        if sender in _SENDER_META:
+            label, color = _SENDER_META[sender]
+            sender_html = f'<div class="sender" style="color:{color}">{_html.escape(label)}</div>'
+    body = (f'<div class="msg {"user" if is_user else "ai"}">'
+            f'<div class="bubble">{sender_html}{content}{images}</div></div>')
+    excerpt = re.sub(r"\s+", " ", _SVG_FENCE_RE.sub("", _strip_meta(message.get("content") or ""))).strip()
+    if not excerpt and images:
+        excerpt = "图片消息"
+    title = (excerpt or "消息分享")[:60]
+    return _render_page(title, share_id, created_at, body,
+                        description="小元AI 平台用户分享的消息内容")
 
 
 @router.post("/chat/share/{session_id}")
@@ -170,29 +330,14 @@ async def share_session(session_id: str, request: Request):
     msgs = db.get_chats(session_id)
     if not msgs:
         raise HTTPException(status_code=400, detail="会话暂无内容，无法分享")
-    title = ""
-    kind = "chat"
-    try:
-        from db.session import ChatSession
-        with db.session() as sess:
-            row = sess.query(ChatSession).filter_by(session_id=session_id).first()
-            if row:
-                title = row.title or ""
-                kind = row.agent_kind or "chat"
-    except Exception:
-        pass
+    title, kind = _session_meta(db, session_id)
     # 多窗口 P0（2026-11-13，决策点 D4）：执行窗口是执行日志（终端输出/文件
     # 操作过程），分享价值低且合规面窄——仅对话窗口会话可分享
     if kind != "chat":
         raise HTTPException(status_code=400, detail="执行窗口会话暂不支持分享")
     from yuanai_core.pure.beijing_time import beijing_now
     created = beijing_now().strftime("%Y-%m-%d %H:%M")
-    html = render_share_html(session_id, title, created, msgs)
-    os.makedirs(_shares_dir(), exist_ok=True)
-    tmp = _share_path(session_id) + f".{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(html)
-    os.replace(tmp, _share_path(session_id))
+    _write_share(session_id, render_share_html(session_id, title, created, msgs))
     logger.info("会话已分享: sid=%s user=%s", session_id, uid)
     return {"ok": True, "url": f"/api/v1/share/{session_id}"}
 
@@ -212,6 +357,70 @@ async def unshare_session(session_id: str, request: Request):
     path = _share_path(session_id)
     if not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="该会话未分享")
+    os.remove(path)
+    return {"ok": True}
+
+
+@router.post("/chat/share/message/{session_id}/{msg_id}")
+async def share_message(session_id: str, msg_id: str, request: Request):
+    """分享单条消息（2026-11-29）：渲染静态 HTML 落盘 → 返回公开链接。
+    确定性 ID：同一条消息永远同一链接，重新分享原地更新。"""
+    from api.v1.db_helpers import verify_session_owner
+    from api.v1.middleware import get_user_id
+    from db.session import AIChat, get_db
+    uid = get_user_id(request)
+    if not uid:
+        raise HTTPException(status_code=401, detail="未登录")
+    if not _SID_RE.match(session_id or ""):
+        raise HTTPException(status_code=400, detail="会话 ID 格式不正确")
+    if not _MSG_ID_RE.match(msg_id or ""):
+        raise HTTPException(status_code=400, detail="消息 ID 格式不正确")
+    db = get_db()
+    verify_session_owner(db, session_id, uid)
+    _, kind = _session_meta(db, session_id)
+    if kind != "chat":
+        raise HTTPException(status_code=400, detail="执行窗口会话暂不支持分享")
+    try:
+        with db.session() as sess:
+            rec = sess.query(AIChat).filter_by(session_id=session_id, msg_id=msg_id).first()
+            if rec is None:
+                raise HTTPException(status_code=404, detail="消息不存在")
+            message = {"role": rec.role, "content": rec.content or "",
+                       "images": rec.images or "", "sender": rec.sender or ""}
+    except HTTPException:
+        raise
+    except Exception:
+        logger.warning("消息分享读取失败: sid=%s msg=%s", session_id, msg_id, exc_info=True)
+        raise HTTPException(status_code=500, detail="消息读取失败，请稍后重试")
+    has_images = bool(_images_html(message["images"], session_id))
+    if not _strip_meta(message["content"]).strip() and not has_images:
+        raise HTTPException(status_code=400, detail="该消息无内容，无法分享")
+    share_id = _msg_share_id(session_id, msg_id)
+    from yuanai_core.pure.beijing_time import beijing_now
+    created = beijing_now().strftime("%Y-%m-%d %H:%M")
+    _write_share(share_id, render_message_share_html(share_id, created, message, session_id))
+    logger.info("消息已分享: sid=%s msg=%s share=%s user=%s", session_id, msg_id, share_id, uid)
+    return {"ok": True, "url": f"/api/v1/share/{share_id}", "share_id": share_id}
+
+
+@router.delete("/chat/share/message/{session_id}/{msg_id}")
+async def unshare_message(session_id: str, msg_id: str, request: Request):
+    """取消消息分享：删静态文件即下线"""
+    from api.v1.db_helpers import verify_session_owner
+    from api.v1.middleware import get_user_id
+    from db.session import get_db
+    uid = get_user_id(request)
+    if not uid:
+        raise HTTPException(status_code=401, detail="未登录")
+    if not _SID_RE.match(session_id or ""):
+        raise HTTPException(status_code=400, detail="会话 ID 格式不正确")
+    if not _MSG_ID_RE.match(msg_id or ""):
+        raise HTTPException(status_code=400, detail="消息 ID 格式不正确")
+    verify_session_owner(get_db(), session_id, uid)
+    share_id = _msg_share_id(session_id, msg_id)
+    path = _share_path(share_id)
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="该消息未分享")
     os.remove(path)
     return {"ok": True}
 

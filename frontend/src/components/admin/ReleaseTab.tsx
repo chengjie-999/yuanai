@@ -11,7 +11,7 @@ type ReleaseState = {
   history: { action: string; version: string; username: string; time: string }[]
 }
 
-export default function ReleaseTab() {
+export default function ReleaseTab({ onReleased }: { onReleased?: () => void }) {
   const [st, setSt] = useState<ReleaseState | null>(null)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
@@ -31,7 +31,7 @@ export default function ReleaseTab() {
     try {
       const res = await fetch(`${API_BASE}/admin/release/${action}`, { method: 'POST', headers: headers() })
       const data = await safeJson(res)
-      if (res.ok) { setMsg(data?.message || '操作成功'); await load() }
+      if (res.ok) { setMsg(data?.message || '操作成功'); await load(); onReleased?.() }
       else setMsg(data?.detail || '操作失败')
     } catch { setMsg('网络错误') } finally { setBusy(false) }
   }

@@ -87,14 +87,16 @@ function AdminPageInner({ isAdmin }: { isAdmin: boolean }) {
   const navigate = useNavigate()
   const location = useLocation()
   // 版本待验收红点（T28 2026-11-28，微信式未读/已读）：pending_review 时
-  // 「版本发布」导航项挂红点；放量后（已验收）红点消失
+  // 「版本发布」导航项挂红点；放量后（已验收）红点消失。放量/回滚发生在
+  // ReleaseTab 内——成功回调本函数立即重拉，不靠整页刷新（2026-11-30 修）
   const [pendingReview, setPendingReview] = useState(false)
-  useEffect(() => {
+  const refreshPendingReview = () => {
     fetch('/api/v1/admin/release', { headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` } })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (d?.pending_review) setPendingReview(true) })
+      .then((d) => { if (d) setPendingReview(!!d.pending_review) })
       .catch(() => {})
-  }, [])
+  }
+  useEffect(() => { refreshPendingReview() }, [])
   // Extract current tab from URL path: /admin/dashboard → dashboard
   const currentTab = location.pathname.split('/').pop() || 'dashboard'
 
@@ -211,7 +213,7 @@ function AdminPageInner({ isAdmin }: { isAdmin: boolean }) {
             <Route path="monitor" element={<MonitorTab />} />
             <Route path="settings" element={<SettingsTab />} />
             <Route path="acceptance" element={<AcceptanceTab />} />
-            <Route path="release" element={<ReleaseTab />} />
+            <Route path="release" element={<ReleaseTab onReleased={refreshPendingReview} />} />
           </Routes>
         </div>
       </div>

@@ -11,6 +11,10 @@ build 后提交；生产修复批次（2026-11-28 晚白屏/放量判定/www/exe
 
 ## 最近改动
 
+- **放量后红点立即消失**（2026-11-30 用户反馈）：后台放量成功后「版本发布」
+  导航红点要刷新页面才消失——红点状态只在管理页挂载时拉一次，放量发生在
+  ReleaseTab 子页内无人通知父级；ReleaseTab 加 onReleased 回调，放量/回滚
+  成功后父级立即重拉 /admin/release 刷新红点（回滚也能让红点重新出现）
 - **分享页 Mermaid/HTML 块沙箱直渲 + 代码块粒度分享**（2026-11-29）：
   ```html 围栏沙箱 iframe 直渲（自包含套壳 + sandbox=allow-scripts）；
   ```mermaid 围栏 srcdoc 内双 CDN 容错加载 mermaid 10.9.1 渲染图表——

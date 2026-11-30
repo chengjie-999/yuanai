@@ -282,16 +282,19 @@ from api.v1.middleware import get_user_id as _get_user_id
 
 async def _bridge_sse(queue: asyncio.Queue, request_id: str, user_id: int = 0,
                       prefix_events: list = None, session_id: str = "",
-                      suggest: bool = True):
+                      suggest: bool = True, user_prompt: str = "",
+                      user_images: list = ()):
     """Agent 事件队列 → SSE 流（300s 超时按每次事件重置；done/error 终止）
     B1-12：客户端中断（停止生成/关页）→ 通知本地 Agent 终止脚本子进程
     prefix_events：首个 SSE 事件前插入（mode_event / backend_event，N3）
     session_id：C6 输出侧审核（done 前对全文审核，命中先发警告事件）
-    suggest：追问预测（普通/娱乐对话 True；coding 桥接 False 不出现）"""
+    suggest：追问预测（普通/娱乐对话 True；coding 桥接 False 不出现）
+    user_prompt/user_images：本轮用户原话（T30 P0-3 执行窗口指令块）"""
     from api.v1.agent.router import cleanup_pending
     full_text = []   # C6：输出全文缓冲
     had_tools = False
-    open_delegates = set()  # T3 任务卡双流（2026-11-21）：未收尾的委派（异常终止 → stopped）
+    open_delegates = {}  # T30 通话记录（2026-11-30）：agent → task_id 在飞通话（异常终止 → cancelled）
+    journals = {}  # T30 P0-3：agent → 在飞通话执行日志（tool_start 捕获、tool_end flush 执行窗口）
     try:
         for _pe in (prefix_events or []):
             if _pe:
@@ -300,6 +303,13 @@ async def _bridge_sse(queue: asyncio.Queue, request_id: str, user_id: int = 0,
             try:
                 event = await asyncio.wait_for(queue.get(), timeout=300)
             except asyncio.TimeoutError:
+                # T30 P0-3：超时收尾同样补 cancelled（不残留 working 通话行）
+                from api.v1.chat.call_log import record_task_event
+                for _te in _flush_open_calls(open_delegates, journals, user_id,
+                                             session_id, request_id, user_prompt,
+                                             user_images):
+                    record_task_event(_te.get("data") or {}, user_id, session_id,
+                                      request_id)
                 yield f"data: {_sse({'type': 'error', 'data': 'Agent 响应超时'})}\n\n"
                 break
 
@@ -318,20 +328,51 @@ async def _bridge_sse(queue: asyncio.Queue, request_id: str, user_id: int = 0,
                         items = await _followup_suggestions("".join(full_text))
                         if items:
                             yield f"data: {_sse({'type': 'suggestions', 'data': {'items': items}})}\n\n"
-                # T3：流异常收尾（done 前还有未收尾委派 → stopped 任务卡终态）
-                for _pe in _task_events({"type": "stream_end"}, open_delegates):
-                    yield f"data: {_sse(_pe)}\n\n"
+                # T30：流异常收尾（done 前还有未收尾委派 → cancelled 任务卡终态
+                # + 执行日志 flush 到执行窗口会话）
+                async for _pe in _task_event_sse(
+                        _flush_open_calls(open_delegates, journals, user_id,
+                                          session_id, request_id, user_prompt,
+                                          user_images),
+                        user_id, session_id, request_id):
+                    yield _pe
                 yield f"data: {_sse(event)}\n\n"
                 break
 
-            # T3 任务卡双流：委派工具起止 → task_event（执行窗口维度事件，
-            # 主对话渲染任务卡状态；与 tool 事件并行不互斥）
-            for te in _task_events(event, open_delegates):
-                yield f"data: {_sse(te)}\n\n"
+            # T30 通话记录：委派工具起止 → task_event（通话卡状态推进，
+            # 与 tool 事件并行不互斥），同步落库 agent_calls
+            tes = _task_events(event, open_delegates)
+            # T30 P0-3（2026-11-30）：SSE 按 target 分流——委派执行事件
+            # （工具卡/进度/产物）服务端路由到执行窗口会话，主对话只收
+            # 任务卡事件（执行内容不再挤占主对话上下文；前端剥保留兜底）
+            routed = _exec_event_route(event, open_delegates, journals, user_id,
+                                       session_id, user_prompt, user_images)
+            if routed is not False:
+                # P0-4：tool_end flush 结果（摘要/产物/执行窗口会话）附着到
+                # 终态任务事件 → agent_calls 摘要列 + 主对话摘要卡
+                if isinstance(routed, dict):
+                    for te in tes:
+                        d = te.get("data") or {}
+                        d["summary"] = routed.get("summary") or ""
+                        d["artifacts"] = routed.get("artifacts") or {}
+                        d["win_sid"] = routed.get("win_sid") or ""
+                async for _te in _task_event_sse(tes, user_id, session_id, request_id):
+                    yield _te
+                continue
+            async for _te in _task_event_sse(tes, user_id, session_id, request_id):
+                yield _te
             for ui in _ui_events(event):
                 yield f"data: {_sse(ui)}\n\n"
             yield f"data: {_sse(event)}\n\n"
     except asyncio.CancelledError:
+        # T30 P0-3：停止生成 = 流直接死——未收尾通话同步补 cancelled 终态
+        # （agent_calls 不残留 working 行 + 执行日志 flush 到执行窗口）
+        from api.v1.chat.call_log import record_task_event
+        for _te in _flush_open_calls(open_delegates, journals, user_id,
+                                     session_id, request_id, user_prompt,
+                                     user_images):
+            record_task_event(_te.get("data") or {}, user_id, session_id,
+                              request_id)
         # B1-12 停止联动：SSE 被 abort（停止生成）→ 通知 Agent 杀脚本子进程
         try:
             from api.v1.agent.router import send_stop_to_agent
@@ -364,19 +405,35 @@ def _ui_events(event: dict) -> list:
     return []
 
 
-# T3/T4 执行窗口后端面（2026-11-21，方案 multi-agent-windows §6 事件双流）：
-# 委派工具（delegate_to_xxx_agent）起止 → task_event（running/done/stopped）——
-# 主对话任务卡状态推进的专门事件流，与 tool 事件并行；执行窗口会话维度由
-# 前端 persistSession 双写承载（15s 增量轮询已覆盖跨端可见性，真·多流推送挂账）。
+# T30 通话记录（2026-11-30，方案 agent-relations-2026-11 §5.2，T3/T4 事件双流升级）：
+# 委派工具（delegate_to_xxx_agent）起止 → task_event——主对话通话卡状态推进的
+# 专门事件流，与 tool 事件并行；状态口径改通话生命周期 working/done/failed/
+# cancelled（原 running/done/stopped），事件带 task_id 供落库与通话卡关联；
+# 每条 task_event 同步落库 agent_calls（进度/时长/摘要的数据源）。
 _DELEGATE_TOOLS = {
     "delegate_to_claude_agent": "claude",
     "delegate_to_automation_agent": "automation",
 }
 
 
-def _task_events(event: dict, open_delegates: set) -> list:
+async def _task_event_sse(task_events: list, user_id: int, session_id: str,
+                          request_id: str):
+    """task_event 落库 + SSE 化（T30 P0-1）：working 建行；终态回写并把
+    通话时长补进事件 data.duration_seconds（通话卡「通话 X 秒」）。"""
+    from api.v1.chat.call_log import record_task_event
+    for te in task_events:
+        dur = record_task_event(te.get("data") or {}, user_id, session_id, request_id)
+        if dur is not None:
+            te["data"]["duration_seconds"] = dur
+        yield f"data: {_sse(te)}\n\n"
+
+
+def _task_events(event: dict, open_delegates: dict) -> list:
     """委派工具起止 → task_event 列表（调用方在每事件处调用；open_delegates
-    追踪未收尾委派，流异常终止时 stream_end 事件补 stopped 终态）。"""
+    追踪在飞通话 agent→task_id，流异常终止时 stream_end 事件补 cancelled 终态）。
+    T30：tool_end 失败（is_error）→ failed；同 agent 并行委派 v1 不区分
+    （一次流内同 agent 同时只一趟通话，与 T3 口径一致）。"""
+    import uuid as _uuid
     out = []
     etype = event.get("type")
     data = event.get("data") or {}
@@ -385,22 +442,130 @@ def _task_events(event: dict, open_delegates: set) -> list:
     name = str(data.get("name") or "")
     if etype == "tool_start" and name in _DELEGATE_TOOLS:
         agent = _DELEGATE_TOOLS[name]
-        open_delegates.add(agent)
+        if agent in open_delegates:
+            # LangGraph v2 同一次调用可能双发 start（2026-11-30 T30 防重）——
+            # 复用同一通话，不新开 task_id（否则第一行 agent_calls 永远 working）
+            return []
+        task_id = "c" + _uuid.uuid4().hex[:16]
+        open_delegates[agent] = task_id
         out.append({"type": "task_event",
-                    "data": {"status": "running", "agent": agent,
-                             "tool": name, "args": data.get("args") or {}}})
+                    "data": {"status": "working", "agent": agent, "tool": name,
+                             "task_id": task_id, "args": data.get("args") or {}}})
     elif etype == "tool_end" and name in _DELEGATE_TOOLS:
         agent = _DELEGATE_TOOLS[name]
-        if agent in open_delegates:
-            open_delegates.discard(agent)
+        task_id = open_delegates.pop(agent, "")
+        status = "failed" if data.get("is_error") else "done"
         out.append({"type": "task_event",
-                    "data": {"status": "done", "agent": agent, "tool": name}})
-    elif etype == "stream_end":
-        for agent in list(open_delegates):
-            open_delegates.discard(agent)
+                    "data": {"status": status, "agent": agent, "tool": name,
+                             "task_id": task_id}})
+    elif etype == "progress":
+        # T30 P0-2：委派子 Agent 进度心跳（带 sender）→ 通话卡进度/阶段。
+        # 无 sender 的 progress（统筹自身脚本进度）不归属通话，维持原样直传。
+        sender = str(data.get("sender") or "")
+        if sender in open_delegates:
+            try:
+                cur = int(data.get("current") or 0)
+                total = int(data.get("total") or 0)
+            except (TypeError, ValueError):
+                cur, total = 0, 0
+            pct = int(cur * 100 / total) if total > 0 else 0
             out.append({"type": "task_event",
-                        "data": {"status": "stopped", "agent": agent}})
+                        "data": {"status": "working", "agent": sender,
+                                 "task_id": open_delegates[sender],
+                                 "phase": str(data.get("message") or "")[:60],
+                                 "progress": {"current": cur, "total": total,
+                                              "percent": pct}}})
+    elif etype == "stream_end":
+        for agent, task_id in list(open_delegates.items()):
+            open_delegates.pop(agent, None)
+            out.append({"type": "task_event",
+                        "data": {"status": "cancelled", "agent": agent,
+                                 "task_id": task_id}})
     return out
+
+
+def _exec_event_route(event: dict, open_delegates: dict, journals: dict,
+                      user_id: int, session_id: str, user_prompt: str,
+                      user_images: list) -> bool:
+    """T30 P0-3（2026-11-30）：委派执行事件分流判定 + 通话日志捕获。
+    返回 True = 该事件已路由（抑制原始事件，不进主对话 SSE）。
+    口径：
+    - tool_start/tool_end（委派工具）→ 捕获/收尾 journal 并 flush 执行窗口；
+    - 带 sender 的 progress（在飞通话）→ 进度由任务卡承载（task_event 已发）；
+    - image/dashboard/html 产物 → 恰有一个在飞通话时归属该通话（LangGraph
+      顺序执行，产物事件必然落在工具 end 前）；不唯一时不抢归属、照常直传。
+    委派工具 start 没带 journal 的 end（LangGraph 双发）也抑制——主对话
+    不渲染委派卡（通话状态以任务卡为准）。"""
+    etype = event.get("type")
+    data = event.get("data")
+    if etype == "image" and isinstance(data, str):
+        # image 事件 data 是 data URL 字符串（schemas.image_event）
+        if len(journals) == 1:
+            next(iter(journals.values()))["images"].append(data)
+            return True
+        return False
+    if not isinstance(data, dict):
+        return False
+    name = str(data.get("name") or "")
+    if etype == "tool_start" and name in _DELEGATE_TOOLS:
+        agent = _DELEGATE_TOOLS[name]
+        if agent in journals:
+            return True  # LangGraph v2 同调用双发 start（防重）→ 复用首个 journal
+        journals[agent] = {
+            "task_id": open_delegates.get(agent, ""),
+            "agent": agent, "tool": name, "args": data.get("args") or "",
+            "images": [], "dash_url": "", "htmls": [],
+        }
+        return True
+    if etype == "tool_end" and name in _DELEGATE_TOOLS:
+        agent = _DELEGATE_TOOLS[name]
+        j = journals.pop(agent, None)
+        if j:
+            j["result"] = str(data.get("output") or "")
+            j["is_error"] = bool(data.get("is_error"))
+            if user_id and session_id:
+                # P0-4：flush 返回 {win_sid, summary, artifacts}——调用方附着
+                # 到终态任务事件（agent_calls 摘要列 + 主对话摘要卡）
+                from api.v1.chat.exec_journal import flush_call
+                return flush_call(_get_db(), user_id, j, user_prompt, user_images)
+        return True
+    if etype == "progress":
+        # 委派子 Agent 进度心跳（任务卡已承载）；统筹自身进度照常直传
+        return str(data.get("sender") or "") in journals
+    if etype in ("dashboard", "html"):
+        if len(journals) == 1:
+            j = next(iter(journals.values()))
+            if etype == "dashboard":
+                j["dash_url"] = str(data.get("dashboard_html") or "") \
+                    or f"/chat/agent/dashboard/{str(data.get('session_id') or session_id)}"
+            else:
+                j["htmls"].append(str(data.get("url") or ""))
+            return True
+        return False
+    return False
+
+
+def _flush_open_calls(open_delegates: dict, journals: dict, user_id: int,
+                      session_id: str, request_id: str, user_prompt: str,
+                      user_images: list) -> list:
+    """T30 P0-3：未收尾通话兜底收尾（done/error 前或客户端停止生成时调用）
+    ——cancelled 任务卡终态 + 执行日志 flush（中断占位结果）。
+    返回 cancelled task_event 列表（调用方负责落库/发 SSE）。"""
+    tes = _task_events({"type": "stream_end"}, open_delegates)
+    for j in list(journals.values()):
+        j["cancelled"] = True
+        info = {}
+        if user_id and session_id:
+            from api.v1.chat.exec_journal import flush_call
+            info = flush_call(_get_db(), user_id, j, user_prompt, user_images) or {}
+        # P0-4：中断通话同样带摘要/窗口引用 → 摘要卡标记「已停止」
+        for te in tes:
+            if (te.get("data") or {}).get("agent") == j.get("agent"):
+                te["data"]["summary"] = info.get("summary") or ""
+                te["data"]["artifacts"] = info.get("artifacts") or {}
+                te["data"]["win_sid"] = info.get("win_sid") or ""
+    journals.clear()
+    return tes
 
 
 # C6 输出侧审核（2026-10-29）：流结束时对全文做关键词审核——命中即审计留痕 +
@@ -801,7 +966,9 @@ async def chat_stream(req: ChatRequest, request: Request):
                 return StreamingResponse(_bridge_sse(queue, bridged_request_id, user_id,
                                                      [mode_event, backend_event],
                                                      session_id=getattr(req, "session_id", "") or "",
-                                                     suggest=(target != "claude")),  # coding 桥接不出现追问
+                                                     suggest=(target != "claude"),  # coding 桥接不出现追问
+                                                     user_prompt=req.prompt or "",
+                                                     user_images=req.images or []),
                                          media_type="text/event-stream")
             if backend == "local":
                 # 本地模式（N3）：本机 Agent 离线 → 明确报错，不回退云端
@@ -1034,7 +1201,9 @@ async def claude_stream(req: ChatRequest, request: Request):
             queue = get_pending_queue(bridged_request_id)
             return StreamingResponse(_bridge_sse(queue, bridged_request_id, target_agent_id,
                                                  session_id=getattr(req, "session_id", "") or "",
-                                                 suggest=False),  # claude-stream = coding，不出追问
+                                                 suggest=False,  # claude-stream = coding，不出追问
+                                                 user_prompt=req.prompt or "",
+                                                 user_images=req.images or []),
                                      media_type="text/event-stream")
 
         # 回退：云端直接调用 LLM
@@ -1209,6 +1378,18 @@ async def context_usage(request: Request, sid: str = Query(..., min_length=1)):
             "percent": round(min(used / limit * 100, 100), 1),
             "model": DEFAULT_MODEL, "history_capped": hist_limit,
             "truncated": total_cnt > hist_limit}
+
+
+@router.get("/calls/{session_id}")
+async def session_calls(request: Request, session_id: str):
+    """会话通话记录（T30 P0-2，2026-11-30）：主对话通话卡与 Agent View 的
+    持久数据源——跨端/刷新后按 15s 轮询口径追平（真·推送挂账）。"""
+    uid = _get_user_id(request)
+    if not uid:
+        raise HTTPException(status_code=401, detail="未登录")
+    db = _get_db()
+    _verify_session_owner(db, session_id, uid)
+    return {"calls": db.get_agent_calls(session_id)}
 
 
 class NewSessionRequest(BaseModel):

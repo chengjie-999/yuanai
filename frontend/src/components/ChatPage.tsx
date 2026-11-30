@@ -207,8 +207,13 @@ export default function ChatPage({ user }: { user?: any }) {
   // T6-P1 候选区轻提示（2026-11-21）：本会话 pending 候选数 >0 时输入区上方小字链接
   const [candHint, setCandHint] = useState(0)
   // T3 任务卡双流（2026-11-21）：本轮流中委派实时状态（task_event 驱动）——
-  // 指示条按智能体分组展示「CC/自动化 执行中」
-  const [liveDelegates, setLiveDelegates] = useState<Record<string, string>>({})
+  // 指示条按智能体分组展示「CC/自动化 执行中」；T30 P0-5：携带 task_id/阶段/
+  // 进度（指示条显示阶段与百分比）
+  type LiveCall = { task_id: string; status: string; phase: string; progress: { current?: number; total?: number; percent?: number } | null }
+  const [liveDelegates, setLiveDelegates] = useState<Record<string, LiveCall>>({})
+  // T30 P0-5（2026-11-30）：终态 task_event 暂存 → 流结束统一追加摘要卡
+  //（排在最终回答之后；msg_id="n"+task_id 与服务端注入同 id，保存天然幂等）
+  const pendingCallNotesRef = useRef<any[]>([])
 
   // T6-P1：进入/切换会话时查一次本会话 pending 候选数（上次对话生成的候选
   // 在此刻已就绪）；执行窗口不查（候选只在对话窗口生成）
@@ -462,10 +467,14 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     // 切换场景已由 guardBusySession 清队列，此处空转）
     drainPendingQueue()
     // 立即保存已生成内容（encodeMsg 会带上 stopped 短键）；
-    // 审查修复：与 onDone 同口径走委派双写（停止后执行日志同样落执行窗口）
-    const finalMsgs = flushVoiceTranscripts(stoppedMsgs)
+    // 审查修复：与 onDone 同口径走委派双写（停止后执行日志同样落执行窗口）；
+    // T30 P0-5：已终态通话的摘要卡补挂（在飞通话的 cancelled 摘要卡由服务端
+    // 注入，15s syncPoll 追平）
+    const pendingNotes = pendingCallNotesRef.current
+    pendingCallNotesRef.current = []
+    const finalMsgs = flushVoiceTranscripts([...stoppedMsgs, ...buildCallNotes(pendingNotes)])
     void (async () => {
-      const { decoded, split } = await persistSession(finalMsgs, s.sid)
+      const { decoded, split } = await persistSession(finalMsgs, s.sid, undefined, pendingNotes)
       if (split && sidRef.current === s.sid) {
         const cur = messagesRef.current
         const tailSame = cur.length === finalMsgs.length
@@ -962,16 +971,20 @@ ${full}
       }
       if (event.type === 'task_event') {
         // T3 任务卡双流（2026-11-21）：云端委派起止事件 → 实时委派状态——
-        // 指示条按智能体分组（CC/自动化 执行中）；done/stopped 清除
+        // 指示条按智能体分组（CC/自动化 执行中）；T30 P0-5：working 带阶段/
+        // 进度进指示条，终态（done/failed/cancelled）暂存摘要卡流结束统一追加
         const d = event.data || {}
         const agent = (d.agent === 'claude' || d.agent === 'automation') ? d.agent : null
         if (agent) {
-          setLiveDelegates((p) => {
-            const next = { ...p }
-            if (d.status === 'done' || d.status === 'stopped') delete next[agent]
-            else next[agent] = String(d.status || 'running')
-            return next
-          })
+          if (d.status === 'done' || d.status === 'failed' || d.status === 'cancelled' || d.status === 'stopped') {
+            pendingCallNotesRef.current.push({ ...d, agent })
+            setLiveDelegates((p) => { const next = { ...p }; delete next[agent]; return next })
+          } else {
+            setLiveDelegates((p) => ({ ...p, [agent]: {
+              task_id: String(d.task_id || ''), status: String(d.status || 'working'),
+              phase: String(d.phase || ''), progress: d.progress || null,
+            } }))
+          }
         }
         return
       }
@@ -1175,9 +1188,12 @@ ${full}
       // P1-1：断流也落库（此前 onError 不保存，刷新后部分输出丢失）；
       // 审查修复：与 onDone 同口径走委派双写（否则执行日志落主对话、失败态丢摘要）
       if (s) {
-        const finalMsgs = flushVoiceTranscripts(restored)
+        // T30 P0-5：断流同样补通话摘要卡（终态 task_event 已到暂存区）
+        const pendingNotes = pendingCallNotesRef.current
+        pendingCallNotesRef.current = []
+        const finalMsgs = flushVoiceTranscripts([...restored, ...buildCallNotes(pendingNotes)])
         void (async () => {
-          const { decoded, split } = await persistSession(finalMsgs, s.sid)
+          const { decoded, split } = await persistSession(finalMsgs, s.sid, undefined, pendingNotes)
           if (split && sidRef.current === s.sid) {
             const cur = messagesRef.current
             const tailSame = cur.length === finalMsgs.length
@@ -1202,7 +1218,30 @@ ${full}
   // 任何一步失败都退回全量落主对话（不丢数据）。
   // 返回剥除后的主对话消息（decoded）：调用方用它替换 UI 状态——状态与落库一致，
   // 下一轮保存不会再命中历史委派块（审查修复：此前内存保留 CC 气泡导致每轮重复拆分）。
-  const persistSession = async (finalMsgs: ChatMessage[], sid: string, title?: string) => {
+  // T30 P0-5（2026-11-30）：终态通话 → 主对话摘要卡（与服务端 write_call_note
+  // 同构同 id——msg_id="n"+task_id 保存幂等；正文=摘要 + 执行窗口引用 +
+  // 通话时长 + 产物计数；失败/中断挂错误与停止标记）。流结束统一追加在
+  // 最终回答之后，刷新/换端读服务端注入的同 id 行，不重复
+  const buildCallNotes = (notes: any[]): ChatMessage[] => notes.map((d) => {
+    const label = AGENT_CONFIG[d.agent as 'claude' | 'automation']?.label || d.agent
+    const summary = String(d.summary || '').trim() || '（无文本输出，详见执行窗口）'
+    const arts = d.artifacts || {}
+    const nArt = (arts.images || []).length + (arts.dashboard ? 1 : 0) + (arts.htmls || []).length
+    const extra: string[] = []
+    if (d.duration_seconds) extra.push(`通话 ${Math.round(Number(d.duration_seconds))} 秒`)
+    if (nArt) extra.push(`产物 ${nArt} 件`)
+    const foot = extra.length ? `${label} 窗口（${extra.join(' · ')}）` : `${label} 窗口`
+    return {
+      role: 'assistant', sender: 'orchestrator', msgType: 'note',
+      content: `${summary}\n\n— 完整执行过程与结果见 ${foot}`,
+      windowSession: String(d.win_sid || ''), windowKind: d.agent,
+      msg_id: d.task_id ? 'n' + d.task_id : undefined,
+      ...(d.status === 'failed' ? { error: String(d.error || '') || '执行失败' } : {}),
+      ...(d.status === 'cancelled' || d.status === 'stopped' ? { stopped: true } : {}),
+    } as any
+  })
+
+  const persistSession = async (finalMsgs: ChatMessage[], sid: string, title?: string, callNotes?: any[]) => {
     // #30：编辑重发截断的显式删除列表（handleEditMessage 收集，发送即消费）
     const deletedIds = pendingDeletedIdsRef.current.splice(0)
     if (agentKindRef.current !== 'chat') {
@@ -1259,17 +1298,22 @@ ${full}
       } catch {
         windowAllOk = false
       }
-      // 摘要卡（透传失败/停止状态——审查修复：失败态不得在刷新后丢失）
-      const lastD = dlgt[dlgt.length - 1]
-      const raw = (lastD.content?.trim() || (lastD.toolCalls || []).slice(-1)[0]?.result?.trim() || '')
-      const summary = raw.length > 300 ? raw.slice(0, 300) + '…' : (raw || '（无文本输出，详见执行窗口）')
-      summaries.push({
-        role: 'assistant', sender: 'orchestrator', msgType: 'note',
-        content: `${summary}\n\n— 完整执行过程与结果见 ${AGENT_CONFIG[winKind].label} 窗口`,
-        windowSession: winSid, windowKind: winKind,
-        ...(lastD.error ? { error: lastD.error } : {}),
-        ...(lastD.stopped ? { stopped: true } : {}),
-      } as any)
+      // 摘要卡（透传失败/停止状态——审查修复：失败态不得在刷新后丢失）。
+      // T30 P0-5：该通话已由服务端注入摘要卡（同 id 已追加进 finalMsgs）时
+      // 不再重复生成（异常路径回退：执行事件未被分流、前端仍需双写窗口日志，
+      // 但服务端记账链已写过摘要卡）
+      if (!(callNotes || []).some((n) => n.agent === winKind)) {
+        const lastD = dlgt[dlgt.length - 1]
+        const raw = (lastD.content?.trim() || (lastD.toolCalls || []).slice(-1)[0]?.result?.trim() || '')
+        const summary = raw.length > 300 ? raw.slice(0, 300) + '…' : (raw || '（无文本输出，详见执行窗口）')
+        summaries.push({
+          role: 'assistant', sender: 'orchestrator', msgType: 'note',
+          content: `${summary}\n\n— 完整执行过程与结果见 ${AGENT_CONFIG[winKind].label} 窗口`,
+          windowSession: winSid, windowKind: winKind,
+          ...(lastD.error ? { error: lastD.error } : {}),
+          ...(lastD.stopped ? { stopped: true } : {}),
+        } as any)
+      }
     }
     // 主对话：窗口写全成功 → 剥除委派段 + 摘要；否则全量兜底（不丢数据）
     const decoded = windowAllOk
@@ -1383,12 +1427,16 @@ ${full}
         const restored = restoreAfterRegenerate(messagesRef.current, sid)
         messagesRef.current = restored
         setMessages(restored)
-        const finalMsgs = flushVoiceTranscripts(restored)
+        // T30 P0-5：终态通话摘要卡统一追加在最终回答之后（与服务端注入
+        // 同 id，保存幂等——主对话只留进度/时长/摘要，执行细节在窗口）
+        const pendingNotes = pendingCallNotesRef.current
+        pendingCallNotesRef.current = []
+        const finalMsgs = flushVoiceTranscripts([...restored, ...buildCallNotes(pendingNotes)])
         // 多窗口 #16：委派块双写（执行日志 → 执行窗口会话，主对话只落任务卡摘要）；
         // 审查修复：保存后把 UI 状态换成剥除后的版本（状态与落库一致，
         // 下一轮不会重复拆分历史委派块；feedback 下标同步重映射）
         void (async () => {
-          const { decoded, split } = await persistSession(finalMsgs, sid, title)
+          const { decoded, split } = await persistSession(finalMsgs, sid, title, pendingNotes)
           // sweep 审查修复：替换 UI 前校验尾部同一性——persist 的 await 期间
           // 用户可能已发出下一条消息（或 syncPoll 合入对端消息），此时整组替换
           // 会把新消息抹掉；尾部不匹配则放弃替换（状态保留，库里已是摘要版）
@@ -1700,13 +1748,14 @@ ${full}
                 CC 执行中
               </span>
             )}
-            {agentKind === 'chat' && Object.entries(liveDelegates).map(([agent]) => (
+            {agentKind === 'chat' && Object.entries(liveDelegates).map(([agent, c]) => (
               <span key={agent} onClick={() => handleSwitchKind(agent as any)} className="yuan-tip"
                 data-tip={`切到 ${AGENT_CONFIG[agent as 'claude' | 'automation']?.label || agent} 执行窗口`}
                 aria-label="切到执行窗口"
                 style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap', borderRadius: 999, padding: '1px 9px', border: `1px solid ${AGENT_CONFIG[agent as 'claude' | 'automation']?.color || 'var(--border)'}`, color: AGENT_CONFIG[agent as 'claude' | 'automation']?.color || 'var(--text-secondary)', lineHeight: 1.7 }}>
                 <span style={{ width: 6, height: 6, borderRadius: '50%', background: AGENT_CONFIG[agent as 'claude' | 'automation']?.color || 'var(--text-secondary)', animation: 'pulse 1.2s ease-in-out infinite' }} />
-                {AGENT_CONFIG[agent as 'claude' | 'automation']?.label || agent} 委派中
+                {AGENT_CONFIG[agent as 'claude' | 'automation']?.label || agent} 执行中
+                {c.phase ? ` · ${c.phase}` : ''}{c.progress?.percent ? ` ${c.progress.percent}%` : ''}
               </span>
             ))}
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>

@@ -52,7 +52,7 @@ def _make_automation_delegate_tool(orch):
         orch._emit_activity(f"委派{skill_config.display_name}", prompt[:80])
         agent = orch._get_or_create_agent(skill_config)
         rid = current_request_id.get() or ""
-        progress_cb = lambda cur, total, msg: orch._emit_event(progress(cur, total, msg, rid))  # noqa: E731
+        progress_cb = lambda cur, total, msg: orch._emit_event(progress(cur, total, msg, rid, sender="automation"))  # noqa: E731
         result = agent.run(prompt, progress_cb=progress_cb, request_id=rid)
         orch._emit_activity(f"{skill_config.display_name}已完成", "")
         return result

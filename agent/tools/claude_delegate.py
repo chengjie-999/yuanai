@@ -140,7 +140,7 @@ async def run_claude_once(
             if proc.returncode is None:
                 elapsed += HEARTBEAT_SECONDS
                 if emit and request_id:
-                    emit(progress(0, 0, f"Claude Code 执行中（{elapsed}s）...", request_id))
+                    emit(progress(0, 0, f"Claude Code 执行中（{elapsed}s）...", request_id, sender="claude"))
 
     stderr_buf = ""  # 滚动保留 stderr 尾部——失败时带回返回（不再静默丢弃）
 

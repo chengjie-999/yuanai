@@ -117,12 +117,14 @@ def error_event(message: str, request_id: str = "") -> AgentEvent:
     return AgentEvent(type="error", data=message, request_id=request_id)
 
 
-def progress(current: int, total: int, message: str = "", request_id: str = "") -> AgentEvent:
-    return AgentEvent(
-        type="progress",
-        data={"current": current, "total": total, "message": message},
-        request_id=request_id,
-    )
+def progress(current: int, total: int, message: str = "", request_id: str = "",
+             sender: str = "") -> AgentEvent:
+    """进度事件；sender = 归属 Agent（T30 P0-2：委派子 Agent 的进度心跳带
+    sender 供云端归入对应通话记录，空串=统筹自身工具进度，旧行为不变）"""
+    data = {"current": current, "total": total, "message": message}
+    if sender:
+        data["sender"] = sender
+    return AgentEvent(type="progress", data=data, request_id=request_id)
 
 
 def sender_event(sender: str, request_id: str = "") -> AgentEvent:

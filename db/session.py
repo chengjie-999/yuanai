@@ -198,6 +198,34 @@ class ScriptCall(Base):
     create_time = Column(TIMESTAMP, server_default=func.now())
 
 
+class AgentCall(Base):
+    """智能体通话记录（0042，2026-11-30，T30 星型通话制 P0-1；方案
+    plans/agent-relations-2026-11.md §5.2）：统筹↔本地 agent 每次委派一行。
+    主对话只展示进度/时长/摘要（通话卡），完整执行日志留在该 agent 会话——
+    本表是通话卡与 Agent View 的数据源，不是执行日志的落点。
+    状态机：queued（预留）→ working → done/failed/cancelled。"""
+    __tablename__ = 'agent_calls'
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    task_id = Column(String(32), nullable=False, index=True, server_default="")
+    user_id = Column(Integer, nullable=False, index=True)
+    session_id = Column(String(36), nullable=False, index=True, server_default="")
+    request_id = Column(String(36), nullable=False, index=True, server_default="")
+    from_agent = Column(String(32), nullable=False, server_default="orchestrator")
+    to_agent = Column(String(32), nullable=False, index=True, server_default="")
+    goal = Column(String(500), nullable=False, server_default="")   # 通话卡标题
+    envelope_json = Column(Text, nullable=True)       # 完整信封（参数/优先级，P0-1 存参数）
+    status = Column(String(16), nullable=False, index=True, server_default="queued")
+    summary = Column(Text, nullable=True)             # 回传摘要（≤2k，P0-4 摘要制）
+    artifacts_json = Column(Text, nullable=True)      # 产物引用 JSON（P0-4）
+    error = Column(String(500), nullable=False, server_default="")
+    phase = Column(String(32), nullable=False, server_default="")   # P0-2 阶段名
+    progress = Column(Integer, nullable=False, server_default=text("0"))  # P0-2 进度 %
+    duration_seconds = Column(Integer, nullable=True)  # 通话时长（终态回写）
+    created_at = Column(TIMESTAMP, nullable=True)      # beijing_now 显式写入
+    started_at = Column(TIMESTAMP, nullable=True)
+    finished_at = Column(TIMESTAMP, nullable=True)
+
+
 class CandidateNote(Base):
     """对话沉淀候选笔记（0038，T6-P1，2026-11-20；设计
     plans/planet-candidates-2026-11.md）。AI 写回提案制：AI 生成的候选
@@ -3082,6 +3110,111 @@ class AgentDatabase:
                 pass
         finally:
             sess.close()
+
+    # ===================== 通话记录（0042，T30 星型通话制 P0-1） =====================
+
+    def start_agent_call(self, task_id: str, user_id: int, session_id: str,
+                         request_id: str, to_agent: str, goal: str,
+                         envelope_json: str = "") -> None:
+        """委派通话开始落库（tool_start 见流时）。失败静默——记账绝不能炸对话流。"""
+        from yuanai_core.pure.beijing_time import beijing_now
+        sess = self.Session()
+        try:
+            now = beijing_now()
+            sess.add(AgentCall(task_id=str(task_id)[:32], user_id=int(user_id),
+                               session_id=str(session_id)[:36], request_id=str(request_id)[:36],
+                               from_agent="orchestrator", to_agent=str(to_agent)[:32],
+                               goal=str(goal)[:500], envelope_json=envelope_json or None,
+                               status="working", created_at=now, started_at=now))
+            sess.commit()
+        except Exception:
+            try:
+                sess.rollback()
+            except Exception:
+                pass
+        finally:
+            sess.close()
+
+    def finish_agent_call(self, task_id: str, status: str, summary: str = "",
+                          artifacts_json: str = "", error: str = "",
+                          phase: str = "", progress: int = 0) -> "int | None":
+        """委派通话终态回写（done/failed/cancelled）：摘要/产物/阶段/进度/耗时。
+        返回 duration_seconds（通话时长，终态行查不到返回 None）；失败静默。"""
+        from yuanai_core.pure.beijing_time import beijing_now
+        sess = self.Session()
+        try:
+            row = sess.query(AgentCall).filter(AgentCall.task_id == str(task_id)[:32]).first()
+            if row is None:
+                return None
+            now = beijing_now()
+            row.status = str(status)[:16]
+            row.finished_at = now
+            if row.started_at is not None:
+                row.duration_seconds = int((now - row.started_at).total_seconds())
+            if summary:
+                row.summary = str(summary)[:2000]      # P0-4 摘要制上限
+            if artifacts_json:
+                row.artifacts_json = str(artifacts_json)[:4000]
+            if error:
+                row.error = str(error)[:500]
+            if phase:
+                row.phase = str(phase)[:32]
+            if progress:
+                row.progress = int(progress)
+            sess.commit()
+            return row.duration_seconds
+        except Exception:
+            try:
+                sess.rollback()
+            except Exception:
+                pass
+            return None
+        finally:
+            sess.close()
+
+    def update_agent_call_progress(self, task_id: str, phase: str,
+                                   progress: int) -> None:
+        """通话进行中回写阶段/进度（T30 P0-2）。失败静默——进度记账绝不炸对话流。"""
+        sess = self.Session()
+        try:
+            row = sess.query(AgentCall).filter(AgentCall.task_id == str(task_id)[:32]).first()
+            if row is None:
+                return
+            if phase:
+                row.phase = str(phase)[:32]
+            row.progress = max(0, min(100, int(progress)))
+            sess.commit()
+        except Exception:
+            try:
+                sess.rollback()
+            except Exception:
+                pass
+        finally:
+            sess.close()
+
+    def get_agent_calls(self, session_id: str, limit: int = 50) -> list:
+        """会话通话记录（T30 P0-2，新→旧）：通话卡与 Agent View 的持久数据源
+        ——跨端/刷新后按 15s 轮询口径追平（真·推送挂账）。"""
+        rows = []
+        sess = self.Session()
+        try:
+            q = sess.query(AgentCall).filter(
+                AgentCall.session_id == str(session_id)[:36]) \
+                .order_by(AgentCall.id.desc()).limit(max(1, min(100, int(limit))))
+            for r in q.all():
+                rows.append({
+                    "task_id": r.task_id, "from_agent": r.from_agent,
+                    "to_agent": r.to_agent, "goal": r.goal, "status": r.status,
+                    "summary": r.summary, "artifacts_json": r.artifacts_json,
+                    "error": r.error, "phase": r.phase, "progress": r.progress,
+                    "duration_seconds": r.duration_seconds,
+                    "created_at": str(r.created_at)[:19] if r.created_at else "",
+                    "started_at": str(r.started_at)[:19] if r.started_at else "",
+                    "finished_at": str(r.finished_at)[:19] if r.finished_at else "",
+                })
+        finally:
+            sess.close()
+        return rows
 
     # ===================== 订阅档（0039，2026-11-21 盈利第二批） =====================
 

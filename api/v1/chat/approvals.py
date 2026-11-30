@@ -7,23 +7,26 @@ SSE 流执行到 L2 工具时暂停，等待用户在气泡审批卡上点「允
 - resolve_decision：决议请求侧置结果；未知 id 返回 False（迟到/伪造一律无效）
 
 进程内单事件循环（uvicorn 全请求同 loop），模块级 dict 安全。
+T30 P1-6（2026-11-30）：注册表按 user_id 归属——侧栏智能体清单
+「待审批红点」按用户查询挂起数。
 """
 import asyncio
 import logging
 
 logger = logging.getLogger(__name__)
 
-# decision_id → asyncio.Future（值为 "approve" / "deny"）
+# decision_id → {"fut": Future（值为 "approve"/"deny"）, "user_id": int}
 _PENDING: dict = {}
 
 # 审批等待上限（秒）：与前端 ApprovalCard timeoutSeconds 一致
 APPROVAL_TIMEOUT = 120
 
 
-async def await_decision(decision_id: str, timeout: int = APPROVAL_TIMEOUT):
+async def await_decision(decision_id: str, timeout: int = APPROVAL_TIMEOUT,
+                         user_id: int = 0):
     """注册并等待决议。返回 "approve" / "deny" / None（超时或异常）。"""
     fut = asyncio.get_running_loop().create_future()
-    _PENDING[decision_id] = fut
+    _PENDING[decision_id] = {"fut": fut, "user_id": int(user_id or 0)}
     try:
         return await asyncio.wait_for(asyncio.shield(fut), timeout)
     except asyncio.TimeoutError:
@@ -38,7 +41,8 @@ async def await_decision(decision_id: str, timeout: int = APPROVAL_TIMEOUT):
 
 def resolve_decision(decision_id: str, approve: bool) -> bool:
     """决议请求侧：置结果。找到未决 Future → True；未知/已决 → False。"""
-    fut = _PENDING.get(decision_id)
+    entry = _PENDING.get(decision_id)
+    fut = entry["fut"] if entry else None
     if fut and not fut.done():
         fut.set_result("approve" if approve else "deny")
         return True
@@ -48,3 +52,10 @@ def resolve_decision(decision_id: str, approve: bool) -> bool:
 def pending_count() -> int:
     """当前挂起的审批数（观测/测试用）"""
     return len(_PENDING)
+
+
+def pending_count_for_user(user_id: int) -> int:
+    """指定用户当前挂起的审批数（T30 P1-6 侧栏红点；user_id<=0 返回全量）。"""
+    if not user_id:
+        return pending_count()
+    return sum(1 for v in _PENDING.values() if v["user_id"] == user_id)

@@ -25,3 +25,4 @@
 16. **配置文件追加内容必须验证块结构**（2026-11-28 部署雷）：nginx 的 named location 被追加到 http 块外——语法错误部署必挂。predeploy_check 增 nginx 花括号平衡 + named location 层级校验。
 17. **镜像源故障 ≠ 依赖漂移**（2026-11-28）：清华 pypi 403 导致 statsmodels「找不到」——先在备用源验证包真实存在，再决定是修 requirements 还是加源兜底。Dockerfile 双源（清华主+阿里云 extra）已成定式。
 18. **API 路由前缀重复注册 = 404 迷惑**（2026-11-28）：子路由自带全路径前缀又被聚合路由补前缀，路径变成 /api/v1/admin/api/v1/...——聚合到 admin 的子路由只写相对前缀。
+19. **模块级 `os.getenv` 常量在 import 时冻结——测试里改 env 是空操作**（2026-11-30）：rag.MILVUS_HOST 在 import 时读 env 成模块常量；全量测试更早的文件已导入 rag 后，test_rag_isolation 顶部的 os.environ 赋值失效，客户端连上残留旧库（released 态）查询全 101。定稿：测试夹具直接改写模块常量 + 重置模块级缓存（如 `_db = None`）；另配残留旧库场景回归验证修复有效性。

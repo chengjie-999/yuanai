@@ -5,15 +5,31 @@
 ## 当前任务
 
 **智能体关系架构重设计（2026-11-30 用户立项并拍板，D1-D5=B/A/A/A/A）**：
-**P0 五项（任务信封协议 + 事件流扩展 + SSE 按 target 分流 + 摘要制 +
-通话卡升级）已全部落地并自测通过**（全量 1163 用例 + 前端 build + 两个
-DB 冒烟全绿），待提交进入 P0 批次 commit；P1/P2/P3 六项待排期开工。
+**P0 五项已提交（0bb280e）；P1-6 前端智能体清单已落地待提交**（侧栏
+统筹置顶 + 本地动态清单 + 待审批红点，前后端全链路，测试+build 全绿）；
+P1 余三项（#7 Agent 会话视图/#8 关系图/#9 分层记忆）待排期，P2/P3 挂账。
 分享批次（07b37c6）+ 红点修复（b013388）仍待用户自测推拉建；生产修复
 批次等用户重启 exe Agent 验证后走管理员验收 18 项 → 放量。
 
 ## 最近改动
 
-- **T30 P0 星型通话制全链落地**（2026-11-30，五项一气呵成）：
+- **T30 P1-6 前端智能体清单落地**（2026-11-30，方案任务 #6）：侧栏切换器
+  三窗口写死 → 智能体清单——①统筹置顶固定行（「统筹 · 小元AI」全宽一行，
+  云端恒在线绿点，待审批红点=10s 轮询新端点 /chat/approvals/pending 按
+  user 归属计数，红点引导回主对话处理审批卡）；②本地动态清单（CC/自动化
+  两键）从用户侧 /agent/status 注册表派生（在线状态实时 + 悬浮提示=设备名
+  +能力声明中文标签化：script_* 走 SCRIPT_LABELS，analysis/collection/
+  automation/claude_code 兜底映射），离线置灰+下载安装提示不变；③窗口
+  切换 lastSid 机制沿用；未读红点挂账（需 last-seen 追踪）。后端：
+  approvals 注册表 user 归属化（_PENDING 值 {"fut","user_id"}，
+  gate_wait 传 user_id + pending_count_for_user）；前端 Sidebar 重构
+  （统筹行 + 动态清单行）。测试 test_tool_gate 12 项（含新归属计数用例）
+  + test_rag_isolation 夹具修复（rag.MILVUS_HOST 是 import 时读 env 的
+  模块常量——全量测试更早文件已导入 rag 时常量冻在 conftest 默认库、
+  os.environ 赋值成空操作、客户端连上残留旧集合 released 态查询全 101；
+  二分定位 + 夹具直接改写模块常量并重置 _db 缓存，残留库场景回归验证）
+  + 后端冒烟（/approvals/pending 200 / /agent/status 裸数组）+ 前端 build 全绿
+- **T30 P0 星型通话制全链落地（已提交 0bb280e）**（2026-11-30，五项一气呵成）：
   ①任务信封协议——task_event（task_id "c"+16hex/agent/status:working·
   done·failed·cancelled/phase/progress/duration_seconds）+ agent_calls 表
   （迁移 0042，inspect 幂等守卫）+ 流异常三收尾补 cancelled 终态不残留
@@ -95,10 +111,9 @@ DB 冒烟全绿），待提交进入 P0 批次 commit；P1/P2/P3 六项待排期
 
 ## 下一步
 
-- **T30 P0 五项已落地待提交**（任务信封+事件流+SSE 分流+摘要制+通话卡，
-  全量测试+冒烟全绿）→ 提交后 P1 六项（#6-#9 前端清单/Agent View/关系图/
-  分层记忆）待排期开工，与 T29 有交叠（agent 清单动态化）；P2 云端统筹
-  核心化需先测意图路由命中率；P3 挂账
+- **T30 P1-6 已落地待提交**（全量测试+前端 build 全绿）→ 提交后继续 P1
+  余三项（#7 Agent 会话视图/#8 关系图/#9 分层记忆），与 T29 有交叠
+  （agent 清单动态化）；P2 云端统筹核心化需先测意图路由命中率；P3 挂账
 - 用户本地手机 Chrome 按 docs/acceptance-checklist.md J1-J13 自测分享
   批次（07b37c6，无迁移无 Agent 改动）→ 没问题再推拉建 → 部署后重新
   分享任一会话验证品牌回链 + 生产冒烟

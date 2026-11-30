@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
 import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, API_BASE, getToken, authHeaders, shareSession, shareMessage, shareCodeBlock, fetchUserPrefs, putUserPrefs } from '../api'
 import type { ChatMessage } from '../types'
-import { senderFromTool, AGENT_CONFIG, WINDOW_AGENTS } from '../config/agents'
+import { senderFromTool, AGENT_CONFIG, SCRIPT_LABELS } from '../config/agents'
 import { encodeMsg, newMsgId, buildHistoryWithToolContext, copyText } from './chat/helpers'
 import { setContextSid } from './chat/ContextUsageBadge'
 import Modal from './Modal'
@@ -277,6 +277,10 @@ export default function ChatPage({ user }: { user?: any }) {
   }, [])
   const [localOnline, setLocalOnline] = useState(false)
   const [claudeOnline, setClaudeOnline] = useState(false)
+  // T30 P1-6（2026-11-30）：本地 agent 动态清单（/agent/status 用户侧注册表）
+  // + 统筹待审批红点计数——侧栏智能体清单数据源（能力声明/在线/红点）
+  const [localAgents, setLocalAgents] = useState<any[]>([])
+  const [pendingApprovalCount, setPendingApprovalCount] = useState(0)
   const [statusKnown, setStatusKnown] = useState(false)
   // P3-5 执行观测面进对话（2026-11-09）：电脑执行状态 15s 轮询——
   // 愿景「手机看电脑在干什么」的对话内闭环（执行中/卡死/空闲 + 最近活动）
@@ -543,16 +547,19 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
-  // 轮询 Agent 在线状态（本地统筹 + Claude 桥接），供模式选择器置灰/点亮
+  // 轮询 Agent 在线状态（本地统筹 + Claude 桥接），供模式选择器置灰/点亮；
+  // T30 P1-6：改读用户侧 /agent/status 注册表驱动侧栏动态清单 + 统筹待审批
+  // 红点（/chat/approvals/pending，同一 10s 轮询口径）
   useEffect(() => {
     const poll = async () => {
       try {
-        const res = await fetch(`${API_BASE}/admin/agent-status`, {
+        const res = await fetch(`${API_BASE}/agent/status`, {
           headers: { Authorization: `Bearer ${getToken()}` },
         })
         if (!res.ok) return
         const data = await res.json()
         if (Array.isArray(data)) {
+          setLocalAgents(data)
           const hasLocal = data.some((a: any) => !(a.capabilities || []).includes('claude_code'))
           const hasBridge = data.some((a: any) => (a.capabilities || []).includes('claude_code'))
           setLocalOnline(hasLocal)
@@ -560,6 +567,15 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
           // 独立桥接进程在线时同样点亮
           setClaudeOnline(hasBridge || hasLocal)
           setStatusKnown(true)
+        }
+      } catch { /* 忽略轮询失败，保持上次状态 */ }
+      try {
+        const res = await fetch(`${API_BASE}/chat/approvals/pending`, {
+          headers: { Authorization: `Bearer ${getToken()}` },
+        })
+        if (res.ok) {
+          const d = await res.json()
+          setPendingApprovalCount(typeof d?.count === 'number' ? d.count : 0)
         }
       } catch { /* 忽略轮询失败，保持上次状态 */ }
     }
@@ -1659,6 +1675,24 @@ ${full}
     )
   }
 
+  // T30 P1-6（2026-11-30）：侧栏智能体清单——统筹置顶固定行由 Sidebar 内置，
+  // 本地 agent 两行从 /agent/status 用户注册表动态派生：在线 + 能力声明悬浮提示
+  // 能力名 → 中文标签：script_* 走 SCRIPT_LABELS，历史三能力名兜底，未知原样
+  const CAP_EXTRA: Record<string, string> = { claude_code: 'Claude Code 桥接', analysis: '数据分析', collection: '数据采集', automation: '浏览器自动化' }
+  const capLabel = (c: string): string => CAP_EXTRA[c] || SCRIPT_LABELS[c] || c
+  const capTip = (caps: string[], exclude?: string): string =>
+    (caps || []).filter((c) => c !== exclude).map(capLabel).slice(0, 6).join('、')
+  const claudeDevs = localAgents.filter((a) => (a.capabilities || []).includes('claude_code'))
+  const autoDevs = localAgents.filter((a) => (a.capabilities || []).some((c: string) => c !== 'claude_code'))
+  const windowAgentRows: { key: 'claude' | 'automation'; label: string; fullLabel: string; color: string; online: boolean; tip: string }[] = [
+    { key: 'claude', label: 'CC', fullLabel: 'Claude Code 独立窗口', color: '#d97757',
+      online: claudeOnline,
+      tip: claudeDevs.slice(0, 3).map((a) => `${a.agent_name}：${capTip(a.capabilities)}`).join('；') },
+    { key: 'automation', label: '自动化', fullLabel: '自动化 Agent 独立窗口', color: '#e65100',
+      online: localOnline,
+      tip: autoDevs.slice(0, 3).map((a) => `${a.agent_name}：${capTip(a.capabilities, 'claude_code')}`).join('；') },
+  ]
+
   return (
     <>
     <style>{`
@@ -1695,8 +1729,7 @@ ${full}
     `}</style>
     <div style={{ height: '100%', display: 'flex', position: 'relative' }}>
       <Sidebar sessions={sessions} currentSid={currentSid} sidebarOpen={sidebarOpen} isMobile={isMobile}
-        agents={WINDOW_AGENTS.map((a) => ({ key: a.key, label: a.label, fullLabel: a.fullLabel, color: a.color,
-          online: a.onlineKey === 'always' ? true : a.onlineKey === 'claude' ? claudeOnline : localOnline }))}
+        agents={windowAgentRows} orchestratorBadge={pendingApprovalCount}
         activeKind={agentKind} onSwitchKind={handleSwitchKind} showSwitcher={!entMode}
         onNewSession={handleNewSession} onSelect={handleSelectSession} onDelete={handleDeleteSession} onRename={handleRenameSession} onDemoteMain={handleDemoteMain} onOpenTrash={openTrash} onShare={handleShareSession} />
 

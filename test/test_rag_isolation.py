@@ -35,6 +35,14 @@ def rag():
     try:
         import yuanai_core.rag as rag_mod
 
+        # 2026-11-30 修复：rag.MILVUS_HOST 是 import 时读 env 的模块常量——
+        # 全量测试里更早的测试文件（api.v1.chat 链）已先导入 rag，常量被冻在
+        # conftest 默认库 milvus_test.db，本文件顶部的 os.environ 赋值变成空操作，
+        # 客户端连上残留旧集合（released 态）全部查询报 101。这里直接改写模块
+        # 常量并重置 _db 缓存，保证连到本测试的隔离库路径。
+        rag_mod.MILVUS_HOST = _TEST_DB
+        rag_mod._db = None
+
         db = rag_mod._get_db()
         if db is None:
             pytest.skip("milvus-lite 不可用（pip install milvus-lite）")

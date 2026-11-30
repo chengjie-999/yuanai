@@ -1049,7 +1049,8 @@ async def chat_stream(req: ChatRequest, request: Request):
                 had_tools = False
                 async for event in stream_agent_events(
                         llm, input_messages, limited_tools(all_tools),
-                        gate_fn=_tool_gate, gate_wait=_await_decision):
+                        gate_fn=_tool_gate,
+                        gate_wait=lambda did: _await_decision(did, user_id=user_id)):
                     if event.get("type") == "approval" and (event.get("data") or {}).get("source") == "cloud":
                         _gate_audit(user_id, "L2 ask", event["data"])
                     if event.get("type") == "tool_end" and (event.get("data") or {}).get("gate"):
@@ -1256,7 +1257,8 @@ async def claude_stream(req: ChatRequest, request: Request):
                 full_text = []  # C6：输出全文缓冲（流结束审核）
                 async for event in stream_agent_events(
                         llm, input_messages, limited_tools(all_tools),
-                        gate_fn=_tool_gate, gate_wait=_await_decision):
+                        gate_fn=_tool_gate,
+                        gate_wait=lambda did: _await_decision(did, user_id=user_id)):
                     if event.get("type") == "approval" and (event.get("data") or {}).get("source") == "cloud":
                         _gate_audit(user_id, "L2 ask", event["data"])
                     if event.get("type") == "tool_end" and (event.get("data") or {}).get("gate"):
@@ -1390,6 +1392,17 @@ async def session_calls(request: Request, session_id: str):
     db = _get_db()
     _verify_session_owner(db, session_id, uid)
     return {"calls": db.get_agent_calls(session_id)}
+
+
+@router.get("/approvals/pending")
+async def approvals_pending(request: Request):
+    """当前用户挂起审批数（T30 P1-6，2026-11-30）：侧栏智能体清单
+    统筹行「待审批红点」数据源（10s 轮询口径，真·推送挂账）。"""
+    uid = _get_user_id(request)
+    if not uid:
+        raise HTTPException(status_code=401, detail="未登录")
+    from api.v1.chat.approvals import pending_count_for_user
+    return {"count": pending_count_for_user(uid)}
 
 
 class NewSessionRequest(BaseModel):

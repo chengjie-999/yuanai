@@ -142,6 +142,31 @@ def test_approvals_timeout_returns_none():
     asyncio.run(_run())
 
 
+def test_pending_count_for_user():
+    """T30 P1-6（2026-11-30）：注册表 user 归属——侧栏红点按用户计数"""
+    from api.v1.chat import approvals
+
+    async def _run():
+        async def wait(did):
+            return await approvals.await_decision(did, timeout=5, user_id=7)
+
+        t1 = asyncio.create_task(wait("u1"))
+        t2 = asyncio.create_task(wait("u2"))
+        t3 = asyncio.create_task(wait("u3"))
+        await asyncio.sleep(0.05)
+        assert approvals.pending_count_for_user(7) == 3
+        assert approvals.pending_count_for_user(8) == 0
+        # user_id<=0 → 全量
+        assert approvals.pending_count_for_user(0) == 3
+        approvals.resolve_decision("u1", True)
+        approvals.resolve_decision("u2", True)
+        approvals.resolve_decision("u3", True)
+        await asyncio.gather(t1, t2, t3)
+        assert approvals.pending_count_for_user(7) == 0
+
+    asyncio.run(_run())
+
+
 # ---------------- /chat/stream 决议早分支 ----------------
 
 def test_stream_decision_branch_resolves_without_pending(client, auth_headers):

@@ -3,9 +3,10 @@ import type { SessionInfo } from './helpers'
 import { groupSessions } from './helpers'
 import { PlusIcon, TrashIcon, PinIcon, SearchIcon, EditIcon, ArchiveIcon, LinkIcon } from '../icons'
 
-export default function Sidebar({ sessions, currentSid, sidebarOpen, isMobile, agents, activeKind, onSwitchKind, showSwitcher, onNewSession, onSelect, onDelete, onRename, onDemoteMain, onOpenTrash, onShare }: {
+export default function Sidebar({ sessions, currentSid, sidebarOpen, isMobile, agents, orchestratorBadge, activeKind, onSwitchKind, showSwitcher, onNewSession, onSelect, onDelete, onRename, onDemoteMain, onOpenTrash, onShare }: {
   sessions: SessionInfo[]; currentSid: string; sidebarOpen: boolean; isMobile: boolean
-  agents: { key: 'chat' | 'claude' | 'automation'; label: string; fullLabel: string; color: string; online: boolean }[]
+  agents: { key: 'claude' | 'automation'; label: string; fullLabel: string; color: string; online: boolean; tip: string }[]
+  orchestratorBadge: number
   activeKind: 'chat' | 'claude' | 'automation'
   onSwitchKind: (kind: 'chat' | 'claude' | 'automation') => void
   showSwitcher: boolean
@@ -29,9 +30,40 @@ export default function Sidebar({ sessions, currentSid, sidebarOpen, isMobile, a
       transition: isMobile ? 'left 0.25s ease' : 'width 0.2s',
     }}>
       <div style={{ padding: '12px 12px 8px', flexShrink: 0 }}>
-        {/* 多智能体窗口 P1（2026-11-13）：智能体切换器——新对话上方横向平铺，
-            点击切换各自窗口（对话式 AI=小元气泡布局 / 长任务智能体=独立执行窗口）；
+        {/* 多智能体窗口 P1（2026-11-13）：智能体切换器；T30 P1-6（2026-11-30）
+            升级为智能体清单——云端统筹置顶固定（操控+监控主入口，待审批红点），
+            本地 agent 动态清单（能力声明/在线状态，服务端注册表驱动）；
             离线置灰不可点击（2026-11-15 用户拍板），悬浮提示下载安装 */}
+        {showSwitcher && (
+          <button onClick={() => onSwitchKind('chat')} aria-label="切换到小元AI 主对话"
+            className="yuan-tip yuan-tip-down"
+            data-tip={orchestratorBadge > 0 ? `${orchestratorBadge} 条工具调用待审批` : '云端统筹 · 主对话（操控 + 监控）'}
+            style={{
+              width: '100%', marginBottom: 6, padding: '6px 10px', borderRadius: 8,
+              cursor: 'pointer', position: 'relative',
+              border: `1px solid ${activeKind === 'chat' ? '#2563eb' : 'var(--border)'}`,
+              background: activeKind === 'chat' ? 'var(--accent-soft)' : 'var(--bg-input)',
+              display: 'flex', alignItems: 'center', gap: 6,
+              fontSize: 12, fontWeight: activeKind === 'chat' ? 600 : 400, lineHeight: 1.2,
+              color: activeKind === 'chat' ? 'var(--text-primary)' : 'var(--text-secondary)',
+              transition: 'all 0.12s',
+            }}
+          >
+            <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#2563eb', flexShrink: 0 }} />
+            <span>统筹 · 小元AI</span>
+            {/* 在线状态点：统筹云端恒在线 */}
+            <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'var(--success)', flexShrink: 0, marginLeft: 'auto' }} />
+            {/* 待审批红点（T30 P1-6）：审批卡在主对话，红点引导回主对话处理 */}
+            {orchestratorBadge > 0 && (
+              <span style={{
+                position: 'absolute', top: -5, right: -5, minWidth: 16, height: 16,
+                borderRadius: 999, background: 'var(--danger)', color: '#fff',
+                fontSize: 10, fontWeight: 700, display: 'flex', alignItems: 'center',
+                justifyContent: 'center', padding: '0 4px', boxSizing: 'border-box',
+              }}>{orchestratorBadge}</span>
+            )}
+          </button>
+        )}
         {showSwitcher && (
           <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
             {agents.map((a) => {
@@ -40,9 +72,9 @@ export default function Sidebar({ sessions, currentSid, sidebarOpen, isMobile, a
               return (
                 <button key={a.key} onClick={() => onSwitchKind(a.key)} aria-label={`切换到${a.fullLabel}`}
                   disabled={offline}
-                  className={offline ? 'yuan-tip yuan-tip-down' : undefined}
-                  data-tip={offline ? '本地 Agent 未运行：请前往「本地 Agent」页下载安装' : undefined}
-                  title={offline ? undefined : a.fullLabel}
+                  className="yuan-tip yuan-tip-down"
+                  data-tip={offline ? '本地 Agent 未运行：请前往「本地 Agent」页下载安装' : (a.tip || undefined)}
+                  title={offline || a.tip ? undefined : a.fullLabel}
                   style={{
                     flex: 1, minWidth: 0, padding: '6px 2px 5px', borderRadius: 8,
                     cursor: offline ? 'not-allowed' : 'pointer',
@@ -57,7 +89,7 @@ export default function Sidebar({ sessions, currentSid, sidebarOpen, isMobile, a
                 >
                   <span style={{ width: 6, height: 6, borderRadius: '50%', background: a.color, flexShrink: 0 }} />
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.label}</span>
-                  {/* 在线状态点：绿=在线 / 灰=离线（小元云端恒在线） */}
+                  {/* 在线状态点：绿=在线 / 灰=离线 */}
                   <span style={{
                     position: 'absolute', top: 3, right: 3, width: 5, height: 5, borderRadius: '50%',
                     background: a.online ? 'var(--success)' : 'var(--text-muted)', flexShrink: 0,

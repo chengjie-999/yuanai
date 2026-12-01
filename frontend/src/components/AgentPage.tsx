@@ -269,6 +269,134 @@ function AgentDownloadCard() {
 }
 
 
+/* 智能体关系卡（T30 P1-8，2026-12-01）：星型通话制关系图——云端统筹居中，
+   本地 agent 环绕，连线=委派关系（线上标通话次数/总时长/最近通话），执行中
+   节点脉冲环；点击节点直达该 agent 会话窗口（/chat?kind= 深链）。
+   数据源：/chat/calls/stats（agent_calls 按 to_agent 聚合）+ /agent/status
+   （在线状态，与侧栏清单同口径）——15s 轮询。 */
+type AgentRelStat = { agent: string; count: number; total_seconds: number; last_at: string; working: number }
+
+const fmtRelDur = (s: number): string => {
+  if (!s || s <= 0) return ''
+  if (s < 60) return `${s} 秒`
+  const m = Math.floor(s / 60)
+  if (s < 3600) return `${m} 分 ${s % 60} 秒`
+  return `${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`
+}
+
+function RelationCard() {
+  const [stats, setStats] = useState<AgentRelStat[] | null>(null)
+  const [online, setOnline] = useState<{ claude: boolean; automation: boolean }>({ claude: false, automation: false })
+
+  useEffect(() => {
+    const poll = async () => {
+      try {
+        const res = await fetch(`${API_BASE}/chat/calls/stats`, { headers: authHeaders() })
+        if (res.ok) {
+          const d = await safeJson(res)
+          if (Array.isArray(d?.agents)) setStats(d.agents)
+        }
+      } catch { /* 静默 */ }
+      try {
+        const res = await fetch(`${API_BASE}/agent/status`, { headers: authHeaders() })
+        const data = await safeJson(res)
+        if (Array.isArray(data)) {
+          const hasLocal = data.some((a: any) => !(a.capabilities || []).includes('claude_code'))
+          const hasBridge = data.some((a: any) => (a.capabilities || []).includes('claude_code'))
+          setOnline({ claude: hasBridge || hasLocal, automation: hasLocal })
+        }
+      } catch { /* 静默 */ }
+    }
+    poll()
+    const interval = setInterval(poll, 15000)
+    return () => clearInterval(interval)
+  }, [])
+
+  if (!stats) return null
+  const byKind = (k: string) => stats.find((s) => s.agent === k) || { agent: k, count: 0, total_seconds: 0, last_at: '', working: 0 }
+  // 节点坐标（viewBox 420×240）：统筹居中，CC 左上、自动化右上
+  const CX = 210, CY = 132
+  const nodes = [
+    { key: 'claude', label: 'CC · Claude Code', short: 'CC', color: '#d97757', x: 100, y: 66 },
+    { key: 'automation', label: '自动化 Agent', short: '自动', color: '#e65100', x: 320, y: 66 },
+  ] as const
+  const edgeLabel = (k: 'claude' | 'automation') => {
+    const s = byKind(k)
+    if (s.count <= 0) return '尚无通话'
+    const parts = [`${s.count} 次`, fmtRelDur(s.total_seconds)]
+    if (s.last_at) parts.push(`最近 ${s.last_at.slice(5, 16)}`)
+    return parts.join(' · ')
+  }
+  return (
+    <div style={{ background: 'var(--bg-primary)', borderRadius: 12, border: '1px solid var(--border)', overflow: 'hidden' }}>
+      <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--border-light)', fontWeight: 600, fontSize: 14, color: 'var(--text-primary)' }}>
+        智能体关系 <span style={_C.sub}>— 云端统筹委派本地智能体执行 · 点击节点进入该会话</span>
+      </div>
+      <div style={{ padding: '8px 10px 14px' }}>
+        <svg viewBox="0 0 420 240" style={{ width: '100%', height: 'auto', display: 'block' }}>
+          {/* 委派连线：统筹 → 本地 agent（箭头指向本地） */}
+          {nodes.map((n) => {
+            const ang = Math.atan2(n.y - CY, n.x - CX)
+            const sx = CX + 32 * Math.cos(ang), sy = CY + 32 * Math.sin(ang)
+            const ex = n.x - 30 * Math.cos(ang), ey = n.y - 30 * Math.sin(ang)
+            return (
+              <g key={n.key}>
+                <line x1={sx} y1={sy} x2={ex} y2={ey} stroke="var(--border)" strokeWidth="1.5" strokeDasharray="4 3" />
+                <polygon
+                  points={`${n.x - 26 * Math.cos(ang)},${n.y - 26 * Math.sin(ang)} ${n.x - 36 * Math.cos(ang) + 6 * Math.sin(ang)},${n.y - 36 * Math.sin(ang) - 6 * Math.cos(ang)} ${n.x - 36 * Math.cos(ang) - 6 * Math.sin(ang)},${n.y - 36 * Math.sin(ang) + 6 * Math.cos(ang)}`}
+                  fill="var(--text-muted)" />
+                <text x={(CX + n.x) / 2} y={(CY + n.y) / 2 - 10} textAnchor="middle" fontSize="10.5"
+                  fill="var(--text-secondary)" style={{ paintOrder: 'stroke', stroke: 'var(--bg-primary)', strokeWidth: 3 }}>
+                  {edgeLabel(n.key)}
+                </text>
+              </g>
+            )
+          })}
+          {/* 本地 agent 节点（点击进会话；执行中脉冲环） */}
+          {nodes.map((n) => {
+            const s = byKind(n.key)
+            return (
+              <a key={n.key} href={`/chat?kind=${n.key}`} title={`进入 ${n.label} 会话`}>
+                <g style={{ cursor: 'pointer' }}>
+                  {s.working > 0 && (
+                    <circle cx={n.x} cy={n.y} r={34} fill="none" stroke={n.color} strokeWidth="2"
+                      style={{ animation: 'pulse 1.2s ease-in-out infinite' }} />
+                  )}
+                  <circle cx={n.x} cy={n.y} r={26} fill={online[n.key] ? n.color : 'var(--bg-secondary)'}
+                    stroke={n.color} strokeWidth="2" />
+                  <text x={n.x} y={n.y + 4} textAnchor="middle" fontSize="11" fontWeight={700}
+                    fill={online[n.key] ? '#fff' : n.color}>{n.short}</text>
+                  <circle cx={n.x + 19} cy={n.y - 19} r={4}
+                    fill={online[n.key] ? 'var(--success)' : 'var(--text-muted)'} />
+                  <text x={n.x} y={n.y + 44} textAnchor="middle" fontSize="11.5" fontWeight={600} fill="var(--text-primary)">
+                    {n.label}
+                  </text>
+                  <text x={n.x} y={n.y + 58} textAnchor="middle" fontSize="10" fill="var(--text-muted)">
+                    {online[n.key] ? (s.working > 0 ? `执行中 ${s.working} 项` : '在线') : '离线'}
+                  </text>
+                </g>
+              </a>
+            )
+          })}
+          {/* 云端统筹（恒在线，点击回主对话） */}
+          <a href="/chat" title="回到主对话">
+            <g style={{ cursor: 'pointer' }}>
+              <circle cx={CX} cy={CY} r={30} fill="#2563eb" />
+              <text x={CX} y={CY + 4} textAnchor="middle" fontSize="12" fontWeight={700} fill="#fff">统筹</text>
+              <circle cx={CX + 23} cy={CY - 23} r={4} fill="var(--success)" />
+              <text x={CX} y={CY + 50} textAnchor="middle" fontSize="11.5" fontWeight={600} fill="var(--text-primary)">
+                统筹 · 小元AI
+              </text>
+              <text x={CX} y={CY + 64} textAnchor="middle" fontSize="10" fill="var(--text-muted)">云端 · 恒在线</text>
+            </g>
+          </a>
+        </svg>
+      </div>
+    </div>
+  )
+}
+
+
 export default function AgentPage({ userId }: { userId?: number }) {
   const [agents, setAgents] = useState<any[]>([])
 
@@ -336,6 +464,9 @@ export default function AgentPage({ userId }: { userId?: number }) {
             </div>
           )}
         </div>
+
+        {/* 智能体关系（T30 P1-8）：星型通话制关系图——统筹居中、本地环绕 */}
+        <RelationCard />
 
         {/* 能力矩阵 */}
         <div style={{ background: 'var(--bg-primary)', borderRadius: 12, border: '1px solid var(--border)', overflow: 'hidden' }}>

@@ -3,6 +3,8 @@ agent-relations-2026-11 §5.5.3）
 
 GET /chat/calls/by-agent/{agent}：执行窗口「一行一个通话任务」数据源——
 agent_calls 按 to_agent 过滤、只查自己、跨会话新→旧；白名单外 400。
+GET /chat/calls/stats（T30 P1-8 关系图）：按 to_agent 聚合次数/总时长/
+最近通话/执行中数，只算自己，零通话 agent 也返回 0 值。
 数据用 db.start_agent_call/finish_agent_call 直写，测完删行不留脏数据。
 """
 
@@ -82,6 +84,53 @@ def test_by_agent_lists_own_calls_only(auth_headers):
         assert [x["task_id"] for x in r2.json()["calls"]] == [t2]
     finally:
         _cleanup([t1, t2, t3, "cav07a9"], [s1, s2, s3])
+
+
+def test_call_stats_aggregates_by_agent(auth_headers):
+    """GET /chat/calls/stats（T30 P1-8 关系图数据源）：按 to_agent 聚合
+    次数/总时长/最近通话/执行中数；只算自己；零通话 agent 也返回 0 值"""
+    uid = _get_test_uid()
+    if not uid:
+        pytest.skip("测试账号不存在")
+    from db.session import get_db
+    db = get_db()
+    t1, t2, t3 = "cav08a1", "cav08a2", "cav08a3"
+    s1 = db.create_session("AV统计1", user_id=uid)["session_id"]
+    s2 = db.create_session("AV统计2", user_id=uid)["session_id"]
+    try:
+        db.start_agent_call(t1, uid, s1, "req-cav-8a", "claude", "任务一")
+        # 起止同秒时 duration=0，回拨 started_at 让时长统计有实值可断言
+        from datetime import timedelta
+        from db.session import AgentCall
+        sess = db.Session()
+        r1 = sess.query(AgentCall).filter(AgentCall.task_id == t1).first()
+        r1.started_at = r1.started_at - timedelta(hours=1, minutes=5)
+        sess.commit(); sess.close()
+        db.finish_agent_call(t1, "done", summary="完成一")
+        db.start_agent_call(t2, uid, s1, "req-cav-8b", "claude", "任务二")
+        db.finish_agent_call(t2, "failed", error="挂了")
+        db.start_agent_call(t3, uid, s2, "req-cav-8c", "automation", "自动任务")
+        # 他人通话（含 working 态）不得计入我的统计
+        db.start_agent_call("cav08a9", uid + 9999, s1, "req-cav-8d", "claude", "别人的任务")
+
+        from fastapi.testclient import TestClient
+        from api.main import app
+        c = TestClient(app)
+        r = c.get("/api/v1/chat/calls/stats", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        agents = r.json()["agents"]
+        assert [a["agent"] for a in agents] == ["claude", "automation"]
+        claude = agents[0]
+        assert claude["count"] == 2, "自己的 claude 通话计数"
+        assert claude["total_seconds"] >= 3900, "终态通话时长累计（回拨 1h05m）"
+        assert claude["last_at"], "最近通话时间"
+        assert claude["working"] == 0, "他人 working 行不得计入"
+        auto = agents[1]
+        assert auto["count"] == 1 and auto["working"] == 1, "automation 执行中计数"
+        r = c.get("/api/v1/chat/calls/stats")
+        assert r.status_code == 401
+    finally:
+        _cleanup([t1, t2, t3, "cav08a9"], [s1, s2])
 
 
 def test_by_agent_unknown_400_and_anon_401(auth_headers):

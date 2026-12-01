@@ -3238,6 +3238,38 @@ class AgentDatabase:
             "finished_at": str(r.finished_at)[:19] if r.finished_at else "",
         }
 
+    def get_agent_call_stats(self, user_id: int) -> list:
+        """通话统计（T30 P1-8 关系图数据源，2026-12-01）：agent_calls 按
+        to_agent 聚合——次数/总时长/最近通话/执行中数，只查自己；
+        固定返回两个 agent（零通话也返回 0 值，前端星型图节点恒在）。"""
+        out = {a: {"agent": a, "count": 0, "total_seconds": 0,
+                   "last_at": "", "working": 0}
+               for a in ("claude", "automation")}
+        sess = self.Session()
+        try:
+            q = (sess.query(AgentCall.to_agent,
+                            func.count(AgentCall.id),
+                            func.coalesce(func.sum(AgentCall.duration_seconds), 0),
+                            func.max(AgentCall.finished_at))
+                 .filter(AgentCall.user_id == int(user_id))
+                 .group_by(AgentCall.to_agent))
+            for ag, cnt, dur, last in q.all():
+                if ag in out:
+                    out[ag]["count"] = int(cnt)
+                    out[ag]["total_seconds"] = int(dur or 0)
+                    if last:
+                        out[ag]["last_at"] = str(last)[:19]
+            w = (sess.query(AgentCall.to_agent, func.count(AgentCall.id))
+                 .filter(AgentCall.user_id == int(user_id),
+                         AgentCall.status == "working")
+                 .group_by(AgentCall.to_agent))
+            for ag, cnt in w.all():
+                if ag in out:
+                    out[ag]["working"] = int(cnt)
+        finally:
+            sess.close()
+        return [out["claude"], out["automation"]]
+
     # ===================== 订阅档（0039，2026-11-21 盈利第二批） =====================
 
     def get_active_subscription(self, user_id: int) -> dict:

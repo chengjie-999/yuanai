@@ -1382,6 +1382,20 @@ async def context_usage(request: Request, sid: str = Query(..., min_length=1)):
             "truncated": total_cnt > hist_limit}
 
 
+@router.get("/calls/stats")
+async def agent_call_stats(request: Request):
+    """通话统计（T30 P1-8，2026-12-01）：关系图数据源——agent_calls 按
+    to_agent 聚合次数/总时长/最近通话/执行中数（只查自己，零通话也
+    返回两个 agent 的 0 值）。
+    注意：必须定义在 /calls/{session_id} 之前——FastAPI 按注册序匹配，
+    放后面会被 {session_id} 当 session_id="stats" 吞掉。"""
+    uid = _get_user_id(request)
+    if not uid:
+        raise HTTPException(status_code=401, detail="未登录")
+    db = _get_db()
+    return {"agents": db.get_agent_call_stats(uid)}
+
+
 @router.get("/calls/{session_id}")
 async def session_calls(request: Request, session_id: str):
     """会话通话记录（T30 P0-2，2026-11-30）：主对话通话卡与 Agent View 的

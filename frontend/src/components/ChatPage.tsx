@@ -652,6 +652,15 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
           await openSession(deepSid)
           return
         }
+        // T30 P1-8（2026-12-01）：/chat?kind=claude|automation 深链——关系图
+        // 点击节点直达该 agent 会话窗口（切换成功即消费参数，回落主对话）
+        const deepKind = params.get('kind')
+        if (deepKind === 'claude' || deepKind === 'automation') {
+          const url = new URL(window.location.href)
+          url.searchParams.delete('kind')
+          window.history.replaceState({}, '', url.pathname + url.search)
+          if (await handleSwitchKind(deepKind)) return
+        }
         if (main && !sidRef.current) {
           setCurrentSid(main.session_id)
           const historyResp = await loadMessages(main.session_id)

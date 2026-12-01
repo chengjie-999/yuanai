@@ -168,17 +168,30 @@ async def register_agent(req: AgentRegisterRequest):
 
 
 def get_agent(user_id: int) -> WebSocket | None:
-    """查找用户对应的在线 Agent 连接：
+    """查找用户对应的在线 Agent 连接（连接查找单一事实源= get_agent_with_features）。"""
+    return get_agent_with_features(user_id)[0]
+
+
+def get_agent_with_features(user_id: int):
+    """查找在线 Agent 连接 + 其 hello 声明的 features 集合（T30 P2-10 能力协商）。
+
+    连接查找与 get_agent 同口径：
     1) 旧模式：agent_id == str(user_id) 的直连 Agent（JWT 鉴权，向后兼容）
     2) 机器模式：agent_devices 表里一对一绑定该用户的设备
+    返回 (ws, features_set)；离线返回 (None, set())。旧 exe / claude_bridge
+    不传 features 天然为空集——云端据此不生成意图决策，零感知零成本。
     """
     ws = _get_connected(str(user_id))
-    if ws:
-        return ws
-    bound_id = _get_bound_agent_id(user_id)
-    if bound_id:
-        return _get_connected(bound_id)
-    return None
+    agent_id = str(user_id)
+    if ws is None:
+        bound_id = _get_bound_agent_id(user_id)
+        if bound_id:
+            ws = _get_connected(bound_id)
+            agent_id = bound_id
+    if ws is None:
+        return None, set()
+    features = set(_agent_info.get(agent_id, {}).get("features", []) or [])
+    return ws, features
 
 
 def _get_connected(agent_id: str) -> WebSocket | None:
@@ -584,6 +597,9 @@ async def agent_ws(websocket: WebSocket, agent_id: str):
                 _agent_info[agent_id] = {
                     "agent_name": data.get("agent_name", agent_id),
                     "capabilities": data.get("capabilities", []),
+                    # T30 P2-10 能力协商（2026-12-01）：features 独立键存储，
+                    # 不进 capabilities（防污染前端能力标签）
+                    "features": data.get("features", []) or [],
                     "last_heartbeat": time.strftime("%H:%M:%S"),
                 }
                 logger.info("Agent %s 注册: %s", agent_id, _agent_info[agent_id])

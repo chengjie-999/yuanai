@@ -405,6 +405,72 @@ def _ui_events(event: dict) -> list:
     return []
 
 
+# T30 P2-10 云端第一跳意图决策（2026-12-01）：共享层规则（yuanai_core/pure/
+# intent_router.py，云边同源）先分类——规则覆盖 ≥90% 免模型调用（C2 门禁 dev
+# 99.0%/99.5% 双窗口过线）；长低置信才豆包 lite 兜底。兜底必须 ainvoke +
+# 超时——同步 invoke 会阻塞事件循环（route_chat_mode 的既有问题，本批不扩大）。
+async def _judge_intent_llm(prompt: str) -> Optional[str]:
+    """豆包 lite 兜底判定（输出组名）。失败/超时/不可解析返回 None。"""
+    from config.settings import (
+        INTENT_ROUTER_MODEL, INTENT_ROUTER_LLM_TIMEOUT, INTENT_ROUTER_MAX_CHARS)
+    from yuanai_core.pure.intent_router import LLM_CLASSIFIER_PROMPT, parse_llm_group
+    try:
+        llm = get_llm(INTENT_ROUTER_MODEL, reasoning=False, temperature=0,
+                      max_tokens=8, usage_purpose="intent_router")
+        text = (prompt or "")[:INTENT_ROUTER_MAX_CHARS]
+        resp = await asyncio.wait_for(
+            llm.ainvoke([("system", LLM_CLASSIFIER_PROMPT.format(message=text))]),
+            timeout=INTENT_ROUTER_LLM_TIMEOUT)
+        fb = resp.content.strip().lower() if hasattr(resp, "content") else ""
+        return parse_llm_group(fb)
+    except Exception as e:
+        logger.warning("意图兜底判定失败（超时/异常）: %s", e)
+        return None
+
+
+async def _build_intent_decision(prompt: str) -> Optional[dict]:
+    """规则先行 → 按需 LLM 兜底 → make_decision。任何异常返回 None（不下发，
+    本地 legacy 完整兜底——失败兜底必须让失败可感知）。
+
+    生成矩阵（契约见 yuanai_core/pure/intent_router.py）：
+    - direct 命中 → None（direct 永远本地最优先，不下发）
+    - 规则置信 ≥0.4 或短消息（策略跳过兜底）→ rule + not_needed
+    - 长低置信且兜底开关关 → rule + disabled（消费端不偷偷兜底）
+    - 长低置信兜底成功 → llm + ok；超时/异常/不可解析 → rule + failed
+      （消费端 fallback=failed 且长低置信时本地补一次兜底）
+    """
+    from config.settings import INTENT_ROUTER_LLM
+    from yuanai_core.pure.intent_router import (
+        IntentMatch, classifier, make_decision, match_direct, needs_fallback_llm)
+    _t0 = time.time()
+    decision = None
+    try:
+        if match_direct(prompt):
+            return None
+        intent = classifier.classify(prompt)
+        if not needs_fallback_llm(intent, prompt):
+            decision = make_decision(intent, "rule", "not_needed")
+        elif not INTENT_ROUTER_LLM:
+            decision = make_decision(intent, "rule", "disabled")
+        else:
+            group = await _judge_intent_llm(prompt)
+            if group:
+                decision = make_decision(IntentMatch(group, 0.7), "llm", "ok")
+            else:
+                decision = make_decision(intent, "rule", "failed")
+        return decision
+    except Exception as e:
+        logger.warning("意图决策生成异常: %s", e)
+        return None
+    finally:
+        # 日志只记 intent/source/fallback/耗时，不记用户消息全文（隐私纪律）；
+        # request_id 在桥接块 await 处补充记录
+        if decision:
+            logger.info("意图决策: intent=%s source=%s fallback=%s conf=%.2f 耗时=%.0fms",
+                        decision["intent"], decision["source"], decision["fallback"],
+                        decision.get("confidence", 0), (time.time() - _t0) * 1000)
+
+
 # T30 通话记录（2026-11-30，方案 agent-relations-2026-11 §5.2，T3/T4 事件双流升级）：
 # 委派工具（delegate_to_xxx_agent）起止 → task_event——主对话通话卡状态推进的
 # 专门事件流，与 tool 事件并行；状态口径改通话生命周期 working/done/failed/
@@ -855,6 +921,27 @@ async def chat_stream(req: ChatRequest, request: Request):
                 backend = decided_backend
                 backend_event = {"type": "backend_event", "data": {"backend": backend}}
 
+        # ---- T30 P2-10 云端第一跳意图决策（2026-12-01）----
+        # 条件全满足才生成：开关开 / 有用户 / 非强制云端 / backend 已定稿非 cloud /
+        # 未 @定向子智能体 / prompt 非空 / 对端在线且声明 cloud_intent_v1 feature
+        # （旧 exe/claude_bridge 不传 features 天然排除，零感知零成本）。
+        # 规则路径零 API 成本——提前 create_task 与历史/记忆构建并行，桥接块前
+        # await（规则路径此时早已算完，零延迟）。
+        intent_task = None
+        from config.settings import INTENT_ROUTER_ENABLED
+        if (INTENT_ROUTER_ENABLED and user_id and not req.force_cloud
+                and backend != "cloud" and target in ("", "orchestrator")
+                and (req.prompt or "").strip()):
+            from api.v1.agent.router import get_agent_with_features
+            from yuanai_core.pure.intent_router import AGENT_FEATURE_CLOUD_INTENT
+            _ws, _features = get_agent_with_features(user_id)
+            if _ws is not None and AGENT_FEATURE_CLOUD_INTENT in _features:
+                intent_task = asyncio.create_task(_build_intent_decision(req.prompt or ""))
+                # 异常路径兜底：决策内部已 try/except，此回调防
+                # 「Task was destroyed but it is pending」告警
+                intent_task.add_done_callback(
+                    lambda t: t.cancelled() or t.exception())
+
         history = []
         # 信封数组：与 history 锁步构建（system 首项 + 截断说明 + 历史各项 + 末位 prompt 项），
         # 再随 payload 传给本地 Agent（build_input_messages 会重建 dict 丢附加键，
@@ -950,6 +1037,15 @@ async def chat_stream(req: ChatRequest, request: Request):
             import uuid as _uuid
 
             agent_request_id = str(_uuid.uuid4())
+            # T30 P2-10：等第一跳意图决策（规则路径已并行算完，零延迟）。
+            # 非 None 才加键——旧 payload 形状保持不变（旧 exe 无感）
+            intent_decision = None
+            if intent_task is not None:
+                intent_decision = await intent_task
+                if intent_decision:
+                    logger.info("意图决策下发 (req=%s): intent=%s source=%s fallback=%s",
+                                agent_request_id[:8], intent_decision["intent"],
+                                intent_decision["source"], intent_decision["fallback"])
             agent_chat_request = {
                 "type": "chat_request",
                 "request_id": agent_request_id,
@@ -964,6 +1060,8 @@ async def chat_stream(req: ChatRequest, request: Request):
                 # 消息信封（与 messages 等长，本地 Agent 视图滤波用）
                 "envelopes": envelopes,
             }
+            if intent_decision:
+                agent_chat_request["intent_decision"] = intent_decision
             bridged_request_id = await forward_to_agent(user_id, agent_chat_request)
 
             if bridged_request_id:

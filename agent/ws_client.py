@@ -31,11 +31,16 @@ class AgentWSClient:
         capabilities: list[str],
         agent_token: str = "",
         on_chat_request: Optional[Callable[[ChatRequest], AsyncGenerator[AgentEvent, None]]] = None,
+        features: Optional[list[str]] = None,
     ):
         self.server_url = server_url
         self.agent_id = agent_id
         self.agent_name = agent_name
         self.capabilities = capabilities
+        # T30 P2-10 能力协商：hello 独立 features 键（不进 capabilities 防污染
+        # 前端能力标签）；云端仅对声明 AGENT_FEATURE_CLOUD_INTENT 的端生成
+        # 意图决策。默认空=旧行为（云端零成本）
+        self.features = features or []
         self.agent_token = agent_token
         self._on_chat_request = on_chat_request
         self._on_stop_request: Optional[Callable[[str], None]] = None
@@ -83,6 +88,18 @@ class AgentWSClient:
         """注册对话请求处理器"""
         self._on_chat_request = handler
 
+    def _hello_payload(self) -> dict:
+        """hello 注册消息（T30 P2-10 能力协商：features 独立键，
+        不进 capabilities 防污染前端能力标签）"""
+        return {
+            "type": "hello",
+            "data": {
+                "agent_name": self.agent_name,
+                "capabilities": self.capabilities,
+                "features": self.features,
+            },
+        }
+
     async def connect(self):
         """建立 WebSocket 连接并进入消息循环"""
         self._loop = asyncio.get_running_loop()
@@ -110,13 +127,7 @@ class AgentWSClient:
                                          open_timeout=15, additional_headers=extra_headers)
 
                 # 发送注册消息
-                await self._ws.send(json.dumps({
-                    "type": "hello",
-                    "data": {
-                        "agent_name": self.agent_name,
-                        "capabilities": self.capabilities,
-                    },
-                }, ensure_ascii=False))
+                await self._ws.send(json.dumps(self._hello_payload(), ensure_ascii=False))
                 self._status = "online"
                 logger.info("已连接到云端，Agent: %s，能力: %s", self.agent_name, self.capabilities)
                 backoff = RECONNECT_MIN

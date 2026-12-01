@@ -224,6 +224,9 @@ class AgentWSClient:
             target_agent=msg.get("target_agent", ""),
             decision=msg.get("decision"),
             envelopes=msg.get("envelopes", []),  # 信封协议（易漏点：手工重建必须显式补）
+            # T30 P2-10 C4（2026-12-01）：云端第一跳意图决策透传
+            # （易漏点同上；缺失 → None → 本地 legacy 分类逐字节等价）
+            intent_decision=msg.get("intent_decision"),
         )
 
         # 设置当前用户，使 memory / knowledge 等工具能正确隔离用户数据

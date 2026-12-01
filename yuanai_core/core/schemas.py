@@ -24,6 +24,10 @@ class ChatRequest:
     reasoning_effort: str = "low"  # 推理强度（聊天框开关）：low / high
     target_agent: str = ""  # @指定智能体：analysis/collection/automation/claude/orchestrator
     decision: Optional[Dict[str, Any]] = None  # 审批决议（Claude 桥接）：{"decision_id", "approve"} | None
+    # T30 P2-10（2026-12-01）：云端第一跳意图决策（仅新 exe 声明
+    # cloud_intent_v1 feature 后云端才下发；None = 旧 payload → 本地
+    # legacy 分类）。内部 WS 字段，不进浏览器协议（api/v1/models.py）
+    intent_decision: Optional[Dict[str, Any]] = None
     # 消息信封（与 messages 等长对齐，i 位置 = 第 i 条消息的身份元数据）：
     # {"sender","recipient","turn","type"}；空 list = 旧前端无信封（视图滤波退化直通）
     envelopes: List[Dict[str, Any]] = field(default_factory=list)

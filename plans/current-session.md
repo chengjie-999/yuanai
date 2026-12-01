@@ -11,8 +11,8 @@ P1-9 分层记忆（0e82de7，amend 后新 hash）待 GitHub 补推（此前五�
 10054 重置/443 超时/408，网络恢复后一并补推）。
 **P2-10 云端统筹核心化进行中**：C1 共享规则迁移+兼容薄层、C2 命中率
 评估脚本（90% 门禁已过：dev 90 天 305 样本 99.0% / 365 天 2588 样本
-99.5%）、C3 云端第一跳（旧 exe 无感）已落地；C4 本地消费（新 exe 生效）
-→ C5 文档+全量回归；P3 #11 任务经验沉淀层挂账待排期。**T31 DeepSeek
+99.5%）、C3 云端第一跳（旧 exe 无感）、C4 本地消费（新 exe 生效）已落地；
+C5 文档+全量回归收尾；P3 #11 任务经验沉淀层挂账待排期。**T31 DeepSeek
 Harness 适配已登记**（2026-12-01 用户立项「除了 claude code，也适配
 deepseek harness」，方案 plans/dsh-harness-2026-12.md + 看板 T31 行，
 建议 T30 C5 收尾后开工）。
@@ -21,6 +21,29 @@ deepseek harness」，方案 plans/dsh-harness-2026-12.md + 看板 T31 行，
 
 ## 最近改动
 
+- **T30 P2-10-C4 本地消费云端决策落地**（2026-12-01，Commit 4，新 exe
+  生效）：①schemas.py ChatRequest 加 `intent_decision:
+  Optional[Dict[str, Any]] = None`（内部 WS 字段，不进浏览器协议）；
+  ②ws_client _handle_chat_request 重建显式补 intent_decision 透传；
+  ③main.py/tray.py 声明 features=[AGENT_FEATURE_CLOUD_INTENT]
+  （本 commit 起云端才对新 exe 生成决策；claude_bridge 不声明天然排除）；
+  ④orchestrator.py Tier1/1.5 重构：抽 _llm_fallback_classify（解析改用
+  共享层 parse_llm_group 云边同口径，失败返回 None）+ 新增 _resolve_intent
+  消费矩阵（direct 永远本地最优先→决策合法跳过本地分类与兜底
+  cloud_rule/cloud_llm→决策缺失/畸形/未知 intent/非法字段完整 legacy
+  local/local_fallback→fallback=failed 长低置信本地补一次兜底→
+  fallback=disabled 不偷偷兜底→rules_version 漂移 warning 但仍消费，
+  决策解析全走共享层 decision_to_intent 防御）+ stream() 消费改造
+  （日志加来源字段）。测试 test_orchestrator_intent.py 13 项（矩阵
+  逐条+classifier 置 None 证伪+黄金样本 legacy 逐字节等价）+
+  test_ws_client_intent.py 4 项（hello features 独立键/透传/旧 payload
+  None）+ 受影响子集 251 项全绿
+- **T31 DeepSeek Harness 适配立项登记**（2026-12-01）：用户立项「除了
+  claude code，也适配 deepseek harness」——调研（dsh=MCP 客户端即插件、
+  stdio 直连小元AI MCP 可行；headless 不流式/无续聊需桥接层 session 映射）
+  + 适配三层面 L1 终端+MCP 接入/L2 云端桥接/L3 @dsh 委派 + 风险（锁 npm
+  版本薄适配），方案 plans/dsh-harness-2026-12.md + 看板 T31 行，
+  建议 T30 C5 收尾后开工
 - **T30 P2-10-C3 云端第一跳意图决策落地**（2026-12-01，Commit 3，旧 exe
   零感知零成本）：①settings 五开关（INTENT_ROUTER_ENABLED 总熔断/
   INTENT_ROUTER_LLM 兜底开关/INTENT_ROUTER_MODEL/LLM_TIMEOUT=1.2/
@@ -211,19 +234,12 @@ deepseek harness」，方案 plans/dsh-harness-2026-12.md + 看板 T31 行，
 
 ## 下一步
 
-- **T30 P2-10 C4 本地消费（当前，新 exe 生效）**：schemas.py ChatRequest
-  加 `intent_decision: Optional[Dict[str, Any]] = None`（不进浏览器协议）；
-  ws_client _handle_chat_request 重建显式补 `intent_decision=msg.get(...)`
-  （信封协议易漏点）；main.py/tray.py 声明
-  `features=[AGENT_FEATURE_CLOUD_INTENT]`（本 commit 起云端才对新 exe 生成
-  决策）；orchestrator.py 抽 `_llm_fallback_classify()`（解析改用共享
-  parse_llm_group）+ 新增 `_resolve_intent(req, latest_msg)` 消费矩阵
-  （source: direct|cloud_rule|cloud_llm|local_fallback|local——direct 永远
-  本地最优先/畸形未知非法字段→完整 legacy/fallback=failed 长低置信→本地补
-  兜底/disabled→直接消费不兜底/合法→构造 IntentMatch 跳过本地分类/
-  rules_version 漂移 warning 但已知 intent 仍消费/旧 payload 无字段→legacy
-  逐字节等价）+ stream() 改造；测试 test_orchestrator_intent.py +
-  test_ws_client_intent.py
+- **T30 P2-10 C5 文档+全量回归（当前，收尾）**：README 工具系统段 +
+  docs/features.md 意图分类段（云端第一跳/能力协商/本地消费矩阵口径）；
+  方案 agent-relations-2026-11.md §8 #10 状态 → 全部落地 + §10 门禁
+  数字复核；看板 T30 行更新；全量 pytest + 前端 build（无前端改动，
+  按纪律回归）。发布顺序：先后端再 exe（新版 exe 声明 feature 自动
+  生效）；熔断回滚 INTENT_ROUTER_ENABLED=0；回滚后新旧 exe 均回 legacy
 - P1-8（afe4738）+ P1-9 分层记忆（0e82de7，amend 后新 hash）待 GitHub
   补推（此前五次失败：10054 重置/443 超时/408，网络恢复后一并补推）；
   P3 #11 任务经验沉淀层（挂账）待排期

@@ -1191,12 +1191,16 @@ class AgentTray:
                 route = make_route(orchestrator, claude_handler,
                                    claude_enabled=lambda: self.toggles.get("claude", True))
 
+                # T30 P2-10 C4（2026-12-01）：声明 cloud_intent_v1 → 云端
+                # 才为本端生成第一跳意图决策（本地 orchestrator 消费转型）
+                from yuanai_core.pure.intent_router import AGENT_FEATURE_CLOUD_INTENT
                 self._client = AgentWSClient(
                     server_url=self.server_url,
                     agent_id=self.agent_id,
                     agent_name=self.agent_name,
                     capabilities=enabled_skills,
                     agent_token=self.agent_token,
+                    features=[AGENT_FEATURE_CLOUD_INTENT],
                 )
                 self._client.on_chat_request(route)
                 # B1-12 停止联动：云端 stop 事件 → 终止该请求的脚本子进程

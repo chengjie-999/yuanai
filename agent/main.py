@@ -314,12 +314,16 @@ async def run_agent(*, server_url: str, agent_id: str, agent_token: str,
     capabilities = agent_capabilities()
 
     orchestrator = Orchestrator()
+    # T30 P2-10 C4（2026-12-01）：声明 cloud_intent_v1 → 云端才为本端生成
+    # 第一跳意图决策（本地 orchestrator 消费后转型执行体）
+    from yuanai_core.pure.intent_router import AGENT_FEATURE_CLOUD_INTENT
     client = AgentWSClient(
         server_url=server_url,
         agent_id=agent_id,
         agent_name=agent_name,
         capabilities=capabilities,
         agent_token=agent_token,
+        features=[AGENT_FEATURE_CLOUD_INTENT],
     )
 
     # 三路分派：mode=claude → 本机 Claude Code 桥接；@指定子智能体 → 直接调

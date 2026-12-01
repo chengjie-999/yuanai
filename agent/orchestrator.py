@@ -313,6 +313,80 @@ class Orchestrator:
         clean_output = re.sub(r'\n__HTML__URL:\S+', '', clean_output).strip()
         return events, clean_output
 
+    def _llm_fallback_classify(self, latest_msg: str) -> Optional["IntentMatch"]:
+        """Tier1.5 本地 LLM 兜底分类（T30 P2-10 C4 抽自 stream，2026-12-01）：
+        解析改用共享层 parse_llm_group（云边同口径 dict 序组名子串匹配）。
+        失败返回 None（调用方按消费矩阵用规则结果兜底）。"""
+        from yuanai_core.pure.intent_router import (
+            IntentMatch, LLM_CLASSIFIER_PROMPT, parse_llm_group)
+        try:
+            fallback_llm = get_llm(AGENT_MODEL_MAP["orchestrator"],
+                                   temperature=0, verbose=False, streaming=False)
+            resp = fallback_llm.invoke([
+                SystemMessage(content=LLM_CLASSIFIER_PROMPT.format(message=latest_msg)),
+            ])
+            fb = resp.content.strip().lower() if hasattr(resp, "content") else ""
+            group = parse_llm_group(fb)
+            if group:
+                logger.info("LLM 降级分类 → %s", group)
+                return IntentMatch(group, 0.7)
+            return None
+        except Exception as e:
+            # 2026-10-19：此前 NameError（INTENT_TOOL_GROUPS 未导入）被 debug 吞掉，
+            # 降级分类永久哑火——修复导入后用 warning 记录真实失败
+            logger.warning("LLM 降级分类失败: %s", e)
+            return None
+
+    def _resolve_intent(self, req: ChatRequest, latest_msg: str):
+        """意图解析消费矩阵（T30 P2-10 C4，2026-12-01）——本地 orchestrator
+        转型执行体：云端第一跳决策合法则跳过本地分类与兜底。
+
+        返回 (IntentMatch, source)。source: direct | cloud_rule | cloud_llm |
+        local_fallback | local。矩阵：
+        1. direct 命中 → 本地直接执行，永远优先于云端决策
+        2. 决策缺失/畸形/未知 intent/非法字段 → 完整 legacy（本地分类+兜底）
+        3. fallback=failed 且长低置信 → 本地补一次兜底；失败用云端规则结果
+        4. fallback=disabled → 直接消费云端结果，不偷偷兜底
+        5. 合法 → 构造 IntentMatch 跳过本地分类与兜底
+        6. rules_version 不一致 → warning 但已知 intent 仍消费
+        """
+        from yuanai_core.pure.intent_router import (
+            IntentMatch, RULES_VERSION, classifier as intent_clf,
+            decision_to_intent, match_direct, needs_fallback_llm)
+
+        # 1. direct 永远本地最优先（云端对 direct 不下发决策，双保险）
+        direct = match_direct(latest_msg)
+        if direct:
+            return direct, "direct"
+
+        decision = getattr(req, "intent_decision", None) or {}
+        cloud_intent = decision_to_intent(decision) if decision else None
+
+        if cloud_intent is not None:
+            # 6. 版本漂移：warning 但已知 intent 仍消费（前向兼容）
+            if decision.get("rules_version") != RULES_VERSION:
+                logger.warning("云端意图决策版本漂移 (本地=%s, 云端=%s): %s",
+                               RULES_VERSION, decision.get("rules_version"),
+                               decision.get("intent"))
+            src = "cloud_llm" if decision.get("source") == "llm" else "cloud_rule"
+            if decision.get("fallback") == "disabled":
+                return cloud_intent, src  # 4. 云端兜底开关关——本地不偷偷兜底
+            if (decision.get("fallback") == "failed"
+                    and needs_fallback_llm(cloud_intent, latest_msg)):
+                # 3. 云端兜底失败且长低置信 → 本地补一次兜底
+                fb = self._llm_fallback_classify(latest_msg)
+                if fb is not None:
+                    return fb, "local_fallback"
+            return cloud_intent, src  # 5. 合法决策直接消费（含 failed 短消息）
+
+        # 2. 决策缺失/非法 → 完整 legacy：本地分类 + 本地兜底
+        intent = intent_clf.classify(latest_msg)
+        if needs_fallback_llm(intent, latest_msg) and latest_msg:
+            fb = self._llm_fallback_classify(latest_msg)
+            if fb is not None:
+                return fb, "local_fallback"
+        return intent, "local"
+
     async def stream_target(self, req: ChatRequest, skill_name: str) -> AsyncGenerator[AgentEvent, None]:
         """确定性分派：@指定子 Agent 时跳过统筹 LLM，直接调对应 skill Agent。
 
@@ -375,7 +449,13 @@ class Orchestrator:
                 item["tool_call_id"] = v["tool_call_id"]
             input_messages.append(item)
 
-        # ---- Tier 1: 意图分类（零 API 成本）----
+        # ---- 意图解析（T30 P2-10 C4，2026-12-01）----
+        # 云端第一跳决策消费矩阵（_resolve_intent）：direct 永远本地最优先 →
+        # 决策合法跳过本地分类与兜底（cloud_rule/cloud_llm）→ 决策缺失/非法
+        # 走完整 legacy（本地分类 + 本地兜底，local/local_fallback）→
+        # fallback=failed 且长低置信本地补一次兜底（local_fallback）→
+        # fallback=disabled 直接消费不偷偷兜底。旧 exe 云端不下发（能力
+        # 协商），legacy 路径逐字节等价。
         latest_msg = self._extract_latest_message(input_messages)
         # 2026-10-19 修复：带图片请求 content 是 list（chat.py 构造多模态），
         # classify 里 .strip() 抛 AttributeError → 取纯文本部分
@@ -383,34 +463,10 @@ class Orchestrator:
             latest_msg = "".join(
                 str(c.get("text", "")) if isinstance(c, dict) else str(c)
                 for c in latest_msg)
-        from agent.intent_classifier import classifier as intent_clf
-        intent = intent_clf.classify(latest_msg)
+        intent, intent_source = self._resolve_intent(req, latest_msg)
 
-        logger.info("意图分类: %s (置信度 %.2f, 消息前50字: %s)",
-                    intent.group, intent.confidence, latest_msg[:50])
-
-        # ---- Tier 1.5: 低置信度降级到 mini LLM 分类 ----
-        if intent_clf.needs_fallback_llm(intent, latest_msg) and latest_msg:
-            try:
-                from agent.intent_classifier import LLM_CLASSIFIER_PROMPT, INTENT_TOOL_GROUPS
-                fallback_llm = get_llm(AGENT_MODEL_MAP["orchestrator"],
-                                       temperature=0, verbose=False, streaming=False)
-                resp = fallback_llm.invoke([
-                    SystemMessage(content=LLM_CLASSIFIER_PROMPT.format(message=latest_msg)),
-                ])
-                fb = resp.content.strip().lower() if hasattr(resp, "content") else ""
-                for group in INTENT_TOOL_GROUPS:
-                    if group in fb:
-                        intent = intent_clf.__class__.__new__(intent_clf.__class__)
-                        intent.group = group
-                        intent.confidence = 0.7
-                        intent.is_direct = False
-                        logger.info("LLM 降级分类 → %s", group)
-                        break
-            except Exception as e:
-                # 2026-10-19：此前 NameError（INTENT_TOOL_GROUPS 未导入）被 debug 吞掉，
-                # 降级分类永久哑火——修复导入后用 warning 记录真实失败
-                logger.warning("LLM 降级分类失败: %s", e)
+        logger.info("意图分类: %s (置信度 %.2f, 来源: %s, 消息前50字: %s)",
+                    intent.group, intent.confidence, intent_source, latest_msg[:50])
 
         # ---- Tier 2: 直接命令（绕过 LLM）----
         if intent.is_direct:

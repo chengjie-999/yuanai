@@ -5,16 +5,35 @@
 ## 当前任务
 
 **智能体关系架构重设计（2026-11-30 用户立项并拍板，D1-D5=B/A/A/A/A）**：
-**P0 五项 + P1 四项（#6-#9）全部落地**——P0 五项+P1-6/P1-7 已提交
+P0 五项 + P1 四项（#6-#9）全部落地——P0 五项+P1-6/P1-7 已提交
 （0bb280e/b0e5b4b/7feb008，GitHub 已推）；P1-8 关系图（afe4738）与
 P1-9 分层记忆（0e82de7，amend 后新 hash）待 GitHub 补推（此前五次失败：
-10054 重置/443 超时/408，网络恢复后一并补推）；P2 #10 云端统筹核心化、
-P3 #11 任务经验沉淀层挂账待排期。
+10054 重置/443 超时/408，网络恢复后一并补推）。
+**P2-10 云端统筹核心化已开工**：C1 共享规则迁移+兼容薄层已落地（本次
+commit），C2 命中率评估脚本（90% 门禁）→ C3 云端第一跳（旧 exe 无感）
+→ C4 本地消费（新 exe 生效）→ C5 文档+全量回归；P3 #11 任务经验沉淀层
+挂账待排期。
 分享批次（07b37c6）+ 红点修复（b013388）仍待用户自测推拉建；生产修复
 批次等用户重启 exe Agent 验证后走管理员验收 18 项 → 放量。
 
 ## 最近改动
 
+- **T30 P2-10-C1 意图分类迁移共享层**（2026-12-01，方案任务 #10，Commit 1
+  零行为变化）：①新建 yuanai_core/pure/intent_router.py——从
+  agent/intent_classifier.py 全量迁移（IntentMatch/INTENT_TOOL_GROUPS/
+  关键词表/直接命令正则/IntentClassifier/LLM_CLASSIFIER_PROMPT/单例），
+  历史怪癖原样保留（空格归一化致 "start browser" 永不命中、"计划" 优先
+  覆盖、simple_query 合并、0.4 阈值、<20 字跳过兜底）；新增云端第一跳
+  契约件：RULES_VERSION=1 / AGENT_FEATURE_CLOUD_INTENT="cloud_intent_v1" /
+  match_direct / score_intents / parse_llm_group（严格复刻 Tier1.5 dict
+  序子串匹配）/ needs_fallback_llm 模块级包装 / make_decision /
+  decision_to_intent（非法一律返回 None 走 legacy——失败兜底可感知）。
+  顶层纯 stdlib，禁 import config/langchain/db；②agent/intent_classifier.py
+  改兼容薄层纯 re-export（orchestrator/test_plan_tools/test_web_search
+  存量 import 站点身份不变）；③exe spec hiddenimports 补
+  yuanai_core.pure.intent_router。测试 test_intent_router.py 40 项（黄金
+  样本 19 条含置信度精确断言/direct 三式/怪癖锁死/20 字边界/决策合法性/
+  薄层身份断言）+ test_plan_tools + test_web_search 共 60 项全绿
 - **T30 P1-9 per-agent 分层记忆全链落地**（2026-12-01，方案任务 #9，P1
   收官）：①存储层 yuanai_core/agent_memory.py——data/.yuan/{uid}/
   agent_memory/{agent}/：MEMORY.md 索引（≤200 行，## slug — 摘要自动维护）
@@ -159,11 +178,15 @@ P3 #11 任务经验沉淀层挂账待排期。
 
 ## 下一步
 
-- **T30 P1 全部收官**：P1-8（afe4738）+ P1-9 分层记忆（0e82de7，
-  amend 后新 hash）待 GitHub 补推（此前五次失败：10054 重置/443 超时/408，
-  网络恢复后一并补推）；
-  P2 #10 云端统筹核心化（先测意图路由命中率）+ P3 #11 任务经验沉淀层
-  （挂账）待排期
+- **T30 P2-10 C2 命中率评估脚本 + 90% 门禁**（当前）：新建
+  scripts/eval_intent_router.py（只读取数：get_mysql_config + 独立
+  create_engine 纯 SELECT，禁调 db.session.get_db() 防 DDL 副作用）+
+  test_intent_router_eval.py，连 dev MySQL 跑 --days 90 --limit 3000，
+  门禁口径 policy_no_model_rate = 1 - model_candidates/samples ≥ 0.90，
+  数字回填方案 §10；未达标只调规则重跑，未过门禁不进 C3
+- P1-8（afe4738）+ P1-9 分层记忆（0e82de7，amend 后新 hash）待 GitHub
+  补推（此前五次失败：10054 重置/443 超时/408，网络恢复后一并补推）；
+  P3 #11 任务经验沉淀层（挂账）待排期
 - P1-7 Agent View 面板交互（attach 过滤/peek/任务清单）需 Agent 在线才可
   进入执行窗口——本地测试账号无 Agent 绑定，待用户真机自测（CC 窗口 +
   自动化窗口各过一遍）

@@ -1394,6 +1394,19 @@ async def session_calls(request: Request, session_id: str):
     return {"calls": db.get_agent_calls(session_id)}
 
 
+@router.get("/calls/by-agent/{agent}")
+async def agent_calls(request: Request, agent: str):
+    """某 agent 全部通话记录（T30 P1-7，2026-12-01）：Agent View 任务列表
+    数据源——执行窗口一行一个通话任务（跨会话，只查自己）。"""
+    uid = _get_user_id(request)
+    if not uid:
+        raise HTTPException(status_code=401, detail="未登录")
+    if agent not in ("claude", "automation"):
+        raise HTTPException(status_code=400, detail="未知 agent")
+    db = _get_db()
+    return {"calls": db.get_agent_calls_by_agent(uid, agent)}
+
+
 @router.get("/approvals/pending")
 async def approvals_pending(request: Request):
     """当前用户挂起审批数（T30 P1-6，2026-11-30）：侧栏智能体清单

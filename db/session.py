@@ -3201,20 +3201,42 @@ class AgentDatabase:
             q = sess.query(AgentCall).filter(
                 AgentCall.session_id == str(session_id)[:36]) \
                 .order_by(AgentCall.id.desc()).limit(max(1, min(100, int(limit))))
-            for r in q.all():
-                rows.append({
-                    "task_id": r.task_id, "from_agent": r.from_agent,
-                    "to_agent": r.to_agent, "goal": r.goal, "status": r.status,
-                    "summary": r.summary, "artifacts_json": r.artifacts_json,
-                    "error": r.error, "phase": r.phase, "progress": r.progress,
-                    "duration_seconds": r.duration_seconds,
-                    "created_at": str(r.created_at)[:19] if r.created_at else "",
-                    "started_at": str(r.started_at)[:19] if r.started_at else "",
-                    "finished_at": str(r.finished_at)[:19] if r.finished_at else "",
-                })
+            rows = [self._agent_call_row(r) for r in q.all()]
         finally:
             sess.close()
         return rows
+
+    def get_agent_calls_by_agent(self, user_id: int, to_agent: str,
+                                 limit: int = 100) -> list:
+        """某 agent 全部通话记录（T30 P1-7 Agent View 任务列表数据源，
+        2026-12-01）：跨会话按新→旧——执行窗口一行一个通话任务
+        （running/done/failed + 时长），attach 进入看完整日志。"""
+        rows = []
+        sess = self.Session()
+        try:
+            q = (sess.query(AgentCall)
+                 .filter(AgentCall.user_id == int(user_id),
+                         AgentCall.to_agent == str(to_agent))
+                 .order_by(AgentCall.id.desc())
+                 .limit(max(1, min(200, int(limit)))))
+            rows = [self._agent_call_row(r) for r in q.all()]
+        finally:
+            sess.close()
+        return rows
+
+    @staticmethod
+    def _agent_call_row(r) -> dict:
+        """agent_calls 行 → 通话卡/Agent View 行字典（两处列表共用口径）"""
+        return {
+            "task_id": r.task_id, "from_agent": r.from_agent,
+            "to_agent": r.to_agent, "goal": r.goal, "status": r.status,
+            "summary": r.summary, "artifacts_json": r.artifacts_json,
+            "error": r.error, "phase": r.phase, "progress": r.progress,
+            "duration_seconds": r.duration_seconds,
+            "created_at": str(r.created_at)[:19] if r.created_at else "",
+            "started_at": str(r.started_at)[:19] if r.started_at else "",
+            "finished_at": str(r.finished_at)[:19] if r.finished_at else "",
+        }
 
     # ===================== 订阅档（0039，2026-11-21 盈利第二批） =====================
 

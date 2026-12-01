@@ -1143,3 +1143,13 @@ export async function workspaceCall(op: string, payload: Record<string, unknown>
     throw Object.assign(new Error(e?.message || '网络错误'), { detail: e?.detail })
   }
 }
+
+// ---- T30 P1-7 Agent View 任务列表（2026-12-01）：某 agent 全部通话记录（跨会话）----
+export async function agentCalls(agent: string): Promise<any[]> {
+  try {
+    const res = await fetch(`${API_BASE}/chat/calls/by-agent/${encodeURIComponent(agent)}`, { headers: authHeaders() })
+    if (!res.ok) return []
+    const data = await safeJson(res)
+    return Array.isArray(data?.calls) ? data.calls : []
+  } catch { return [] }
+}

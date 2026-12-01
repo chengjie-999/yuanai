@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
-import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, API_BASE, getToken, authHeaders, shareSession, shareMessage, shareCodeBlock, fetchUserPrefs, putUserPrefs } from '../api'
+import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, API_BASE, getToken, authHeaders, shareSession, shareMessage, shareCodeBlock, fetchUserPrefs, putUserPrefs, agentCalls as fetchAgentCalls } from '../api'
 import type { ChatMessage } from '../types'
 import { senderFromTool, AGENT_CONFIG, SCRIPT_LABELS } from '../config/agents'
 import { encodeMsg, newMsgId, buildHistoryWithToolContext, copyText } from './chat/helpers'
@@ -7,6 +7,7 @@ import { setContextSid } from './chat/ContextUsageBadge'
 import Modal from './Modal'
 import Sidebar from './chat/Sidebar'
 import ChatView from './chat/ChatView'
+import AgentTaskPanel, { type AgentCallRow } from './chat/AgentTaskPanel'
 import InstallBanner from './chat/InstallBanner'
 import VoiceCall from './chat/VoiceCall'
 import ZoomableImage from './chat/ZoomableImage'
@@ -15,7 +16,7 @@ import { useAutoRead, setAutoReadValue, wasAutoReadTouched } from '../hooks/useA
 import { useStreamingRead } from '../hooks/useStreamingRead'
 import { useAnswerTone, playAnswerTone } from '../hooks/useAnswerTone'
 import { useTheme } from '../contexts/ThemeContext'
-import { ChevronLeftIcon, ChevronRightIcon, ArrowLeftIcon, LinkIcon, SparklesIcon } from './icons'
+import { ChevronLeftIcon, ChevronRightIcon, ArrowLeftIcon, LinkIcon, SparklesIcon, ClipboardIcon } from './icons'
 
 // 子页面懒加载（对话内浮窗/浮层宿主，统一入口形态 2026-10-17）
 const PlanPageLazy = lazy(() => import('../pages/PlanPage'))
@@ -204,6 +205,12 @@ export default function ChatPage({ user }: { user?: any }) {
   const [agentKind, setAgentKind] = useState<'chat' | 'claude' | 'automation'>('chat')
   const agentKindRef = useRef<'chat' | 'claude' | 'automation'>('chat')
   agentKindRef.current = agentKind
+  // T30 P1-7（2026-12-01）：Agent View——该 agent 全部通话任务（agent_calls
+  // 跨会话，15s 轮询）；attach 过滤=窗口只显示该通话的指令块+执行卡
+  const [agentCalls, setAgentCalls] = useState<AgentCallRow[]>([])
+  const [taskPanelOpen, setTaskPanelOpen] = useState(false)
+  const [filterTaskId, setFilterTaskId] = useState('')
+  const [filterGoal, setFilterGoal] = useState('')
   // T6-P1 候选区轻提示（2026-11-21）：本会话 pending 候选数 >0 时输入区上方小字链接
   const [candHint, setCandHint] = useState(0)
   // T3 任务卡双流（2026-11-21）：本轮流中委派实时状态（task_event 驱动）——
@@ -584,6 +591,23 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     return () => clearInterval(interval)
   }, [])
 
+  // T30 P1-7（2026-12-01）：执行窗口 Agent View 任务列表轮询（15s 口径与
+  // syncPoll 同节奏；执行内容由服务端直写会话，本列表跨端/刷新追平）
+  useEffect(() => {
+    if (agentKind === 'chat') {
+      setAgentCalls([]); setTaskPanelOpen(false); setFilterTaskId(''); setFilterGoal('')
+      return
+    }
+    let alive = true
+    const poll = async () => {
+      const list = await fetchAgentCalls(agentKind)
+      if (alive) setAgentCalls(list)
+    }
+    poll()
+    const t = setInterval(poll, 15000)
+    return () => { alive = false; clearInterval(t) }
+  }, [agentKind])
+
   // 当前模式对应的 Agent 掉线时自动回落到云端（首次轮询完成前不判定）
   useEffect(() => {
     if (!statusKnown) return
@@ -751,6 +775,8 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     const seq = ++switchSeqRef.current
     setAgentKind(kind)
     setTargetAgent('')  // 切窗清定向（openSession 按 dmTargets 恢复）
+    // T30 P1-7：切窗口重置通话 attach 过滤（过滤状态跟随窗口，不回 chat 不残留）
+    setFilterTaskId(''); setFilterGoal('')
     const list = await listSessions(kind)  // 显式 kind 过滤（chat 窗口不混入执行会话）
     if (seq !== switchSeqRef.current) return false
     setSessions(list)
@@ -1508,6 +1534,9 @@ ${full}
     // sweep 审查修复：历史加载失败时禁止发送——/chat/save 全量替换会清空既有历史
     if (loadFailed) { flashNotice('历史加载失败：直接发送会覆盖本会话历史，请刷新页面重试'); return }
     if (!text) return
+    // T30 P1-7：attach 通话过滤中发直聊 → 自动退出该通话视图（新消息无
+    // task_id，留在过滤态会让用户以为消息丢了）
+    if (agentKindRef.current !== 'chat' && filterTaskId) { setFilterTaskId(''); setFilterGoal('') }
     const sentImages = images.length > 0 ? [...images] : undefined
     // T16 批次 2（2026-11-18）：生成中 Enter = 排队自动发送（原行为=阻断提示）；
     // 「停止」按钮保留显式停止。队列上限 5 条，流完成/停止后链式出队
@@ -1693,6 +1722,56 @@ ${full}
       tip: autoDevs.slice(0, 3).map((a) => `${a.agent_name}：${capTip(a.capabilities, 'claude_code')}`).join('；') },
   ]
 
+  // T30 P1-7（2026-12-01）：执行窗口身份卡——本窗口 agent 的能力声明
+  //（多设备取并集，最多 4 枚 chip）+ 在线设备名
+  const kindDevs = agentKind === 'claude' ? claudeDevs : autoDevs
+  const kindCaps = Array.from(new Set(
+    kindDevs.flatMap((a) => a.capabilities || [])
+      .filter((c) => agentKind === 'claude' || c !== 'claude_code'),
+  )).slice(0, 4)
+  const kindDevTip = kindDevs.slice(0, 2).map((a) => a.agent_name).join('、')
+    + (kindDevs.length > 2 ? ` 等 ${kindDevs.length} 台` : '')
+  // attach 通话过滤：窗口只显示该通话的指令块（i+task_id）与执行卡（d+task_id）
+  const displayMessages = (agentKind !== 'chat' && filterTaskId)
+    ? messages.filter((m) => m.msg_id === 'i' + filterTaskId || m.msg_id === 'd' + filterTaskId)
+    : messages
+
+  // T30 P1-7：执行窗口布局（身份卡 + 通话过滤横幅 + 消息流 + 任务列表面板）
+  // 与 chat 窗口共用同一 ChatView（messages 已是过滤后口径）
+  const chatViewEl = <ChatView
+        messages={displayMessages} loading={loading} user={user}
+        agentKind={agentKind}
+        setExpandedImage={setExpandedImage}
+        input={input} setInput={setInput} handleSend={handleSend}
+        images={images} setImages={setImages}
+        currentSid={currentSid}
+        sessions={sessions}
+        dmTarget={dmTargets[currentSid] || ''}
+        ccActivity={ccActivity}
+        claudeOnline={claudeOnline}
+        autoRead={autoRead}
+        autoReadTick={autoReadTick}
+        pendingApproval={pendingApproval} handleDecision={handleDecision}
+        likes={feedback} editingIndex={editingIndex} setEditingIndex={setEditingIndex}
+        onEditMessage={handleEditMessage} onFeedback={handleFeedback} onReport={handleReport}
+        onRegenerate={handleRegenerate} onContinue={() => handleSend('继续')}
+        onStartVoiceCall={startVoiceCallWithPermission}
+        entMode={entMode} toggleEntMode={toggleEntMode}
+        onStop={stopStream} notice={notice}
+        onSuggest={handleSend}
+        sendTick={sendTick}
+        onOpenPanel={handleOpenPanel}
+        onSwitchWindow={handleSwitchKind}
+        onShareMessage={handleShareMessage}
+        onShareCodeBlock={handleShareCodeBlock}
+      />
+  // attach：进入该通话（面板高亮 + 窗口只显示此任务日志）；手机先收面板露出日志
+  const handleAttachCall = (taskId: string, goal: string) => {
+    setFilterTaskId(taskId); setFilterGoal(goal)
+    if (isMobile) setTaskPanelOpen(false)
+  }
+  const handleClearCallFilter = () => { setFilterTaskId(''); setFilterGoal('') }
+
   return (
     <>
     <style>{`
@@ -1852,58 +1931,99 @@ ${full}
       {/* PWA 安装横幅（T17，2026-11-18）：Chrome/Edge 捕获到安装事件且未拒绝过时提示；
           拒绝后记档不再烦（设置页「安装到桌面」卡随时可再装） */}
       <InstallBanner />
-      {/* 执行窗口壳（多窗口 P1，2026-11-13）：长任务智能体头部条——身份/在线/最近活动；
-          P2 起消息流换执行时间线渲染，本条保留为窗口身份栏 */}
-      {agentKind !== 'chat' && (
-        <div style={{
-          margin: '8px 16px 0', padding: '6px 12px', borderRadius: 8,
-          background: 'var(--bg-primary)', border: '1px solid var(--border)',
-          display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-secondary)',
-          boxShadow: '0 1px 3px var(--shadow-sm)', flexShrink: 0,
-        }}>
-          <span style={{ width: 8, height: 8, borderRadius: '50%', background: AGENT_CONFIG[agentKind].color, flexShrink: 0 }} />
-          <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{AGENT_CONFIG[agentKind].label}</span>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-            <span style={{
-              width: 6, height: 6, borderRadius: '50%', flexShrink: 0,
-              background: (agentKind === 'claude' ? claudeOnline : localOnline) ? 'var(--success)' : 'var(--text-muted)',
-            }} />
-            {(agentKind === 'claude' ? claudeOnline : localOnline) ? '在线' : '离线'}
-          </span>
-          <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-muted)' }}>
-            {agentKind === 'claude' && ccActivity?.latest
-              ? `最近活动 · ${ccActivity.latest.time}`
-              : '独立上下文 · 执行过程不占用主对话'}
-          </span>
+      {/* 执行窗口（多窗口 P1，2026-11-13 + T30 P1-7，2026-12-01）：Agent 会话视图——
+          身份卡（在线/能力声明/设备）+ Agent View 式任务列表面板 + 直聊输入框；
+          attach 进入某通话=窗口只显示该任务日志（过滤横幅可退出） */}
+      {agentKind !== 'chat' ? (
+        <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+            <div style={{
+              margin: '8px 16px 0', padding: '6px 12px', borderRadius: 8,
+              background: 'var(--bg-primary)', border: '1px solid var(--border)',
+              display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-secondary)',
+              boxShadow: '0 1px 3px var(--shadow-sm)', flexShrink: 0,
+            }}>
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: AGENT_CONFIG[agentKind].color, flexShrink: 0 }} />
+              <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{AGENT_CONFIG[agentKind].label}</span>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                <span style={{
+                  width: 6, height: 6, borderRadius: '50%', flexShrink: 0,
+                  background: (agentKind === 'claude' ? claudeOnline : localOnline) ? 'var(--success)' : 'var(--text-muted)',
+                }} />
+                {(agentKind === 'claude' ? claudeOnline : localOnline) ? '在线' : '离线'}
+              </span>
+              {/* 能力声明 chips（在线设备的并集；离线为空时给出离线提示） */}
+              {kindCaps.length > 0 ? kindCaps.map((c) => (
+                <span key={c} style={{
+                  flexShrink: 0, fontSize: 10.5, color: 'var(--text-secondary)',
+                  background: 'var(--bg-input)', borderRadius: 999, padding: '1px 8px',
+                  border: '1px solid var(--border)', whiteSpace: 'nowrap',
+                }}>{capLabel(c)}</span>
+              )) : (
+                <span style={{ flexShrink: 0, fontSize: 11, color: 'var(--text-muted)' }}>
+                  {agentKind === 'claude' ? 'Claude Code 桥接' : '数据分析 · 采集 · 自动化'}
+                </span>
+              )}
+              <span className="yuan-tip" data-tip={`在线设备：${kindDevTip || '无（Agent 未运行）'}`}
+                style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-muted)' }}>
+                {agentKind === 'claude' && ccActivity?.latest
+                  ? `最近活动 · ${ccActivity.latest.time}`
+                  : '独立上下文 · 执行过程不占用主对话'}
+              </span>
+              {/* Agent View 任务列表开关（一行一个通话任务） */}
+              <button onClick={() => setTaskPanelOpen((v) => !v)}
+                className="yuan-tip" data-tip="通话任务列表——一行一个任务，点击进入该通话日志"
+                aria-label="通话任务列表"
+                style={{
+                  flexShrink: 0, cursor: 'pointer', fontSize: 11.5,
+                  display: 'inline-flex', alignItems: 'center', gap: 4,
+                  padding: '2px 9px', borderRadius: 999, lineHeight: 1.6,
+                  border: `1px solid ${taskPanelOpen ? AGENT_CONFIG[agentKind].color : 'var(--border)'}`,
+                  color: taskPanelOpen ? AGENT_CONFIG[agentKind].color : 'var(--text-secondary)',
+                  background: 'var(--bg-input)', whiteSpace: 'nowrap',
+                }}>
+                <ClipboardIcon size={11} /> 任务 {agentCalls.length}
+              </button>
+            </div>
+            {/* attach 通话过滤横幅：正在查看某次通话——返回完整时间线 */}
+            {filterTaskId && (
+              <div style={{
+                margin: '6px 16px 0', padding: '5px 12px', borderRadius: 8,
+                background: 'var(--accent-soft)', border: '1px solid var(--accent)',
+                display: 'flex', alignItems: 'center', gap: 8, fontSize: 12,
+                color: 'var(--text-primary)', flexShrink: 0,
+              }}>
+                <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  正在查看通话：{filterGoal || filterTaskId.slice(0, 12)}
+                </span>
+                <span onClick={handleClearCallFilter} className="yuan-tip" data-tip="显示全部执行日志"
+                  aria-label="返回完整时间线"
+                  style={{ cursor: 'pointer', flexShrink: 0, fontSize: 11.5, color: 'var(--accent)', whiteSpace: 'nowrap', padding: '1px 9px', borderRadius: 999, border: '1px solid var(--accent)' }}>
+                  返回完整时间线
+                </span>
+              </div>
+            )}
+            {chatViewEl}
+          </div>
+          {taskPanelOpen && !isMobile && (
+            <AgentTaskPanel calls={agentCalls} filterTaskId={filterTaskId}
+              onAttach={handleAttachCall} onClearFilter={handleClearCallFilter}
+              onClose={() => setTaskPanelOpen(false)} />
+          )}
+          {taskPanelOpen && isMobile && (
+            <div style={{
+              position: 'absolute', top: 0, right: 0, bottom: 0, zIndex: 20,
+              display: 'flex', boxShadow: '-4px 0 12px var(--shadow-sm)',
+            }}>
+              <AgentTaskPanel calls={agentCalls} filterTaskId={filterTaskId}
+                onAttach={handleAttachCall} onClearFilter={handleClearCallFilter}
+                onClose={() => setTaskPanelOpen(false)} />
+            </div>
+          )}
         </div>
+      ) : (
+        chatViewEl
       )}
-      <ChatView
-            messages={messages} loading={loading} user={user}
-            agentKind={agentKind}
-            setExpandedImage={setExpandedImage}
-            input={input} setInput={setInput} handleSend={handleSend}
-            images={images} setImages={setImages}
-            currentSid={currentSid}
-            sessions={sessions}
-            dmTarget={dmTargets[currentSid] || ''}
-            ccActivity={ccActivity}
-            claudeOnline={claudeOnline}
-            autoRead={autoRead}
-            autoReadTick={autoReadTick}
-            pendingApproval={pendingApproval} handleDecision={handleDecision}
-            likes={feedback} editingIndex={editingIndex} setEditingIndex={setEditingIndex}
-            onEditMessage={handleEditMessage} onFeedback={handleFeedback} onReport={handleReport}
-            onRegenerate={handleRegenerate} onContinue={() => handleSend('继续')}
-            onStartVoiceCall={startVoiceCallWithPermission}
-            entMode={entMode} toggleEntMode={toggleEntMode}
-            onStop={stopStream} notice={notice}
-            onSuggest={handleSend}
-            sendTick={sendTick}
-            onOpenPanel={handleOpenPanel}
-            onSwitchWindow={handleSwitchKind}
-            onShareMessage={handleShareMessage}
-            onShareCodeBlock={handleShareCodeBlock}
-          />
       </>
         )}
       </div>

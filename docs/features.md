@@ -268,7 +268,9 @@
 
 ### 意图分类器（零成本）
 
-`agent/intent_classifier.py` — 关键词匹配 + LLM 降级，直接命令（如 "200+300"）跳过 LLM 直接执行工具，节省 30-55% token。
+`yuanai_core/pure/intent_router.py`（单一事实源，`agent/intent_classifier.py` 为兼容薄层）——关键词匹配 + LLM 降级，直接命令（如 "200+300"）跳过 LLM 直接执行工具，节省 30-55% token。
+
+**云端第一跳意图路由（2026-12，T30 P2-10）**：意图分类上云——云端用同一共享规则先行判定（规则覆盖实测 99%+ 免模型调用，dev 90 天 305 样本 99.0% / 365 天 2588 样本 99.5%），仅长低置信消息才豆包 lite 兜底（1.2s 超时）；决策随 WS `chat_request.intent_decision` 下发（`{v, rules_version, intent, confidence, source: rule|llm, fallback}`）。能力协商：新 exe WS hello 声明 `features: ["cloud_intent_v1"]` 云端才生成/下发——旧 exe 零感知零成本。本地消费矩阵：direct 命令永远本地最优先 → 决策合法跳过本地分类与兜底 → 云端兜底失败（fallback=failed）长低置信本地补一次兜底 → fallback=disabled 不偷偷兜底 → 决策缺失/畸形完整本地 legacy。开关：`INTENT_ROUTER_ENABLED`（总熔断）/`INTENT_ROUTER_LLM`（兜底开关）。
 
 ## Skill 系统（融合后：脚本工具直调）
 

@@ -9,18 +9,27 @@ P0 五项 + P1 四项（#6-#9）全部落地——P0 五项+P1-6/P1-7 已提交
 （0bb280e/b0e5b4b/7feb008，GitHub 已推）；P1-8 关系图（afe4738）与
 P1-9 分层记忆（0e82de7，amend 后新 hash）待 GitHub 补推（此前五次失败：
 10054 重置/443 超时/408，网络恢复后一并补推）。
-**P2-10 云端统筹核心化进行中**：C1 共享规则迁移+兼容薄层、C2 命中率
-评估脚本（90% 门禁已过：dev 90 天 305 样本 99.0% / 365 天 2588 样本
-99.5%）、C3 云端第一跳（旧 exe 无感）、C4 本地消费（新 exe 生效）已落地；
-C5 文档+全量回归收尾；P3 #11 任务经验沉淀层挂账待排期。**T31 DeepSeek
-Harness 适配已登记**（2026-12-01 用户立项「除了 claude code，也适配
-deepseek harness」，方案 plans/dsh-harness-2026-12.md + 看板 T31 行，
-建议 T30 C5 收尾后开工）。
+**P2-10 云端统筹核心化已全部落地（C1-C5 五 commit，2026-12-01）**：
+C1 共享规则迁移+兼容薄层（零行为变化）、C2 命中率门禁（dev 90 天 305
+样本 99.0% / 365 天 2588 样本 99.5% 过 90% 线）、C3 云端第一跳（旧 exe
+零感知，能力协商 cloud_intent_v1 门控）、C4 本地消费（orchestrator 转型
+执行体，direct 永远本地最优先）、C5 文档+全量回归（1267 全绿+E2E 10 绿
++build 绿）。**直发层留 10b 增量**；P3 #11 任务经验沉淀层挂账待排期。
+**T31 DeepSeek Harness 适配已登记**（2026-12-01 用户立项「除了 claude
+code，也适配 deepseek harness」，方案 plans/dsh-harness-2026-12.md +
+看板 T31 行，建议 T30 C5 收尾后开工）。
 分享批次（07b37c6）+ 红点修复（b013388）仍待用户自测推拉建；生产修复
 批次等用户重启 exe Agent 验证后走管理员验收 18 项 → 放量。
 
 ## 最近改动
 
+- **T30 P2-10-C5 文档+全量回归收尾（2026-12-01，Commit 5）**：README
+  工具系统段 + docs/features.md 意图分类段改写（单一事实源
+  intent_router.py + 云端第一跳/能力协商/本地消费矩阵/熔断开关口径）；
+  方案 agent-relations-2026-11.md §8 #10 → ✅ 已落地 + §1 状态行（直发
+  层留 10b 增量）；看板 T30 行更新。全量 pytest 1267 passed 3 skipped
+  + E2E 10 用例全绿（首次失败=前端 dev server 挂，重启后恢复，服务管理
+  纪律）+ 前端 build 绿
 - **T30 P2-10-C4 本地消费云端决策落地**（2026-12-01，Commit 4，新 exe
   生效）：①schemas.py ChatRequest 加 `intent_decision:
   Optional[Dict[str, Any]] = None`（内部 WS 字段，不进浏览器协议）；
@@ -234,12 +243,12 @@ deepseek harness」，方案 plans/dsh-harness-2026-12.md + 看板 T31 行，
 
 ## 下一步
 
-- **T30 P2-10 C5 文档+全量回归（当前，收尾）**：README 工具系统段 +
-  docs/features.md 意图分类段（云端第一跳/能力协商/本地消费矩阵口径）；
-  方案 agent-relations-2026-11.md §8 #10 状态 → 全部落地 + §10 门禁
-  数字复核；看板 T30 行更新；全量 pytest + 前端 build（无前端改动，
-  按纪律回归）。发布顺序：先后端再 exe（新版 exe 声明 feature 自动
-  生效）；熔断回滚 INTENT_ROUTER_ENABLED=0；回滚后新旧 exe 均回 legacy
+- **T30 P2-10 全部落地收尾**：待用户部署顺序=先后端再 exe（新版 exe
+  声明 feature 自动生效；旧 exe 零感知）；熔断回滚 INTENT_ROUTER_ENABLED=0
+  （回滚后新旧 exe 均回 legacy）；生产部署后重跑 scripts/eval_intent_
+  router.py 回填生产命中率数字。**P3 #11 任务经验沉淀层挂账待排期；
+  T31 DeepSeek Harness 适配（plans/dsh-harness-2026-12.md）待用户拍板
+  开工**
 - P1-8（afe4738）+ P1-9 分层记忆（0e82de7，amend 后新 hash）待 GitHub
   补推（此前五次失败：10054 重置/443 超时/408，网络恢复后一并补推）；
   P3 #11 任务经验沉淀层（挂账）待排期

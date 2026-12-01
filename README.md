@@ -224,8 +224,9 @@ skills/
 - Agent 专用工具：`agent/tools/` 自动发现，**38 个**（浏览器/审核/Cookie/截图）
 - **总计 80 个注册工具**，按 Agent 角色精准分配
 - 工具类别标签 `TOOL_CATEGORY`：`load_tools_for("crawl", "data")` 按需加载
-- 意图分类器：`agent/intent_classifier.py` — 关键词匹配 + LLM 降级，自动按意图加载工具子集，节省 30-55% token
-- 直接命令（如 "200+300"）绕过 LLM 直接执行，**100% token 节省**
+- 意图分类器：`yuanai_core/pure/intent_router.py`（单一事实源；`agent/intent_classifier.py` 为兼容薄层）——关键词匹配 + LLM 降级，自动按意图加载工具子集，节省 30-55% token
+- **云端第一跳意图路由**（2026-12）：云端用同一共享规则预分类（实测 99%+ 免模型调用），决策随 WS `chat_request` 下发；新 exe 声明 `cloud_intent_v1` feature 后本地统筹直接消费（跳过本地分类），旧 exe 自动走本地分类零感知；`INTENT_ROUTER_ENABLED=0` 一键回退
+- 直接命令（如 "200+300"）绕过 LLM 直接执行，**100% token 节省**（本地永远最优先）
 
 ---
 

@@ -100,11 +100,12 @@ def test_call_stats_aggregates_by_agent(auth_headers):
     try:
         db.start_agent_call(t1, uid, s1, "req-cav-8a", "claude", "任务一")
         # 起止同秒时 duration=0，回拨 started_at 让时长统计有实值可断言
+        # （回拨 1h06m：1h05m 整 3900s 会被 int() 浮点截断成 3899 抖动）
         from datetime import timedelta
         from db.session import AgentCall
         sess = db.Session()
         r1 = sess.query(AgentCall).filter(AgentCall.task_id == t1).first()
-        r1.started_at = r1.started_at - timedelta(hours=1, minutes=5)
+        r1.started_at = r1.started_at - timedelta(hours=1, minutes=6)
         sess.commit(); sess.close()
         db.finish_agent_call(t1, "done", summary="完成一")
         db.start_agent_call(t2, uid, s1, "req-cav-8b", "claude", "任务二")
@@ -122,7 +123,7 @@ def test_call_stats_aggregates_by_agent(auth_headers):
         assert [a["agent"] for a in agents] == ["claude", "automation"]
         claude = agents[0]
         assert claude["count"] == 2, "自己的 claude 通话计数"
-        assert claude["total_seconds"] >= 3900, "终态通话时长累计（回拨 1h05m）"
+        assert claude["total_seconds"] >= 3900, "终态通话时长累计（回拨 1h06m）"
         assert claude["last_at"], "最近通话时间"
         assert claude["working"] == 0, "他人 working 行不得计入"
         auto = agents[1]

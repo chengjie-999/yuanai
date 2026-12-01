@@ -27,3 +27,8 @@
 18. **API 路由前缀重复注册 = 404 迷惑**（2026-11-28）：子路由自带全路径前缀又被聚合路由补前缀，路径变成 /api/v1/admin/api/v1/...——聚合到 admin 的子路由只写相对前缀。
 19. **模块级 `os.getenv` 常量在 import 时冻结——测试里改 env 是空操作**（2026-11-30）：rag.MILVUS_HOST 在 import 时读 env 成模块常量；全量测试更早的文件已导入 rag 后，test_rag_isolation 顶部的 os.environ 赋值失效，客户端连上残留旧库（released 态）查询全 101。定稿：测试夹具直接改写模块常量 + 重置模块级缓存（如 `_db = None`）；另配残留旧库场景回归验证修复有效性。
 20. **FastAPI 固定段路由被路径参数路由遮蔽（注册序）**（2026-12-01）：/calls/stats 定义在 /calls/{session_id} 之后——FastAPI 按注册序匹配，请求 /calls/stats 被 {session_id} 当 session_id="stats" 吞掉，返回 200 {"calls":[]} 而非 404，迷惑性极强（带 token 实测才实锤）。定稿：固定段路由必须写在同前缀参数路由**之前**（段数不同不遮蔽，如 /calls/by-agent/{agent} 不受影响）。
+21. **嵌套 /chat/* 下的内层 Routes 用相对路径**（2026-12-01）：AppLayout 挂在 `<Route path="/chat/*">` 下，其内部 `<Routes>` 的 path 按相对解析——写 `path="/chat/memory"` 实际匹配 /chat/chat/memory，直达路由 404（App.tsx 顶栏 href 却是完整路径，两端不一致）。定稿：内层 Route 只写相对段（`/memory`），resolvePanel/深链 href 仍用完整路径 /chat/...；新路由加 E2E 直达用例兜底。
+22. **新增 LLM 工具必须同时登记三处**（2026-12-01）：_registry 的 TOOL_MODULES（exe 打包静态追踪）+ tool_gate 分级（漏登记默认 L3 fail-closed=云端直连被拦截）——守门员测试 test_gate_declared_tools_cover_all_shared 会在全量测试兜住，登记完跑一遍 gate 测试再提交。
+23. **E2E text= 选择器会被动态内容抢先匹配**（2026-12-01）：text=管理 匹配到公告条文本（公告含「管理」二字）而非顶栏链接，点击落空不报错、后续等待全超时——比 selector 写错更难查。定稿：入口/导航一律用稳定属性定位（`a[href="..."]`/aria-label），text= 只用于等待渲染断言。
+24. **测试不留数据残留：候选窗口 limit 会被历史垃圾撑爆**（2026-12-01）：claim_ready_plan_steps 候选按 plan_id 排序 limit 40——计划测试每次留 1 个 running 计划（step2/3 依赖不满足永远 pending），22 次残留后新计划的 step1 排在候选窗口之外，claim 返回空、断言 0==1。定稿：写库的测试必须自带清理（try/finally 删自己建的行），发现「越跑越绿变红」先查残留数据。
+25. **PUT 走 authHeaders 缺 Content-Type → FastAPI 422**（2026-12-01）：authHeaders 只带 Authorization，JSON body 的 PUT 必须用 headers()（含 Content-Type）——422 不是业务校验失败，先查请求头。

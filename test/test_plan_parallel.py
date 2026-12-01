@@ -75,60 +75,84 @@ def test_validate_depends_on_rejects_self_and_bad():
     assert err2 and "步骤号数组" in err2
 
 
+def _cleanup_plans(db, uid):
+    """删光该用户的计划与步骤（防残留：认领候选按 plan_id 排序 limit 40，
+    残留 running 计划的 step2/3 依赖不满足、占满候选窗口，会让新计划
+    step1 永远排不上——2026-12-01 实测 22 次残留即致 claim 返回空）"""
+    from db.session import Plan, PlanStep
+    with db.session() as sess:
+        pids = [r[0] for r in sess.query(Plan.id).filter_by(user_id=uid).all()]
+        sess.query(PlanStep).filter(PlanStep.plan_id.in_(pids)).delete(synchronize_session=False)
+        sess.query(Plan).filter(Plan.id.in_(pids)).delete(synchronize_session=False)
+        sess.commit()
+
+
 def test_claim_implicit_serial_legacy(db):
     """存量兼容：depends_on 缺省 → 隐式依赖上一步（只认领第 1 步）"""
     uid = _mk_user(db, "__p_par_serial__")
-    pid = _mk_plan(db, uid, [{"desc": "一"}, {"desc": "二"}, {"desc": "三"}])
-    batch = db.claim_ready_plan_steps(uid, "dev-1", max_steps=3)
-    assert len(batch) == 1
-    assert batch[0]["step"]["step_no"] == 1  # 只有第 1 步就绪
+    try:
+        pid = _mk_plan(db, uid, [{"desc": "一"}, {"desc": "二"}, {"desc": "三"}])
+        batch = db.claim_ready_plan_steps(uid, "dev-1", max_steps=3)
+        assert len(batch) == 1
+        assert batch[0]["step"]["step_no"] == 1  # 只有第 1 步就绪
+    finally:
+        _cleanup_plans(db, uid)
 
 
 def test_claim_explicit_parallel_all(db):
     """显式 depends_on:[] → 全部无依赖步骤一次认领（并行）"""
     uid = _mk_user(db, "__p_par_all__")
-    pid = _mk_plan(db, uid, [
-        {"desc": "一", "depends_on": []},
-        {"desc": "二", "depends_on": []},
-        {"desc": "三", "depends_on": []},
-    ])
-    batch = db.claim_ready_plan_steps(uid, "dev-1", max_steps=3)
-    assert len(batch) == 3
-    assert {b["step"]["step_no"] for b in batch} == {1, 2, 3}
+    try:
+        pid = _mk_plan(db, uid, [
+            {"desc": "一", "depends_on": []},
+            {"desc": "二", "depends_on": []},
+            {"desc": "三", "depends_on": []},
+        ])
+        batch = db.claim_ready_plan_steps(uid, "dev-1", max_steps=3)
+        assert len(batch) == 3
+        assert {b["step"]["step_no"] for b in batch} == {1, 2, 3}
+    finally:
+        _cleanup_plans(db, uid)
 
 
 def test_claim_mixed_deps(db):
     """混合依赖：1、2 并行（[]），3 依赖 1+2——首轮只认领 1、2"""
     uid = _mk_user(db, "__p_par_mix__")
-    pid = _mk_plan(db, uid, [
-        {"desc": "一", "depends_on": []},
-        {"desc": "二", "depends_on": []},
-        {"desc": "三", "depends_on": [1, 2]},
-    ])
-    batch = db.claim_ready_plan_steps(uid, "dev-1", max_steps=3)
-    assert {b["step"]["step_no"] for b in batch} == {1, 2}
-    # 步骤 1、2 完成后 → 步骤 3 就绪
-    with db.session() as sess:
-        from db.session import PlanStep
-        sess.query(PlanStep).filter(PlanStep.plan_id == pid,
-                                    PlanStep.step_no.in_((1, 2))).update(
-            {"status": "done", "progress": 100}, synchronize_session=False)
-        sess.commit()
-    batch2 = db.claim_ready_plan_steps(uid, "dev-1", max_steps=3)
-    assert len(batch2) == 1
-    assert batch2[0]["step"]["step_no"] == 3
+    try:
+        pid = _mk_plan(db, uid, [
+            {"desc": "一", "depends_on": []},
+            {"desc": "二", "depends_on": []},
+            {"desc": "三", "depends_on": [1, 2]},
+        ])
+        batch = db.claim_ready_plan_steps(uid, "dev-1", max_steps=3)
+        assert {b["step"]["step_no"] for b in batch} == {1, 2}
+        # 步骤 1、2 完成后 → 步骤 3 就绪
+        with db.session() as sess:
+            from db.session import PlanStep
+            sess.query(PlanStep).filter(PlanStep.plan_id == pid,
+                                        PlanStep.step_no.in_((1, 2))).update(
+                {"status": "done", "progress": 100}, synchronize_session=False)
+            sess.commit()
+        batch2 = db.claim_ready_plan_steps(uid, "dev-1", max_steps=3)
+        assert len(batch2) == 1
+        assert batch2[0]["step"]["step_no"] == 3
+    finally:
+        _cleanup_plans(db, uid)
 
 
 def test_claim_max_steps_cap(db):
     """并行上限：max_steps=2 时 3 个无依赖步骤只认领 2 个"""
     uid = _mk_user(db, "__p_par_cap__")
-    _mk_plan(db, uid, [
-        {"desc": "一", "depends_on": []},
-        {"desc": "二", "depends_on": []},
-        {"desc": "三", "depends_on": []},
-    ])
-    batch = db.claim_ready_plan_steps(uid, "dev-1", max_steps=2)
-    assert len(batch) == 2
+    try:
+        _mk_plan(db, uid, [
+            {"desc": "一", "depends_on": []},
+            {"desc": "二", "depends_on": []},
+            {"desc": "三", "depends_on": []},
+        ])
+        batch = db.claim_ready_plan_steps(uid, "dev-1", max_steps=2)
+        assert len(batch) == 2
+    finally:
+        _cleanup_plans(db, uid)
 
 
 if __name__ == "__main__":

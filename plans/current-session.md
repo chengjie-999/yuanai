@@ -5,14 +5,36 @@
 ## 当前任务
 
 **智能体关系架构重设计（2026-11-30 用户立项并拍板，D1-D5=B/A/A/A/A）**：
-**P0 五项 + P1-6/P1-7 已提交（0bb280e/b0e5b4b/7feb008，GitHub 已推）；
-P1-8 关系图已提交 efb2b49（GitHub 推送四次失败——10054 重置/443 超时，
-待网络恢复补推）**；P1 余 #9 分层记忆，P2/P3 挂账。
+**P0 五项 + P1 四项（#6-#9）全部落地**——P0 五项+P1-6/P1-7 已提交
+（0bb280e/b0e5b4b/7feb008，GitHub 已推）；P1-8 关系图（afe4738）与
+P1-9 分层记忆（09abc1a）待 GitHub 补推（此前四次失败：10054 重置/
+443 超时，网络恢复后一并补推）；P2 #10 云端统筹核心化、
+P3 #11 任务经验沉淀层挂账待排期。
 分享批次（07b37c6）+ 红点修复（b013388）仍待用户自测推拉建；生产修复
 批次等用户重启 exe Agent 验证后走管理员验收 18 项 → 放量。
 
 ## 最近改动
 
+- **T30 P1-9 per-agent 分层记忆全链落地**（2026-12-01，方案任务 #9，P1
+  收官）：①存储层 yuanai_core/agent_memory.py——data/.yuan/{uid}/
+  agent_memory/{agent}/：MEMORY.md 索引（≤200 行，## slug — 摘要自动维护）
+  + 主题文件（frontmatter 命中统计，≤2000 字，slug 白名单防穿越，
+  per-(user,agent) 锁+原子替换，写前先校验索引行数防孤儿文件）；②注入：
+  云端统筹 system prompt 追加注入块（统筹=三 agent 索引、claude/automation
+  =只自己，3000 字截断，引用式+提示用工具读全文）主路径+offline 双注入点；
+  ③get_agent_memory 工具（TOOL_CATEGORY=memory，gate _L0 登记 + _registry
+  登记）：双路径（云端直连文件/本地经 /api/v1/agent/agent-memory 设备凭据
+  全量同步 1h 节流，离线读旧缓存兜底），删除类操作不暴露为工具；④网页
+  记忆页 /chat/memory（三 tabs 分组+概览统计+主题列表展开/新建/编辑/删除；
+  GET /chat/memory/agents + GET|PUT|DELETE /chat/memory/{agent}[/{slug}]
+  JWT，/memory/agents 固定段定义在 {agent} 参数路由之前）；⑤执行窗口身份
+  卡「记忆」按钮 → /chat/memory?agent= 深链（P1-7 挂账补挂）。踩雷：嵌套
+  /chat/* 下内层 Routes 写 /chat/memory 实际匹配 /chat/chat/memory 404
+  （相对路径教训 #21）；PUT 用 authHeaders 缺 Content-Type 422（#25）；
+  E2E text=管理 被公告条文本抢匹配（#23）；新工具漏登记 gate 被守门员抓
+  （#22）；plan_parallel 残留数据撑爆候选窗口 limit 40（#24，测试加
+  try/finally 清理 + 存量清理）。测试 test_agent_memory.py 7 项 + E2E
+  10 项（新增记忆页全链）+ 全量 1165 + 前端 build 全绿
 - **T30 P1-8 Agent 管理页关系图落地**（2026-12-01，方案任务 #8）：Agent
   页新增「智能体关系」卡——内联 SVG 星型图（零图标库）：云端统筹居中蓝
   （恒在线绿点）、CC 棕/自动化橙环绕，虚线箭头连线=委派关系，线上标
@@ -137,12 +159,10 @@ P1-8 关系图已提交 efb2b49（GitHub 推送四次失败——10054 重置/44
 
 ## 下一步
 
-- **T30 P1-8 已提交 efb2b49**（全量 1167+E2E 9+build 全绿）；GitHub 推送
-  四次失败（10054 重置/443 超时），下次会话网络恢复后补推 → 继续
-  P1 最后一项 #9 分层记忆（agent_memory/{name}/ 目录 + 云端权威本地缓存
-  + 注入共享层/私有层 + 网页记忆页，含 P1-7 挂账的记忆入口补挂），与
-  T29 有交叠（agent 清单动态化）；P2 云端统筹核心化需先测意图路由命中率；
-  P3 挂账
+- **T30 P1 全部收官**：P1-8（afe4738）+ P1-9 分层记忆（09abc1a）待
+  GitHub 补推（此前 10054 重置/443 超时，网络恢复后一并补推）；
+  P2 #10 云端统筹核心化（先测意图路由命中率）+ P3 #11 任务经验沉淀层
+  （挂账）待排期
 - P1-7 Agent View 面板交互（attach 过滤/peek/任务清单）需 Agent 在线才可
   进入执行窗口——本地测试账号无 Agent 绑定，待用户真机自测（CC 窗口 +
   自动化窗口各过一遍）

@@ -35,6 +35,7 @@ const CollectionRecordsPage = lazy(() => import('./components/CollectionRecordsP
 const WorkspacePage = lazy(() => import('./components/chat/panels/WorkspacePanel'))  // T26 工作台（2026-11-23）
 const PlanetPage = lazy(() => import('./pages/PlanetPage'))
 const PlanPage = lazy(() => import('./pages/PlanPage'))
+const MemoryPage = lazy(() => import('./pages/MemoryPage'))  // T30 P1-9 智能体记忆（2026-12-01）
 
 /* 懒加载页面统一的加载占位（保持 Header 不闪） */
 function PageLoading() {
@@ -210,6 +211,9 @@ function AppLayout() {
             <Route path="/agent/workspace" element={<WorkspacePage />} />
             <Route path="/planet" element={<PlanetPage />} />
             <Route path="/plan" element={<PlanPage />} />
+            {/* T30 P1-9（2026-12-01）：智能体记忆页——独立路由（嵌套 /chat/* 下，
+                相对路径 = /chat/memory；ChatPage resolvePanel 已同步注册浮窗形态） */}
+            <Route path="/memory" element={<MemoryPage />} />
             <Route path="/admin/*" element={
               <AdminRoute><AdminPage isAdmin={isAdmin} /></AdminRoute>
             } />

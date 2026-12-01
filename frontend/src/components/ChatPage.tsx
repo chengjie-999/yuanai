@@ -16,7 +16,7 @@ import { useAutoRead, setAutoReadValue, wasAutoReadTouched } from '../hooks/useA
 import { useStreamingRead } from '../hooks/useStreamingRead'
 import { useAnswerTone, playAnswerTone } from '../hooks/useAnswerTone'
 import { useTheme } from '../contexts/ThemeContext'
-import { ChevronLeftIcon, ChevronRightIcon, ArrowLeftIcon, LinkIcon, SparklesIcon, ClipboardIcon } from './icons'
+import { ChevronLeftIcon, ChevronRightIcon, ArrowLeftIcon, LinkIcon, SparklesIcon, ClipboardIcon, BookIcon } from './icons'
 
 // 子页面懒加载（对话内浮窗/浮层宿主，统一入口形态 2026-10-17）
 const PlanPageLazy = lazy(() => import('../pages/PlanPage'))
@@ -32,12 +32,14 @@ const PlanetLazy = lazy(() => import('../pages/PlanetPage'))
 const BillingLazy = lazy(() => import('./BillingPage'))
 const WorkspaceLazy = lazy(() => import('./chat/panels/WorkspacePanel'))
 const SettingsLazy = lazy(() => import('./SettingsPage'))
+const MemoryLazy = lazy(() => import('../pages/MemoryPage'))  // T30 P1-9 智能体记忆（2026-12-01）
 
 // 页面路径 → 懒加载组件 + 标题（浮窗/浮层标题栏与地址栏用）
 function resolvePanel(path: string): { Comp: any; props: any; title: string } | null {
   if (!path) return null
   if (path.split('?')[0] === '/settings') return { Comp: SettingsLazy, props: {}, title: '对话设置' }
   if (path.split('?')[0] === '/chat/plan') return { Comp: PlanPageLazy, props: {}, title: '计划面板' }
+  if (path.split('?')[0] === '/chat/memory') return { Comp: MemoryLazy, props: {}, title: '智能体记忆' }
   if (path.startsWith('/chat/agent/dashboard/')) return { Comp: DashboardLazy, props: { sessionId: path.split('/').pop() }, title: '分析大屏' }
   if (path.startsWith('/chat/agent/board/')) return { Comp: BoardLazy, props: { boardKey: path.split('/').pop() }, title: '分析看板' }
   if (path.startsWith('/chat/agent/analysis')) return { Comp: AgentAnalysisLazy, props: {}, title: '数据分析' }
@@ -1979,6 +1981,18 @@ ${full}
                   ? `最近活动 · ${ccActivity.latest.time}`
                   : '独立上下文 · 执行过程不占用主对话'}
               </span>
+              {/* T30 P1-9（2026-12-01）：工作记忆入口——网页记忆页锚定本 agent 分组（P1-7 挂账补挂） */}
+              <a href={`/chat/memory?agent=${agentKind}`} className="yuan-tip" data-tip="工作记忆——本智能体的主题笔记（可编辑）"
+                aria-label="工作记忆"
+                style={{
+                  flexShrink: 0, cursor: 'pointer', fontSize: 11.5,
+                  display: 'inline-flex', alignItems: 'center', gap: 4,
+                  padding: '2px 9px', borderRadius: 999, lineHeight: 1.6,
+                  border: '1px solid var(--border)', color: 'var(--text-secondary)',
+                  background: 'var(--bg-input)', whiteSpace: 'nowrap', textDecoration: 'none',
+                }}>
+                <BookIcon size={11} /> 记忆
+              </a>
               {/* Agent View 任务列表开关（一行一个通话任务） */}
               <button onClick={() => setTaskPanelOpen((v) => !v)}
                 className="yuan-tip" data-tip="通话任务列表——一行一个任务，点击进入该通话日志"

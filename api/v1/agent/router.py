@@ -823,6 +823,20 @@ def agent_get_memory(request: Request, user_id: int = 0):
     return {"ok": True, "memory": memory}
 
 
+@router.get("/agent-memory")
+def agent_get_agent_memory(request: Request, agent: str = ""):
+    """本地 Agent 拉取 agent 私有层全量（T30 P1-9，2026-12-01）：
+    get_agent_memory 工具的本地缓存同步源——索引 + 主题正文打包。
+    agent 白名单外 400；目标用户强制设备绑定用户（同 /memory C2 口径）。"""
+    uid = require_agent_uid(request)
+    from yuanai_core.agent_memory import valid_agent, export_all
+    agent = (agent or "orchestrator").strip()
+    if not valid_agent(agent):
+        raise HTTPException(status_code=400, detail="未知 agent")
+    data = export_all(uid, agent)
+    return {"ok": True, "agent": agent, **data}
+
+
 @router.post("/memory")
 def agent_add_memory(request: Request, body: AgentMemoryBody):
     """本地 Agent 记忆写入（remember_user_info 工具走 HTTP；合并语义同折叠）。

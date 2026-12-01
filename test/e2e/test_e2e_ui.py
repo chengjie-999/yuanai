@@ -140,6 +140,42 @@ def test_workspace_entry_in_cc_window(user_page):
         user_page.wait_for_selector("text=工作目录", timeout=10000)
 
 
+def test_agent_memory_page(user_page):
+    """T10 智能体记忆页（T30 P1-9，2026-12-01）：直达锚定分组 + 三 tabs +
+    新建/展开/编辑/删除全链 + 执行窗口身份卡记忆入口（P1-7 挂账补挂）。
+    自建主题用完即删——删除后列表回空态。"""
+    page = user_page
+    page.goto(f"{BASE}/chat/memory?agent=claude")
+    page.wait_for_selector("text=智能体记忆", timeout=10000)
+    assert page.locator("button", has_text="统筹").count() == 1
+    assert page.locator("button", has_text="自动化").count() == 1
+    page.locator("button", has_text="新建主题").first.click()
+    page.fill('input[placeholder*="主题名"]', "E2E记忆主题")
+    page.fill('textarea[placeholder*="记忆的内容"]', "E2E 写入的内容，随后删除。")
+    page.locator("button", has_text="保存").first.click()
+    page.wait_for_selector("text=E2E记忆主题", timeout=10000)
+    # 展开正文
+    page.locator("text=E2E记忆主题").first.click()
+    page.wait_for_selector("text=E2E 写入的内容，随后删除。", timeout=10000)
+    # 编辑保存（编辑态 textarea 无 placeholder，用可见态定位）
+    page.locator('button[aria-label*="编辑 E2E记忆主题"]').first.click()
+    page.wait_for_selector("textarea:visible", timeout=10000)
+    page.fill("textarea:visible", "E2E 写入的内容（已编辑）。")
+    page.locator("button", has_text="保存").first.click()
+    page.wait_for_selector("text=E2E 写入的内容（已编辑）", timeout=10000)
+    # 删除（confirm 弹窗自动接受）
+    page.on("dialog", lambda d: d.accept())
+    page.locator('button[aria-label*="删除 E2E记忆主题"]').first.click()
+    page.wait_for_selector("text=E2E记忆主题", state="detached", timeout=10000)
+    # 执行窗口身份卡记忆入口
+    page.goto(f"{BASE}/chat")
+    page.wait_for_selector("textarea", timeout=15000)
+    page.locator('button[aria-label="切换到Claude Code 独立窗口"]').first.click()
+    link = page.locator('a[aria-label="工作记忆"]').first
+    link.wait_for(state="visible", timeout=10000)
+    assert link.get_attribute("href") == "/chat/memory?agent=claude"
+
+
 def test_mobile_viewport_layout(user_page):
     """T8 手机视口（vivo Chrome 口径）：输入区可见、工具行按钮不被裁。
     先回主对话——T7 兜底路径可能停在直达工作台路由（无聊天输入框）。"""
@@ -158,7 +194,8 @@ def test_admin_acceptance_and_release_pages(admin_page):
     """T9 后台：验收规范页 + 版本发布页渲染（管理员）——SPA 导航进入。
     侧栏菜单用 .admin-sidebar 容器定位：页面同时有桌面侧栏+移动 chip 两套
     同文本按钮（移动版桌面视口隐藏），全局文本匹配首个命中隐藏元素必超时。"""
-    admin_page.locator("text=管理").first.click()
+    # 用 href 定位顶栏链接：text=管理 会被公告条（内容含「管理」）抢先匹配（2026-12-01 教训）
+    admin_page.locator('a[href="/chat/admin"]').first.click()
     side = admin_page.locator(".admin-sidebar")
     side.locator("button", has_text="验收规范").first.wait_for(state="visible", timeout=10000)
     side.locator("button", has_text="验收规范").first.click()

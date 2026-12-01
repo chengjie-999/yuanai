@@ -924,6 +924,12 @@ async def chat_stream(req: ChatRequest, request: Request):
             memory = get_db().get_user_memory(user_id, mark_hit=True)
             if memory:
                 system_prompt = f"{system_prompt}\n\n关于当前用户的已知信息（请用它来个性化回复）：\n{memory}"
+            # T30 P1-9（2026-12-01）：agent 私有层注入——统筹注入「自己索引
+            # + 各 agent 索引」（方案 §5.4：统筹可读各索引做委派决策，不读全文）
+            from yuanai_core.agent_memory import inject_context
+            agent_mem = inject_context(user_id, "orchestrator")
+            if agent_mem:
+                system_prompt = f"{system_prompt}\n\n{agent_mem}\n（需要细节时用 get_agent_memory 工具按主题名读取）"
 
         input_messages = build_input_messages(
             prompt=req.prompt,
@@ -1028,6 +1034,11 @@ async def chat_stream(req: ChatRequest, request: Request):
                 mem = _db().get_user_memory(user_id, mark_hit=True)  # V1-3 注入点命中统计
                 if mem:
                     offline_prompt += (f"\n\n关于当前用户的已知信息（请用它来个性化回复）：\n{mem}")
+                # T30 P1-9：agent 私有层索引注入（与主路径同口径）
+                from yuanai_core.agent_memory import inject_context as _inject_agent_mem
+                agent_mem = _inject_agent_mem(user_id, "orchestrator")
+                if agent_mem:
+                    offline_prompt += (f"\n\n{agent_mem}\n（需要细节时用 get_agent_memory 工具按主题名读取）")
             except Exception:
                 pass
         input_messages[0]["content"] = offline_prompt
@@ -1419,6 +1430,78 @@ async def agent_calls(request: Request, agent: str):
         raise HTTPException(status_code=400, detail="未知 agent")
     db = _get_db()
     return {"calls": db.get_agent_calls_by_agent(uid, agent)}
+
+
+# ==================== T30 P1-9 agent 私有层记忆（2026-12-01，方案 §5.4） ====================
+# 网页记忆页数据源；「/memory/agents」固定段必须定义在 /memory/{agent} 之前
+# （FastAPI 按注册序匹配——放后面会被 {agent} 当 agent="agents" 吞掉，同
+# /calls/stats 教训 lessons.md #20）
+
+@router.get("/memory/agents")
+async def agent_memory_overview(request: Request):
+    """各 agent 私有层概览（记忆页分组头）：主题数/总大小/命中/最近更新"""
+    uid = _get_user_id(request)
+    if not uid:
+        raise HTTPException(status_code=401, detail="未登录")
+    from yuanai_core.agent_memory import stats
+    return {"agents": stats(uid)}
+
+
+@router.get("/memory/{agent}")
+async def agent_memory_index(request: Request, agent: str):
+    """某 agent 私有层：索引行 + 主题清单（含大小/命中统计）"""
+    uid = _get_user_id(request)
+    if not uid:
+        raise HTTPException(status_code=401, detail="未登录")
+    from yuanai_core.agent_memory import valid_agent, load_index, list_topics, AGENT_LABELS
+    if not valid_agent(agent):
+        raise HTTPException(status_code=400, detail="未知智能体")
+    return {"agent": agent, "label": AGENT_LABELS[agent],
+            "index": load_index(uid, agent), "topics": list_topics(uid, agent)}
+
+
+@router.get("/memory/{agent}/{slug}")
+async def agent_memory_topic(request: Request, agent: str, slug: str):
+    """读主题正文（编辑抽屉）"""
+    uid = _get_user_id(request)
+    if not uid:
+        raise HTTPException(status_code=401, detail="未登录")
+    from yuanai_core.agent_memory import read_topic
+    t = read_topic(uid, agent, slug)
+    if t is None:
+        raise HTTPException(status_code=404, detail="主题不存在")
+    return t
+
+
+class AgentMemoryWriteBody(BaseModel):
+    text: str = ""
+
+
+@router.put("/memory/{agent}/{slug}")
+async def agent_memory_write(request: Request, agent: str, slug: str,
+                             body: AgentMemoryWriteBody):
+    """写/改主题（自动维护索引行与摘要；超 2000 字/索引超 200 行 400）"""
+    uid = _get_user_id(request)
+    if not uid:
+        raise HTTPException(status_code=401, detail="未登录")
+    from yuanai_core.agent_memory import write_topic
+    r = write_topic(uid, agent, slug, body.text)
+    if not r.get("ok"):
+        raise HTTPException(status_code=400, detail=r.get("detail", "写入失败"))
+    return r
+
+
+@router.delete("/memory/{agent}/{slug}")
+async def agent_memory_delete(request: Request, agent: str, slug: str):
+    """删主题（删文件 + 索引行移除）"""
+    uid = _get_user_id(request)
+    if not uid:
+        raise HTTPException(status_code=401, detail="未登录")
+    from yuanai_core.agent_memory import delete_topic
+    r = delete_topic(uid, agent, slug)
+    if not r.get("ok"):
+        raise HTTPException(status_code=404, detail=r.get("detail", "删除失败"))
+    return r
 
 
 @router.get("/approvals/pending")

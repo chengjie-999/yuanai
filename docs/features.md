@@ -151,6 +151,16 @@
 - **配置**：config/settings.py MEMORY_* 12 项（模型/窗口/阈值/护栏/上限/超时/日限额，.env 可覆盖）
 - 已知限制（二期）：历史仍全量发送模型（不截断省 token）；claude-stream 无记忆注入；/voice/message 不触发折叠
 
+## per-agent 分层记忆（2026-12-01，T30 P1-9 智能体关系架构 §5.4）
+
+三层记忆的第二层（第一层=上文共享层 facts.jsonl；第三层=任务经验沉淀，远期 P3）：**每个智能体一份工作记忆，云端权威 + 本地缓存**。
+
+- **存储**（`yuanai_core/agent_memory.py`）：`data/.yuan/{uid}/agent_memory/{agent}/`——`MEMORY.md` 索引（≤200 行，每行 `## slug — 摘要` 自动维护）+ 主题文件（≤2000 字，frontmatter 命中统计；slug 白名单防路径穿越；per-(user,agent) 锁 + 原子替换；写前先校验索引行数防孤儿文件）。agent 枚举：orchestrator（统筹）/claude/automation
+- **注入口径**：每个 agent 只注入「共享层 + 自己私有层索引」；统筹额外读全部 agent 索引做委派决策（不读全文——引用式 + 提示用工具按需读）；注入块 3000 字截断（主路径 + offline 路径双注入点）
+- **本地缓存**：`get_agent_memory` 工具（TOOL_CATEGORY=memory，gate L0）双路径——云端进程直连文件存储（唯一真相）；本地 Agent 经 `/api/v1/agent/agent-memory`（设备凭据，agent 白名单 400）全量同步 `data/agent_memory_cache/{agent}/`（1h 节流，失败读旧缓存离线兜底）。**删除类操作不暴露为 LLM 工具**（user_memory 安全事故教训同款）
+- **网页记忆页** `/chat/memory`（三 tabs 分组 + 概览统计 + 主题列表展开/新建/编辑/删除；`GET /chat/memory/agents`、`GET|PUT|DELETE /chat/memory/{agent}[/{slug}]` JWT；固定段 /memory/agents 定义在 {agent} 参数路由之前）；入口=执行窗口身份卡「记忆」按钮（`?agent=` 深链锚定分组）+ 设置页共享层链
+- 已知限制：任务卡「沉淀到 XX 记忆」入口未做（方案 §5.4 后续补）；命中统计 60s 节流写回（进程内）
+
 ## 计划闭环（2026-10-12，产品定位头号缺口）
 
 「手机定计划、电脑执行」：① 对话制定计划（统筹 `create_plan` 工具拆步骤，只建草稿不自动执行；**本地统筹建计划时尽量绑定 script 工具名+params**）→ ② 云端持久化队列（**用户说「执行」** `execute_plan` 或计划页按钮才 queued；**v1 无定时调度**）→ ③ 本地 Agent `agent/plan_executor.py` 轮询拉取执行（10s 空转；**步骤绑定脚本 → registry.run 零 LLM 直跑**；未绑定（云端 fallback 建的，`.dockerignore` 排除 agent//skills/ 云端无脚本清单）→ bind_tools 一次 LLM 现场选脚本）→ ④ 手机看进度+结果（`/chat/plan` 计划页 3s/15s 轮询 + 结构化渲染）。

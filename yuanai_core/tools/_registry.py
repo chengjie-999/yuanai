@@ -27,6 +27,7 @@ from yuanai_core.tools import (  # noqa: F401
     user_memory,
     weather,
     web_search,
+    agent_memory,
 )
 
 # 登记模块列表（__init__ 遍历加载其中的 BaseTool 实例）
@@ -48,4 +49,5 @@ TOOL_MODULES = [
     user_memory,
     weather,
     web_search,
+    agent_memory,
 ]

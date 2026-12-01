@@ -9,15 +9,27 @@ P0 五项 + P1 四项（#6-#9）全部落地——P0 五项+P1-6/P1-7 已提交
 （0bb280e/b0e5b4b/7feb008，GitHub 已推）；P1-8 关系图（afe4738）与
 P1-9 分层记忆（0e82de7，amend 后新 hash）待 GitHub 补推（此前五次失败：
 10054 重置/443 超时/408，网络恢复后一并补推）。
-**P2-10 云端统筹核心化已开工**：C1 共享规则迁移+兼容薄层已落地（本次
-commit），C2 命中率评估脚本（90% 门禁）→ C3 云端第一跳（旧 exe 无感）
-→ C4 本地消费（新 exe 生效）→ C5 文档+全量回归；P3 #11 任务经验沉淀层
-挂账待排期。
+**P2-10 云端统筹核心化进行中**：C1 共享规则迁移+兼容薄层、C2 命中率
+评估脚本（90% 门禁已过：dev 90 天 305 样本 99.0% / 365 天 2588 样本
+99.5%）已落地；C3 云端第一跳（旧 exe 无感）→ C4 本地消费（新 exe 生效）
+→ C5 文档+全量回归；P3 #11 任务经验沉淀层挂账待排期。
 分享批次（07b37c6）+ 红点修复（b013388）仍待用户自测推拉建；生产修复
 批次等用户重启 exe Agent 验证后走管理员验收 18 项 → 放量。
 
 ## 最近改动
 
+- **T30 P2-10-C2 命中率评估脚本 + 90% 门禁通过**（2026-12-01，Commit 2）：
+  新建 scripts/eval_intent_router.py 只读取数（get_mysql_config + 独立
+  create_engine 纯 SELECT，禁调 db.session.get_db() 防 DDL 副作用——测试
+  用 AST 扫 import 锁死纪律；dotenv 加载与 settings 同源；SQL 过滤
+  role=user/type=chat/sender/recipient 空或 user/orchestrator/agent_kind=
+  chat/未删/近 N 天（北京时间 −8h=UTC 口径）；Python 精筛 <4 字/带图/
+  data:image/META/DASHBOARD；--dedup 走共享层 _normalize 同口径）+ 测试
+  13 项（过滤/去重/指标三分桶/门禁阈值/main 退出码 0/1/2/AST 纪律锁）。
+  门禁结果（回填方案 §10）：dev MySQL 近 90 天 305 样本 → 免模型率 99.0%
+  （候选 3 条全为长闲聊）；365 天 2588 样本（长消息 2124 条候选仅 13）
+  → 99.5%——双窗口均过 90% 线，进 C3 放行。低置信样本导出 data/logs/
+  intent_lowconf.jsonl（gitignore，勿提交）
 - **T30 P2-10-C1 意图分类迁移共享层**（2026-12-01，方案任务 #10，Commit 1
   零行为变化）：①新建 yuanai_core/pure/intent_router.py——从
   agent/intent_classifier.py 全量迁移（IntentMatch/INTENT_TOOL_GROUPS/
@@ -178,12 +190,16 @@ commit），C2 命中率评估脚本（90% 门禁）→ C3 云端第一跳（旧
 
 ## 下一步
 
-- **T30 P2-10 C2 命中率评估脚本 + 90% 门禁**（当前）：新建
-  scripts/eval_intent_router.py（只读取数：get_mysql_config + 独立
-  create_engine 纯 SELECT，禁调 db.session.get_db() 防 DDL 副作用）+
-  test_intent_router_eval.py，连 dev MySQL 跑 --days 90 --limit 3000，
-  门禁口径 policy_no_model_rate = 1 - model_candidates/samples ≥ 0.90，
-  数字回填方案 §10；未达标只调规则重跑，未过门禁不进 C3
+- **T30 P2-10 C3 云端第一跳（当前，旧 exe 无感）**：agent/router.py
+  hello.features 独立键存储 + get_agent_with_features；ws_client 加
+  features 参数（hello payload 抽 _hello_payload）；settings 五开关
+  （INTENT_ROUTER_ENABLED 总熔断/LLM 兜底开关/MODEL/TIMEOUT=1.2/
+  MAX_CHARS=1200）；chat/router.py _judge_intent_llm（豆包 lite ainvoke
+  + wait_for 1.2s 超时、输入截断 1200 字）+ _build_intent_decision
+  （规则先行→按需 judge→异常返回 None）+ chat_stream 提前 create_task
+  并行 + 桥接块 payload 注入。**main.py/tray.py 本 commit 不声明 feature**
+  （本地消费就绪后 C4 再声明，避免开发期云端白付成本）；claude_bridge
+  不传 features 天然排除
 - P1-8（afe4738）+ P1-9 分层记忆（0e82de7，amend 后新 hash）待 GitHub
   补推（此前五次失败：10054 重置/443 超时/408，网络恢复后一并补推）；
   P3 #11 任务经验沉淀层（挂账）待排期

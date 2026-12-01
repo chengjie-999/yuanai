@@ -165,7 +165,7 @@ agent 私有层（新）：每 agent 一个记忆目录 data/agent_memory/{agent
 | 7 | Agent 会话视图：身份卡 + thread 列表 + 直聊输入框 + Agent View 式任务列表（attach 进入/peek 最近一轮） | P1 | ✅ 完成（2026-12-01：执行窗口升级 Agent 会话视图——身份卡=在线/能力声明 chips（多设备并集中文标签）/设备悬浮提示 + 「任务 N」开关；Agent View 式任务列表面板（新端点 GET /chat/calls/by-agent/{agent}，agent_calls 跨会话 15s 轮询，一行一个通话任务：状态点（执行中脉冲/已完成/失败/已取消）+ 时长 + 时间 + 产物数，行点击 attach=窗口只显示该通话指令块+执行卡（过滤横幅可退出，直聊发消息自动退出），行尾箭头 peek=展开最近一轮摘要/失败原因不离开列表；桌面右侧面板/手机右侧抽屉；直聊输入框沿用（chat_backend=local）；记忆入口随 #9 网页记忆页上线补挂） |
 | 8 | Agent 管理页关系图：星型图（统筹居中、连线=委派关系、通话次数/时长统计、点击节点进会话） | P1 | ✅ 完成（2026-12-01：Agent 页「智能体关系」卡——内联 SVG 星型图：统筹居中蓝（恒在线绿点）· CC 棕/自动化橙环绕，虚线箭头连线=委派关系（线上标「N 次 · 总时长 · 最近 MM-DD HH:MM」，零通话标「尚无通话」），执行中节点脉冲环，节点在线状态点与侧栏同口径（/agent/status）；点击本地节点 → /chat?kind= 深链直达该 agent 会话窗口（ChatPage init 消费参数），点击统筹回主对话；数据源新端点 GET /chat/calls/stats（agent_calls 按 to_agent 聚合次数/总时长/最近通话/执行中数，只查自己，零通话也返回 0 值；15s 轮询）。教训：stats 路由必须定义在 /calls/{session_id} 之前——FastAPI 按注册序匹配，放后面会被 {session_id} 当 session_id="stats" 吞掉。测试 test_agent_calls_api +1 项（聚合口径/他人隔离/401）+ 全量 1167 + E2E 9 + 前端 build + 冒烟 200/401 全绿） |
 | 9 | per-agent 分层记忆：agent_memory/{name}/ 目录（MEMORY.md 索引+主题文件）+ 云端权威本地缓存 + 注入「共享层+自己私有层」+ 统筹可读各索引 + 网页记忆页管理 | P1 | ✅ 完成（2026-12-01：**存储层** yuanai_core/agent_memory.py——data/.yuan/{uid}/agent_memory/{agent}/：MEMORY.md 索引（≤200 行，「## slug — 摘要」自动维护）+ 主题文件（frontmatter 命中统计，≤2000 字，slug 白名单防穿越，per-(user,agent) 锁 + 原子替换，写前先校验索引行数防孤儿文件）；**注入**：云端统筹 system prompt 追加注入块（统筹=三 agent 索引、claude/automation=只自己，3000 字截断，引用式+提示用工具读全文）——主路径 + offline 路径双注入点；**本地缓存**：get_agent_memory 工具（TOOL_CATEGORY=memory，双路径=云端直连文件/本地经 /api/v1/agent/agent-memory 设备凭据全量同步 1h 节流，离线读旧缓存兜底，删除类操作不暴露为工具）；**网页记忆页** /chat/memory（三 tabs 分组 + 主题列表/展开/编辑/删除/新建，GET/PUT/DELETE /chat/memory/* 端点 JWT 鉴权，/memory/agents 固定段定义在 {agent} 参数路由之前）；**入口**：执行窗口身份卡「记忆」按钮 → /chat/memory?agent= 深链（P1-7 挂账补挂）。登记 gate _L0 + _registry（exe 打包）。测试：test_agent_memory.py 7 项（存储 CRUD/守卫/注入范围/网页端点/路由序回归/匿名 401/agent 拉取）+ E2E 10（新增记忆页全链）+ 全量 1165 + build 全绿） |
-| 10 | 云端统筹核心化：意图路由上云（规则先行 ≥90% 场景免模型调用，模型兜底）；本地 orchestrator 转型执行体 | P2 | ⏸ 待开工 |
+| 10 | 云端统筹核心化：意图路由上云（规则先行 ≥90% 场景免模型调用，模型兜底）；本地 orchestrator 转型执行体 | P2 | 🔄 进行中（C1 共享规则迁移已落地；C2 命中率门禁已过：dev 近 90 天 305 样本免模型率 99.0%，365 天 2588 样本 99.5%，见 §10 门禁数字） |
 | 11 | 任务经验沉淀层（远期，候选制仿星球候选区） | P3 | ⏸ 挂账 |
 
 ## 9. 与终极愿景对齐（用户附加约束「不要偏离」）
@@ -184,7 +184,7 @@ agent 私有层（新）：每 agent 一个记忆目录 data/agent_memory/{agent
 
 ## 10. 风险与边界
 
-- 云端统筹核心化涉及模型成本与延迟（主对话第一跳多一跳）——P2 前先测意图路由命中率（规则覆盖 ≥90% 场景免模型调用）。
+- 云端统筹核心化涉及模型成本与延迟（主对话第一跳多一跳）——P2 前先测意图路由命中率（规则覆盖 ≥90% 场景免模型调用）。**门禁数字（2026-12-01 已测，scripts/eval_intent_router.py 只读取数）**：dev MySQL 近 90 天 305 样本 → 免模型率 **99.0%**（模型兜底候选 3 条，全为长闲聊）；365 天窗口 2588 样本 → **99.5%**（长消息 2124 条中候选仅 13）——两个窗口均 ≥90% 过线。口径 caveat：分母为 ai_chat 用户消息（娱乐模式消息计入分母=保守估计，真实免模型率只会更高）；dev 库近期消息稀疏（90 天仅 305 条），生产数据可部署后重跑回填。低置信样本导出 data/logs/intent_lowconf.jsonl（gitignore，勿提交）。
 - SSE 分流改造涉及 /chat/stream 主链路——保留前端剥为兜底，灰度上线（T28 双目录现成）。
 - agent 数量克制：不为一句话任务开新 agent（Anthropic 共识：单 agent 优先，多 agent 换隔离与并行）；脚本/计划维持工具身份挂统筹，不单开上下文。
 - 通话时长的口径统一用 `beijing_now()`（时区纪律）。

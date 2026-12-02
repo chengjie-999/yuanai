@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import Tooltip from '../common/Tooltip'
 import { getMapTree, mapOriginUrl, verifyNote } from '../../api/planet'
 import { useSecuredUrl } from '../chat/helpers'
-import MarkdownContent from '../MarkdownContent'
+import { DiagramMdContent } from '../chat/DiagramBlocks'
 import ZoomableImage from '../chat/ZoomableImage'
 import { WandIcon, NoteIcon, ChevronRightIcon, LoaderIcon, EditIcon, CheckIcon } from '../icons'
 import PlanetOutline from './PlanetOutline'
@@ -152,7 +152,8 @@ export default function PlanetReader({ map, note, job, onConvert, onSaveNote, on
                 </Tooltip>
               </div>
               <div style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '16px 20px', background: 'var(--bg-primary)' }}>
-                <MarkdownContent content={note.content} indent onImageExpand={setZoomSrc} />
+                {/* T32（2026-12-02）：分段渲染——笔记内 mermaid/svg/html 图块与消息同口径直渲 */}
+                <DiagramMdContent content={note.content} indent onImageExpand={setZoomSrc} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
                 <button onClick={() => setEditing(true)}

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import MarkdownContent from '../MarkdownContent'
+import { DiagramMdContent } from '../chat/DiagramBlocks'
 import ZoomableImage from '../chat/ZoomableImage'
 
 /* 笔记编辑器：textarea 直接编辑 + 预览切换（项目无 markdown 编辑器，textarea 足够） */
@@ -28,7 +28,8 @@ export default function NoteEditor({ initial, onSave, onCancel }: {
       </div>
       {preview ? (
         <div style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '14px 18px', background: 'var(--bg-primary)' }}>
-          <MarkdownContent content={content} indent onImageExpand={setZoomSrc} />
+          {/* T32（2026-12-02）：分段渲染——笔记内 mermaid/svg/html 图块与消息同口径直渲 */}
+          <DiagramMdContent content={content} indent onImageExpand={setZoomSrc} />
         </div>
       ) : (
         <textarea value={content} onChange={(e) => setContent(e.target.value)} autoFocus

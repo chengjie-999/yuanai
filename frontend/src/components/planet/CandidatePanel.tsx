@@ -4,6 +4,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { API_BASE, authHeaders } from '../../api'
 import { SparklesIcon } from '../icons'
+import { DiagramMdContent } from '../chat/DiagramBlocks'
 
 type Cand = {
   id: number
@@ -94,7 +95,9 @@ export default function CandidatePanel({ onChanged }: { onChanged?: () => void }
       <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 6, lineHeight: 1.7,
         maxHeight: expandedIds.has(c.id) ? undefined : 60,
         overflow: expandedIds.has(c.id) ? 'visible' : 'hidden' }}>
-        {c.summary}
+        {/* T32（2026-12-02）：分段渲染——markdown 排版 + mermaid/svg 图表直渲，
+            md 符号不再裸露（此前纯文本渲染是「全是符号」的根因） */}
+        <SummaryContent summary={c.summary} />
       </div>
       {c.summary && c.summary.length > 80 && (
         <button onClick={() => toggleExpand(c.id)}
@@ -189,4 +192,10 @@ const tabBtn: React.CSSProperties = {
 }
 function Empty({ text }: { text: string }) {
   return <div style={{ padding: '22px 16px', textAlign: 'center', fontSize: 12, color: 'var(--text-muted)' }}>{text}</div>
+}
+
+/* 候选正文分段渲染（T32，2026-12-02）：DiagramMdContent 统一口径——markdown
+   排版 + mermaid/svg 图表直渲 + html 沙箱渲染，md 符号不再裸露 */
+function SummaryContent({ summary }: { summary: string }) {
+  return <DiagramMdContent content={summary} />
 }

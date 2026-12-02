@@ -13,9 +13,8 @@ skip 宁缺毋滥）+ C2 前端（4d46a6c：新建 DiagramBlocks.tsx 提取
 MermaidBlock/SvgBlock/InlineHtmlFrame + DiagramMdContent 统一分段渲染，
 候选区/星球笔记/编辑器三处复用）+ C3 文档+全量回归（1269 全绿 + E2E
 + build）。位图生图/视频形态挂账演进；P3-11 任务经验沉淀层本体仍挂账。
-**12 个 commit 待 GitHub 补推**（afe4738/0e82de7/2cf1c22/95c51df/b808459/
-162dfcc/4d5d9ba/4978a8a/4183e93/6563492/e8d5001/4d46a6c，此前八次失败：
-10054 重置/443 超时/408/SSL 超时，网络恢复后一并补推）。
+GitHub 已补推（7feb008..90c3609 共 13 commit 一次性成功）；Gitee 由用户
+自推。
 T30 P2-10 云端统筹核心化已全部落地（C1-C5 五 commit，1267 全绿+E2E 10
 绿+build 绿）；直发层留 10b 增量。
 T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
@@ -281,7 +280,7 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
   旧 exe 零感知）；熔断回滚 INTENT_ROUTER_ENABLED=0（回滚后新旧 exe 均回
   legacy）；生产部署后重跑 scripts/eval_intent_router.py 回填生产命中率
   数字
-- 12 个 commit 待 GitHub 补推（afe4738→4d46a6c，网络恢复后一并补推）
+- Gitee 待用户自推（origin 远程）
 - P1-7 Agent View 面板交互（attach 过滤/peek/任务清单）需 Agent 在线才可
   进入执行窗口——本地测试账号无 Agent 绑定，待用户真机自测（CC 窗口 +
   自动化窗口各过一遍）

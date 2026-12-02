@@ -4,26 +4,53 @@
 
 ## 当前任务
 
-**智能体关系架构重设计（2026-11-30 用户立项并拍板，D1-D5=B/A/A/A/A）**：
-P0 五项 + P1 四项（#6-#9）全部落地——P0 五项+P1-6/P1-7 已提交
-（0bb280e/b0e5b4b/7feb008，GitHub 已推）；**9 个 commit 待 GitHub 补推**
-（afe4738/0e82de7/2cf1c22/95c51df/b808459/162dfcc/4d5d9ba/4978a8a/
-4183e93，此前七次失败：10054 重置/443 超时/408/5min 超时，网络恢复后
-一并补推）。
-**P2-10 云端统筹核心化已全部落地（C1-C5 五 commit，2026-12-01）**：
-C1 共享规则迁移+兼容薄层（零行为变化）、C2 命中率门禁（dev 90 天 305
-样本 99.0% / 365 天 2588 样本 99.5% 过 90% 线）、C3 云端第一跳（旧 exe
-零感知，能力协商 cloud_intent_v1 门控）、C4 本地消费（orchestrator 转型
-执行体，direct 永远本地最优先）、C5 文档+全量回归（1267 全绿+E2E 10 绿
-+build 绿）。**直发层留 10b 增量**；P3 #11 任务经验沉淀层挂账待排期。
-**T31 DeepSeek Harness 适配已登记**（2026-12-01 用户立项「除了 claude
-code，也适配 deepseek harness」，方案 plans/dsh-harness-2026-12.md +
-看板 T31 行，建议 T30 C5 收尾后开工）。
+**T32 候选笔记人话化（2026-12-02 用户拍板立项，三 commit 收尾中）**：
+用户定调「频率太高+全是 md 符号+要以人看得懂的形式体现（文字→图片→
+视频，markdown 可以但要渲染，最好有图，也可以用 html）」——C1 后端
+（e8d5001：提示词重写轻量 markdown + 按内容配 1-2 张图（表格/mermaid
+白名单/html）+ 同会话 pending 防重 + 每日上限 5→2/阈值 8 条 1600 字/
+skip 宁缺毋滥）+ C2 前端（4d46a6c：新建 DiagramBlocks.tsx 提取
+MermaidBlock/SvgBlock/InlineHtmlFrame + DiagramMdContent 统一分段渲染，
+候选区/星球笔记/编辑器三处复用）+ C3 文档+全量回归（1269 全绿 + E2E
++ build）。位图生图/视频形态挂账演进；P3-11 任务经验沉淀层本体仍挂账。
+**12 个 commit 待 GitHub 补推**（afe4738/0e82de7/2cf1c22/95c51df/b808459/
+162dfcc/4d5d9ba/4978a8a/4183e93/6563492/e8d5001/4d46a6c，此前八次失败：
+10054 重置/443 超时/408/SSL 超时，网络恢复后一并补推）。
+T30 P2-10 云端统筹核心化已全部落地（C1-C5 五 commit，1267 全绿+E2E 10
+绿+build 绿）；直发层留 10b 增量。
+T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
+行）待用户拍板开工。
 分享批次（07b37c6）+ 红点修复（b013388）仍待用户自测推拉建；生产修复
 批次等用户重启 exe Agent 验证后走管理员验收 18 项 → 放量。
 
 ## 最近改动
 
+- **T32 候选笔记人话化 C3 文档+全量回归收尾（2026-12-02，Commit 3）**：
+  新建 plans/candidate-humanize-2026-12.md（用户定调原文 + 问题/根因表 +
+  三整改 + 文字→图片→视频演进路径表：文字渲染化✅/矢量图 mermaid-svg✅/
+  位图生图挂账/视频远期）；看板挂 T32 行 + T30 行 P3 #11 加注「候选生成
+  人话化已落地 T32，经验沉淀层本体仍挂账」；planet-candidates 方案状态段
+  加 T32 段；docs/features.md 候选区描述追加人话化改版；交接单三行。
+  全量 pytest 1269 passed 3 skipped + E2E + build 全绿
+- **T32 候选笔记人话化 C2 前端分段渲染（2026-12-02，Commit 2）**：新建
+  frontend/src/components/chat/DiagramBlocks.tsx——从 MessageBubble 原样
+  提取 MermaidBlock/SvgBlock/InlineHtmlFrame（props 不变行为零变化，约
+  450 行搬移）+ 新增 DiagramMdContent 统一口径（splitSpecialBlocks 五段：
+  html 沙箱 iframe / mermaid→SVG 图直渲 / svg 直渲 / 代码块 / markdown
+  排版）。候选区 CandidatePanel、星球笔记 PlanetReader、编辑器预览
+  NoteEditor 三处全部改分段渲染——md 符号不再裸露，采纳晋升后图继续渲染
+  （闭环）。MessageBubble 改 import 引用，npm run build 绿
+- **T32 候选笔记人话化 C1 后端生成链+频率护栏（2026-12-02，Commit 1）**：
+  ①candidate_worker.py _PROMPT 重写——summary 150-350 字轻量 markdown
+  （结构克制不堆符号）+ 按内容配 1-2 张图（数据对比→markdown 表格可图表
+  化；流程关系步骤→```mermaid 白名单 flowchart TD/LR、sequenceDiagram、
+  pie 节点文字短；交互可视化→```html 可选；纯文字能说清不强行配图）+
+  skip 强化宁缺毋滥；②新护栏「同会话 pending 未清不再生成」——
+  list_candidate_notes(user_id,"pending",1,session_id) 非空 →
+  {"skipped":"pending_unresolved"}（在每日限额前省 quota）；③settings
+  默认值 candidate_trigger_msgs 6→8 / chars 1200→1600 / daily_max
+  5→2（后台热配置可调）。测试 test_candidates.py 11 项全绿（新增 pending
+  防重省 quota 断言 + _PROMPT 断言）
 - **T30 P2-10-C5 文档+全量回归收尾（2026-12-01，Commit 5）**：README
   工具系统段 + docs/features.md 意图分类段改写（单一事实源
   intent_router.py + 云端第一跳/能力协商/本地消费矩阵/熔断开关口径）；
@@ -244,15 +271,17 @@ code，也适配 deepseek harness」，方案 plans/dsh-harness-2026-12.md +
 
 ## 下一步
 
-- **T30 P2-10 全部落地收尾**：待用户部署顺序=先后端再 exe（新版 exe
-  声明 feature 自动生效；旧 exe 零感知）；熔断回滚 INTENT_ROUTER_ENABLED=0
-  （回滚后新旧 exe 均回 legacy）；生产部署后重跑 scripts/eval_intent_
-  router.py 回填生产命中率数字。**P3 #11 任务经验沉淀层挂账待排期；
-  T31 DeepSeek Harness 适配（plans/dsh-harness-2026-12.md）待用户拍板
-  开工**
-- P1-8（afe4738）+ P1-9 分层记忆（0e82de7，amend 后新 hash）待 GitHub
-  补推（此前五次失败：10054 重置/443 超时/408，网络恢复后一并补推）；
-  P3 #11 任务经验沉淀层（挂账）待排期
+- **T32 候选笔记人话化已全部落地（三 commit）**：待用户部署（纯后端+
+  前端，无迁移；服务器 models.json 部署前人工 review 候选区默认值）；
+  部署后回归=候选区排版化笔记无裸露符号 + 配图渲染 + 频率护栏（同会话
+  pending 不堆）。位图生图/视频形态挂账演进。**P3 #11 任务经验沉淀层
+  本体仍挂账；T31 DeepSeek Harness 适配（plans/dsh-harness-2026-12.md）
+  待用户拍板开工**
+- **T30 P2-10 部署顺序**：先后端再 exe（新版 exe 声明 feature 自动生效；
+  旧 exe 零感知）；熔断回滚 INTENT_ROUTER_ENABLED=0（回滚后新旧 exe 均回
+  legacy）；生产部署后重跑 scripts/eval_intent_router.py 回填生产命中率
+  数字
+- 12 个 commit 待 GitHub 补推（afe4738→4d46a6c，网络恢复后一并补推）
 - P1-7 Agent View 面板交互（attach 过滤/peek/任务清单）需 Agent 在线才可
   进入执行窗口——本地测试账号无 Agent 绑定，待用户真机自测（CC 窗口 +
   自动化窗口各过一遍）

@@ -79,12 +79,12 @@ _DEFAULT_SYSTEM_CONFIG = {
     "memory_fold_timeout_s": 120,
     "memory_fold_daily_max": 50,
     "memory_organize_delete_daily_max": 3,
-    # 对话沉淀候选区（T6-P1，2026-11-21）：护栏同折叠 worker
+    # 对话沉淀候选区（T6-P1，2026-11-21；T32 频率整改：阈值提高+每日上限收紧）
     "candidate_enabled": True,
-    "candidate_trigger_msgs": 6,
-    "candidate_trigger_chars": 1200,
+    "candidate_trigger_msgs": 8,
+    "candidate_trigger_chars": 1600,
     "candidate_input_max_chars": 8000,
-    "candidate_daily_max": 5,
+    "candidate_daily_max": 2,
     "candidate_timeout_s": 120,
     # 笔记 AI 字段（知识星球 P2，2026-11-21）：摘要/标签自动填充 + 源变检测
     "note_fields_enabled": True,

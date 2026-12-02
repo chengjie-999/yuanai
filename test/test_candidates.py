@@ -41,14 +41,16 @@ def _cleanup(uid: int):
 
 # ==================== 生成链（fake 注入，零网络） ====================
 
-def _fake_db(messages=None, stats=None, added=None):
-    """fake get_db：worker 只依赖 get_session_stats/get_chats/add_candidate_note"""
+def _fake_db(messages=None, stats=None, added=None, pending=None):
+    """fake get_db：worker 只依赖 get_session_stats/get_chats/add_candidate_note/
+    list_candidate_notes（T32 pending 防重）"""
     return type("FakeDB", (), {
         "get_session_stats": lambda self, sid: stats or {"msg_count": 10, "total_chars": 3000},
         "get_chats": lambda self, sid: messages or [
             {"role": "user", "content": f"第{i}条消息内容" * 10, "msg_id": f"m{i}", "sender": ""}
             for i in range(8)],
         "add_candidate_note": lambda self, *a, **kw: added if added is not None else 1,
+        "list_candidate_notes": lambda self, *a, **kw: pending or [],
     })()
 
 
@@ -74,6 +76,29 @@ def test_gen_daily_quota_skips(monkeypatch):
     monkeypatch.setattr("api.v1.db_helpers.check_daily_quota", lambda k, limit: False)
     r = cw.run_candidate_gen("s1", 1, msg_count=10, total_chars=3000)
     assert r["skipped"] == "daily_quota_exceeded"
+
+
+def test_gen_pending_unresolved_skips_before_quota(monkeypatch):
+    """T32 频率整改：同会话 pending 未清 → 不再生成，且不消耗每日 quota"""
+    from api.v1.chat import candidate_worker as cw
+    quota_called = []
+    monkeypatch.setattr("db.session.get_db",
+                        lambda: _fake_db(pending=[{"id": 1, "status": "pending"}]))
+    monkeypatch.setattr("api.v1.db_helpers.check_daily_quota",
+                        lambda k, limit: quota_called.append(k) or True)
+    r = cw.run_candidate_gen("s1", 1, msg_count=10, total_chars=3000)
+    assert r["skipped"] == "pending_unresolved"
+    assert quota_called == []  # 省 quota：pending 防重在每日限额之前
+
+
+def test_prompt_humanized_and_diagram_aware():
+    """T32 提示词：配图要求（表格/mermaid/html）+ skip 强化，不导向符号堆砌"""
+    from api.v1.chat.candidate_worker import _PROMPT
+    assert "mermaid" in _PROMPT and "flowchart" in _PROMPT
+    assert "markdown 表格" in _PROMPT
+    assert "html" in _PROMPT
+    assert "宁缺毋滥" in _PROMPT  # skip 强化
+    assert "不要堆砌符号" in _PROMPT
 
 
 def test_gen_success_creates_candidate(monkeypatch):

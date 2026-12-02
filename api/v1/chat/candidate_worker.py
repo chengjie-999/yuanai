@@ -24,16 +24,27 @@ _inflight_lock = threading.Lock()
 
 # 提示词：输出 JSON（title/summary/suggest_planet/source_refs）；来源引用带
 # 消息 id（#30 已落地）——前端「查看来源」点回对话 /chat?sid=
+# T32（2026-12-02 人话化）：summary 为渲染友好的轻量 markdown（前端会渲染，
+# 不是给人看源码）；按内容类型配 1-2 张图（表格/mermaid/html）——智能体与人
+# 的交流以人看得懂的形式体现：文字 → 图 →（未来）视频
 _PROMPT = """你是「知识星球」笔记助理。阅读下面这段对话，判断其中是否沉淀出了
 值得长期保留的知识（结论/方法/事实/决定），有则生成一条候选笔记，没有则输出
-{"skip": true}。
+{"skip": true}。注意：纯闲聊、简单问答、寒暄、与常识重复的内容一律 skip，
+宁缺毋滥。
 
 要求：
 1. title：一句话标题（≤30 字）
-2. summary：候选笔记正文（markdown，200-600 字）——把对话中的知识完整转写为
-   独立可读的笔记，去掉寒暄与过程噪音，保留结论、方法与原因
-3. suggest_planet：建议归属的星球名（1-5 字；无明确主题给「收件箱」）
-4. source_refs：数组，引用支撑本笔记的关键消息 id（从下方消息行的 [id] 取，
+2. summary：候选笔记正文（150-350 字）。用轻量 markdown 书写（前端会渲染成
+   排版好的页面，读者看不到符号）：结构克制——标题最多两级、要点用列表、
+   适度加粗关键词，不要堆砌符号
+3. 配图（按内容类型给 1-2 张，正文与图相辅相成）：
+   - 有数据/对比/清单 → 用 markdown 表格呈现（会渲染成表格并支持一键图表化）
+   - 有流程/关系/步骤 → 写一个 ```mermaid 代码块，只用 flowchart TD 或 LR、
+     sequenceDiagram、pie 三种语法，节点文字简短，确保语法简单可靠
+   - 有交互/可视化内容 → 可写一个 ```html 代码块（会渲染成页面，可选）
+   - 纯文字就能说清的内容不强行配图
+4. suggest_planet：建议归属的星球名（1-5 字；无明确主题给「收件箱」）
+5. source_refs：数组，引用支撑本笔记的关键消息 id（从下方消息行的 [id] 取，
    只引确实支撑结论的，1-5 个）
 
 只输出 JSON（不要代码块标记）：
@@ -98,6 +109,14 @@ def run_candidate_gen(session_id: str, user_id: int,
         msg_count, total_chars = stats["msg_count"], stats["total_chars"]
     if msg_count < CANDIDATE_TRIGGER_MSGS and (total_chars or 0) < CANDIDATE_TRIGGER_CHARS:
         return {"skipped": "below_threshold"}
+
+    # 1.5) 同会话 pending 未清不再生成（T32，2026-12-02 频率整改）：
+    # 人还没处理完该会话的候选就不堆新的——防候选区堆积
+    try:
+        if db.list_candidate_notes(user_id, "pending", 1, session_id):
+            return {"skipped": "pending_unresolved"}
+    except Exception:
+        pass
 
     # 2) 每日限额（Redis 计数；Redis 故障宽松放行）
     if CANDIDATE_DAILY_MAX > 0:

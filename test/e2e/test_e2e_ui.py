@@ -11,7 +11,8 @@
 标记说明：慢用例（真实 LLM 对话）标 slow，可 -m "e2e and not slow" 跳过。
 看浏览器执行：E2E_HEADLESS=0 pytest test/e2e -m e2e -v（弹出真实窗口）。
 覆盖：登录/顶栏入口/设置持久化/知识星球/后台验收与版本发布/空态推荐/
-重新生成按钮/工作台入口/手机视口基础布局。
+重新生成按钮/工作台入口/手机视口基础布局/按住说话浮层生命周期与取消/
+直接命令回答不空白。
 
 架构教训（2026-11-28 首跑 9 连败后实测定版）：
 ① 登录按钮文本带字距空格「登  录」，textContent 匹配 '登录' 必失败——按类名 .login-btn 点；
@@ -38,7 +39,11 @@ HEADLESS = os.getenv("E2E_HEADLESS", "1") != "0"
 def browser():
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
-        b = p.chromium.launch(channel="msedge", headless=HEADLESS)
+        # 假麦克风：本机未必有音频输入设备，且 T11 按住说话需 getUserMedia
+        # 直接通过（假 UI 自动授权 + 假设备提供音轨）。只影响媒体流，其余用例无感。
+        b = p.chromium.launch(channel="msedge", headless=HEADLESS,
+                              args=["--use-fake-device-for-media-stream",
+                                    "--use-fake-ui-for-media-stream"])
         yield b
         b.close()
 
@@ -204,6 +209,82 @@ def test_admin_acceptance_and_release_pages(admin_page):
     admin_page.wait_for_selector("text=发布历史", timeout=10000)
     # 放量按钮「验收通过 · 放量全体用户」始终随状态卡渲染
     assert admin_page.locator("text=放量").count() >= 1
+
+
+def test_hold_to_talk_overlay_lifecycle_and_cancel(user_page):
+    """T11 微信式按住说话浮层（T33-C2）：生命周期 + 取消路径——**不依赖 ASR**
+    （Playwright 假麦克风在 Edge 下录音数据为空）。只走两条零 ASR 分支：
+    ① 按住 → 录音浮层出现 → 上滑 >120px 取消档「松开取消」→ 松手浮层退场、
+    语音模式条保留、无任何消息发出；② 短按 <1s 原地松手同样取消。
+    触屏注入：模块 context 无 has_touch，用 init script 把
+    navigator.maxTouchPoints 覆写为 1（useTouchDevice 的兜底检测），
+    reload 后生效。手势用 dispatch_event 合成 pointer 事件（React 委托
+    监听照常触发；setPointerCapture 失败被 try/catch 吞掉）。"""
+    page = user_page
+    page.context.add_init_script(
+        "Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 1 })")
+    page.reload()
+    page.wait_for_selector("textarea", timeout=15000)
+    # 空输入+触屏 → 发送位变麦克风；单击切语音模式「按住 说话」条
+    mic = page.locator('button[aria-label="语音输入"]').first
+    mic.wait_for(state="visible", timeout=10000)
+    rows_before = page.locator(".chat-msg-row").count()
+    mic.click()
+    bar = page.locator('button[aria-label="按住说话"]').first
+    bar.wait_for(state="visible", timeout=10000)
+    assert page.locator('button[aria-label="键盘输入"]').count() >= 1
+    # ① 按住 → getUserMedia 成功 → 录音浮层出现（发送档状态文案）
+    bar.dispatch_event("pointerdown", {"pointerId": 7, "pointerType": "touch",
+                                       "clientY": 500, "bubbles": True})
+    page.wait_for_selector("text=松开发送 · 上滑转文字 · 滑到顶取消", timeout=10000)
+    # ② 上滑 200px（>120 取消档）→ 浮层切「松开取消」高亮
+    bar.dispatch_event("pointermove", {"pointerId": 7, "pointerType": "touch",
+                                       "clientY": 300, "bubbles": True})
+    page.wait_for_selector("text=松开取消", timeout=5000)
+    # ③ 松手 → 取消：浮层退场、语音模式条保留、没有消息发出
+    bar.dispatch_event("pointerup", {"pointerId": 7, "pointerType": "touch",
+                                     "clientY": 300, "bubbles": True})
+    page.wait_for_selector("text=松开取消", state="detached", timeout=5000)
+    assert page.locator('button[aria-label="按住说话"]').count() >= 1
+    assert page.locator(".chat-msg-row").count() == rows_before
+    # ④ 短按 <1s 原地松手：同样取消（说话时间太短），不触发 ASR
+    bar.dispatch_event("pointerdown", {"pointerId": 7, "pointerType": "touch",
+                                       "clientY": 500, "bubbles": True})
+    page.wait_for_selector("text=松开发送 · 上滑转文字 · 滑到顶取消", timeout=10000)
+    bar.dispatch_event("pointerup", {"pointerId": 7, "pointerType": "touch",
+                                     "clientY": 500, "bubbles": True})
+    page.wait_for_selector("text=松开发送 · 上滑转文字 · 滑到顶取消",
+                           state="detached", timeout=5000)
+    assert page.locator(".chat-msg-row").count() == rows_before
+    # ⑤ 键盘图标切回打字输入框
+    page.locator('button[aria-label="键盘输入"]').first.click()
+    page.wait_for_selector("textarea", state="visible", timeout=5000)
+
+
+@pytest.mark.slow
+def test_direct_command_reply_not_blank(user_page):
+    """T12 直接命令回答不空白（T33-C4）：发「1+1 等于几」→ 回答完成后最后
+    一条 AI 气泡有内容。Agent 在线走桥接直接命令链（orchestrator 补 token +
+    done.display_content 兜底双保险），离线时后端直连 LLM——两条路径都不
+    允许用户看到空白回答（修复前：直接命令无 token 且前端丢弃
+    display_content → 空泡）。不依赖「停止」按钮时序（直接命令快，按钮可能
+    来不及被轮询到）：等行数 +2 且末行气泡非空。"""
+    page = user_page
+    page.set_viewport_size({"width": 1280, "height": 900})
+    rows_before = page.locator(".chat-msg-row").count()
+    page.locator("textarea").first.click()
+    page.locator("textarea").first.fill("1+1 等于几")
+    page.keyboard.press("Enter")
+    page.wait_for_function(
+        """() => {
+          const rows = document.querySelectorAll('.chat-msg-row')
+          if (rows.length < %d + 2) return false
+          const b = rows[rows.length - 1].querySelector('.chat-msg-bubble')
+          return !!b && b.innerText.trim().length > 0
+        }""" % rows_before, timeout=120000)
+    last_bubble = page.locator(".chat-msg-row").last.locator(".chat-msg-bubble").first
+    content = last_bubble.inner_text().strip()
+    assert content and content.strip() != "1+1 等于几"  # 有内容且不是用户气泡（允许引用问题）
 
 
 if __name__ == "__main__":

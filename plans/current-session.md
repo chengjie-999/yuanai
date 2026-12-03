@@ -4,7 +4,23 @@
 
 ## 当前任务
 
-**T32 候选笔记人话化（2026-12-02 用户拍板立项，三 commit 收尾中）**：
+**T33 聊天框 UI 对齐业界（2026-12-03 用户立项，五 commit 收尾中）**：
+用户定调「网页端适应键鼠/手机端适应触屏；微信聊天框语音（单击打字/长按
+语音转文字/上滑取消/有内容松开发送）；AI 别输出一大段、生成速度放缓；
+气泡有边界不铺满；能用现成的直接用」。拍板：上滑两档=微信标准（60-120px
+转文字/ >120px 取消/原地松手发送）、语音=只做转文字发送、AI+用户都带
+头像。C1 气泡头像化+边界强化+触屏键鼠基线（f7fbf2d）+ C2 微信式按住说话
+（1b02a0d）+ C3 流式节奏层（34a349d）+ C4 后端流式体验（a80832e）+
+C5 文档+全量回归（E2E 新增两用例：按住说话取消路径不依赖 ASR + 直接命令
+不空白）——本 commit。
+T32 候选笔记人话化已全部落地（e8d5001/4d46a6c/90c3609 三 commit，1269
+全绿+E2E+build）。位图生图/视频形态挂账演进；P3-11 经验沉淀层本体仍挂账。
+GitHub 已补推；Gitee 由用户自推。
+T30 P2-10 云端统筹核心化已全部落地（C1-C5 五 commit）；直发层留 10b 增量。
+T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
+行）待用户拍板开工。
+分享批次（07b37c6）+ 红点修复（b013388）仍待用户自测推拉建；生产修复
+批次等用户重启 exe Agent 验证后走管理员验收 18 项 → 放量。
 用户定调「频率太高+全是 md 符号+要以人看得懂的形式体现（文字→图片→
 视频，markdown 可以但要渲染，最好有图，也可以用 html）」——C1 后端
 （e8d5001：提示词重写轻量 markdown + 按内容配 1-2 张图（表格/mermaid
@@ -24,6 +40,55 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 
 ## 最近改动
 
+- **T33 聊天框 UI 对齐业界 C5 文档+全量回归收尾（2026-12-03，Commit 5）**：
+  新建 plans/chat-ui-align-2026-12.md（用户定调原文 + 三项拍板 + 现状根因
+  三表 + 五 commit 落地记录 + 验证 + 挂账）；看板挂 T33 行；
+  docs/features.md 对话界面段追加「聊天框 UI 对齐业界」小节（气泡头像/
+  边界强化/微信式语音输入/流式节奏/后端流式体验五项）；E2E 新增两用例
+  （test_hold_to_talk_overlay_lifecycle_and_cancel：假麦克风启动参数 +
+  maxTouchPoints init script 注入触屏 + dispatch_event 合成 pointer 手势，
+  只走上滑取消/<1s 两条零 ASR 分支；test_direct_command_reply_not_blank：
+  直接命令回答完成后末行气泡非空）；E2E 12 用例全绿
+- **T33 聊天框 UI 对齐业界 C4 后端流式体验（2026-12-03，Commit 4）**：
+  ①追问预测后置——done 前串行调用删除（最长 12s 假 loading），新端点
+  GET /chat/followups/{session_id}（最后一条 assistant 内容 →
+  _followup_suggestions），前端落库/解码替换完成后火忘拉取挂气泡（避免
+  tailSame 竞态）；旧 SSE suggestions 分支保留一个发布周期。②模式判定
+  去阻塞——同步 llm.invoke 改 asyncio.to_thread 与历史构建并行 +
+  CHAT_MODE_ROUTER_TIMEOUT 1.5s。③意图决策等待收紧 INTENT_AWAIT_TIMEOUT
+  0.35s（决策缺失本地规则兜底，日志 intent=skipped）。④@automation/
+  @analysis 伪流式——_chunk_for_stream 句末标点切块+40 字硬切+0.03s 间隔
+  逐块 ev_token；直接命令 done 前补 token；had_tools 死变量清理。
+  测试 test_intent_router_cloud.py 验证 0.35s 上限不影响（judge 均即时
+  返回）+ test_api_chat.py 直调 _followup_suggestions 保留 + 全量 1269
+  全绿 + 前端 build 绿
+- **T33 聊天框 UI 对齐业界 C3 前端流式节奏层（2026-12-03，Commit 3）**：
+  ChatPage 节奏引擎（paceRef 缓冲 token，rAF 40ms tick 按 30 字/秒揭示，
+  首块 ≤8 字立即；非 token 事件前 paceFlushNow 保流序——事件锚定「最后
+  一条消息」语义；done 有界尾速 flush ≤120 字立即否则 ≤3s setTimeout 循环
+  揭示完，后台标签页不丢；stop/error/重连立即 flush+paceReset；sendMessages
+  开头 paceReset）+ revealRef 每流回调（messagesRef.current 与 setMessages
+  同步更新；finalReasoning 快照/流式朗读 feed 移到揭示时执行——视觉与
+  朗读同步）+ done 重守卫 controller 防 flush 期间停止/新流让路 +
+  display_content 兜底补齐（直接命令不空白）+ ChatView 滚动重写（贴底
+  跟随+用户主动上滑 >40px 才冻结 upAcc 累计，120px 贴底阈值恢复，
+  rAF 40ms 限频）。api/index.ts onDone 签名加 displayContent
+- **T33 聊天框 UI 对齐业界 C2 移动端微信式语音输入（2026-12-03，Commit 2）**：
+  新建 useHoldToTalk hook（VoiceCall 纯搬移 encodeWav16k→voiceUtils.ts、
+  MediaRecorder 生命周期；状态机 idle/recording/recognizing + 上滑两档
+  60/120px 分发 send/transcribe/cancel + <1s 或 ASR 空文本取消；onstop
+  闭包读旧 state 档位走 slideZoneRef 同步）+ HoldToTalkOverlay 全屏浮层
+  （pointer-events:none 纯展示，手势挂「按住 说话」条 pointer capture；
+  档位高亮/时长/波形 CSS 动画）+ InputArea 空输入触屏发送位变麦克风、
+  单击切语音模式条（键盘图标切回）、isComposing 保护中文输入法回车；
+  桌面不加；VoiceCall 弹卡保留并存
+- **T33 聊天框 UI 对齐业界 C1 气泡头像化+边界强化（2026-12-03，Commit 1）**：
+  新建 chat/Avatars.tsx（UserAvatar 头像图回退首字圆/AgentAvatar 身份色块
+  +首字），App.tsx 顶栏复用消除重复；MessageBubble 微信式横向行（头像列+
+  内容列），删除用户气泡昵称行，exec/委派任务卡保持全宽无头像；AI 气泡
+  1px 边框强化边界；桌面 max-width 75%→65%，手机端 padding 12px 8px +
+  气泡 90%/94%→85%；新建 useTouchDevice（pointer:coarse 优先 +
+  maxTouchPoints 兜底）
 - **T32 候选笔记人话化 C3 文档+全量回归收尾（2026-12-02，Commit 3）**：
   新建 plans/candidate-humanize-2026-12.md（用户定调原文 + 问题/根因表 +
   三整改 + 文字→图片→视频演进路径表：文字渲染化✅/矢量图 mermaid-svg✅/
@@ -270,6 +335,13 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 
 ## 下一步
 
+- **T33 聊天框 UI 对齐业界已全部落地（五 commit）**：待用户部署（纯后端+
+  前端，无迁移）+ 真机验收——手机触屏：按住说话三档（发送/转文字进输入框
+  编辑/取消）、没说话松开=取消、虚拟键盘回车发送、气泡头像+边框不铺满；
+  桌面键鼠：中文输入法回车不误发、Enter 发送 Shift+Enter 换行、流式像人
+  打字不顿不堆、长回答自动滚到底、追问预测出现在回答完成后。回归：
+  VoiceCall 弹卡电话、执行窗口 exec 全宽、委派任务卡、停止按钮立即 flush。
+  挂账：语音气泡/真实音量波形/桌面按住说话/移动端回车换行
 - **T32 候选笔记人话化已全部落地（三 commit）**：待用户部署（纯后端+
   前端，无迁移；服务器 models.json 部署前人工 review 候选区默认值）；
   部署后回归=候选区排版化笔记无裸露符号 + 配图渲染 + 频率护栏（同会话

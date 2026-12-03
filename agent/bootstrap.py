@@ -30,13 +30,16 @@ def _copy_self(target_exe: str) -> None:
 
 
 def _create_shortcut(target_exe: str, install_dir: str) -> bool:
-    """桌面快捷方式（PowerShell WScript.Shell COM，零依赖）"""
+    """桌面快捷方式（PowerShell WScript.Shell COM，零依赖）。
+    T35 P1（2026-12-03）：参数带 --open-terminal——双击图标直接智能路由
+    开终端（托盘继续后台运行），不再只弹「已经在运行了」"""
     ps = (
         "$ws = New-Object -ComObject WScript.Shell; "
         "$lnk = [System.IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), '"
         + EXE_NAME.replace(".exe", "") + ".lnk'); "
         "$s = $ws.CreateShortcut($lnk); "
         "$s.TargetPath = '" + target_exe.replace("'", "''") + "'; "
+        "$s.Arguments = '--open-terminal'; "
         "$s.WorkingDirectory = '" + install_dir.replace("'", "''") + "'; "
         "$s.Save()"
     )

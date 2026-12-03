@@ -115,7 +115,7 @@
 
 ## 落地记录
 
-### P0 已落地（2026-12-03，commit `ed3726d`）
+### P0 已落地（2026-12-03，commit `5124108`）
 
 **新建 `agent/cc_env.py`（纯 stdlib ~570 行，零新依赖）**——检测/补全逻辑按愿景底座分层（Node/Git/CC/MCP/key 各层独立 check-then-act 幂等），将来换系统（含机器人 OS）只换安装命令层：
 
@@ -135,6 +135,41 @@
 **真机 live scan 冒烟（用户本机）**：node v24.15.0 ✓ / npm 12.0.2 ✓ / git 2.33.0 ✓ / claude 2.1.205 ✓ / 小元AI 插件已注册 ✓ / key sk-c**** ✓（models deepseek-v4-pro[1m] + deepseek-flash）——GBK 修复后 mcp 检查恢复正确结果。
 
 **验收口径（普通用户路径）**：设置面板页顶部新增「Claude Code 环境」卡，六行状态点实时显示本机环境；缺环境时点「一键补全」看日志逐项装好（约 2 分钟），粘贴 DeepSeek key → 验证 → 「打开终端」直接进带小元AI 插件的 Claude Code。**本次批次不涉及打包**——面板新卡需下一次打包 exe 才进用户机器（源码树运行 `python -m agent.main --tray` 已可见）。
+
+### P1 已落地（2026-12-03）
+
+**托盘菜单合并（`agent/tray.py`）**——两个终端入口合一：
+
+```
+小元AI Agent
+├─ 打开终端            ← 智能路由（default=True，原「终端对话」+「Claude Code 原生终端」合并）
+├─ Claude Code 环境    ← 面板补全卡锚点 ?ccenv（D2 拍板独立菜单项）
+├─ 打开网站对话         ← 原「打开 Web 对话」提级（主对话入口大方向）
+├─ 桌宠 … / 打开设置面板… / 开机自启 / 立即更新 vX（条件）/ 重新注册 / 退出
+```
+
+**智能路由 `_smart_open_terminal()`**（点击线程跑，检测不阻塞托盘）：
+
+| 偏好（面板可改，存 agent_config.json `terminal_pref`） | 行为 |
+|---|---|
+| `tui` 内置终端 | 直接内置 Textual 终端，不探测 CC |
+| `cc` Claude Code | 原生 CC；未装 → 通知 + 引导面板一键补全 |
+| `auto` 智能（默认） | 已装+Key 已配+插件已注册 → 原生 CC；已装但缺 Key/插件 → 通知「环境不完整」+ 面板补全卡；未装但有 Key → 通知「约 2 分钟」+ 面板一键补全；无 Key → 内置终端兜底（无凭证用户，行为不变） |
+
+- **记住偏好**：`load_terminal_pref/save_terminal_pref`（agent_config.json 读-改-写合并，与 save_toggles 同口径，非法值回落智能）。提案中「菜单项悬浮提示可切换」——pystray 菜单无 hover 能力，落地为**面板单选组直接改默认方式**（D1 拍板「面板可改偏好」即此形态），托盘项保持静态文字
+- **面板「Claude Code 环境」卡新增「打开终端默认方式」单选组**（智能（CC 优先）/ Claude Code / 内置终端）：POST `/api/cc-env/pref` 保存（auto 落空串）、GET `/api/cc-env` 回显 `pref` 字段
+- **测试**：test_tray_terminal +8 用例（偏好三态路由/智能四分支/异常通知/pref 持久化合并）+ test_panel +1（pref 端点读写+非法拒绝+GET 回显+页面单选组存在）；真机冒烟：真实检测 auto→CC 启动、tui→TUI、菜单构建含新三项且旧两项消失
+
+**图标左键单击直达终端（用户 2026-12-03 追问「本地的图标左键单击直接进终端，现在是进web」）**：
+
+- **机制确认（pystray _win32 源码实证）**：Windows 托盘左键单击 `WM_LBUTTONUP → Icon.__call__ → Menu.__call__` 激活菜单里 `default=True` 的那一项；右键才弹菜单。所以「左键直达终端」= 默认项指向「打开终端」，P1 菜单合并天然达成
+- **「现在是进web」根因排查（用户本机实证）**：① 已装 exe 实测 v20261128（今天 19:51 自动更新，体积与云端 version.json 一致），该版默认项已是「终端对话」，托盘左键**不可能**进 web；② 桌面有三个「小元」图标——两个是 Chrome PWA（「小元AI」「小元AI — 云边协同多智能体平台」，点了开网页）、一个「小元AI Agent」（启动托盘；托盘已在跑时双击弹「已经在运行了」死路）——用户所见「进web」来自 PWA 图标
+- **桌面「小元AI Agent」图标直达终端（新实现）**：exe 新增 `--open-terminal` 启动参数（main() 单实例保护之前拦截）——双击图标直接走**同一套智能路由**开终端后退出（`_standalone_smart_open_terminal`：CC 就绪→原生 CC / 缺环境→MessageBox+打开托盘面板补全卡 / 无 Key→内置终端）；托盘没在跑时顺手 `_ensure_tray_running` 拉起常驻托盘。安装器与便携引导的快捷方式都带该参数（bootstrap `_create_shortcut`）；老安装的快捷方式由新 exe 每次启动**自愈改写**（`_refresh_desktop_shortcut`，后台线程 PowerShell WScript.Shell 补参数）
+- **防连点落盘统一**：冷却时间戳从内存全局变量改 `data/terminal_launch.json`——托盘左键双击=两次激活、桌面图标双击=两次启动，两个进程共读同一文件，都只开一个终端窗口（托盘侧冷却期内通知「已打开」，桌面侧静默退出）；`_terminal_action` 防连点判断上移到 `_smart_open_terminal`，启动细节抽成 `_spawn_builtin_terminal(notify)`（冻结/源码两形态共用）
+- **测试**：test_tray_terminal 改写+新增 8 用例（smart 冷却拦截/落盘时间戳跨进程共享/main() --open-terminal 分支在互斥体之前拦截/独立路由四分支/冷却静默退出）
+- **网站 PWA 图标保持不动**——网站/移动端是主对话入口（大方向定版），桌面网页图标继续进 web
+
+**验收口径（普通用户路径）**：托盘菜单现在只有**一个**「打开终端」——左键单击托盘图标/双击桌面「小元AI Agent」图标，环境齐的直接进 Claude Code（带小元AI 插件），缺啥自动弹通知并打开设置面板一键补全，没 DeepSeek key 的照旧进内置终端。想要固定用一种，设置面板「Claude Code 环境」卡底部选「打开终端默认方式」。桌面两个网页图标是网站入口，点了照常进网站。
 
 ## 验收口径（普通用户路径）
 

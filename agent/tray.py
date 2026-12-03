@@ -97,9 +97,9 @@ def _cleanup_mei_residue():
         pass
 
 
-# ==================== 终端入口防连点（2026-11-12） ====================
-# 托盘默认动作=开终端：双击/连点图标会连发多次激活——冷却期内只开一个窗口
-_TERMINAL_LAST_LAUNCH = 0.0
+# ==================== 终端入口防连点（2026-11-12，T35 P1 落盘统一） ====================
+# 托盘左键双击=两次激活、桌面图标双击=两次启动（--open-terminal 第二实例）——
+# 冷却时间戳落盘共享（data/terminal_launch.json），跨进程也只开一个终端窗口
 _TERMINAL_LAUNCH_COOLDOWN = 1.5  # 秒（双击间隔 ~300ms，正常用后再开 >1.5s 不受影响）
 
 # ==================== 单实例保护（2026-11-09 多开根治） ====================
@@ -137,16 +137,9 @@ def _acquire_single_instance(wait_s: float = 0.5):
 
 def _notify_already_running() -> None:
     """第二实例提示（MessageBox 前台可见——此时托盘气泡尚不可靠）"""
-    try:
-        import ctypes
-        ctypes.windll.user32.MessageBoxW(
-            None,
-            "小元AI Agent 已经在运行了：\n\n请查看任务栏右下角的托盘图标。\n"
+    _msgbox("小元AI Agent 已经在运行了：\n\n请查看任务栏右下角的托盘图标。\n"
             "刚启动时解压加载需要几秒，图标出现前请勿重复双击。",
-            "小元AI Agent", 0x40,  # MB_ICONINFORMATION
-        )
-    except Exception:
-        pass
+            "小元AI Agent")
 
 
 def _inputbox_ps(title: str, prompt: str) -> str:
@@ -417,6 +410,69 @@ def save_toggles(toggles: dict):
         )
     except Exception as e:
         logger.warning("保存 Agent 配置失败: %s", e)
+
+
+def load_terminal_pref() -> str:
+    """「打开终端」默认方式（T35 P1，2026-12-03）："" = 智能（CC 优先）、
+    "cc" = Claude Code、"tui" = 内置终端。设置面板可改；异常回落智能。"""
+    try:
+        if _config_file().is_file():
+            data = json.loads(_config_file().read_text(encoding="utf-8"))
+            pref = str(data.get("terminal_pref") or "")
+            return pref if pref in ("", "cc", "tui") else ""
+    except Exception as e:
+        logger.warning("读取终端默认方式失败，使用智能路由: %s", e)
+    return ""
+
+
+def save_terminal_pref(pref: str) -> None:
+    """保存「打开终端」默认方式（读-改-写合并，与 save_toggles 同口径）"""
+    try:
+        _config_file().parent.mkdir(parents=True, exist_ok=True)
+        data = {}
+        if _config_file().is_file():
+            try:
+                data = json.loads(_config_file().read_text(encoding="utf-8"))
+            except Exception:
+                data = {}
+        if not isinstance(data, dict):
+            data = {}
+        data["terminal_pref"] = pref
+        _config_file().write_text(
+            json.dumps(data, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except Exception as e:
+        logger.warning("保存终端默认方式失败: %s", e)
+
+
+# ---- 终端启动冷却（T35 P1 落盘统一）----
+
+def _terminal_cooldown_path() -> str:
+    return os.path.join(os.path.dirname(_config_file()), "terminal_launch.json")
+
+
+def _terminal_in_cooldown() -> bool:
+    """冷却期内？（托盘实例与 --open-terminal 第二实例共读同一落盘时间戳，
+    双击托盘图标/双击桌面图标都只开一个终端窗口）"""
+    try:
+        import time
+        with open(_terminal_cooldown_path(), encoding="utf-8") as f:
+            last = float(json.load(f).get("t", 0) or 0)
+        return time.time() - last < _TERMINAL_LAUNCH_COOLDOWN
+    except Exception:
+        return False
+
+
+def _terminal_mark_launched() -> None:
+    """写入本次终端启动时间戳（失败静默——防连点是体验优化，不为它拦入口）"""
+    try:
+        import time
+        os.makedirs(os.path.dirname(_terminal_cooldown_path()), exist_ok=True)
+        with open(_terminal_cooldown_path(), "w", encoding="utf-8") as f:
+            json.dump({"t": time.time()}, f)
+    except Exception:
+        pass
 
 
 # ---- 开机自启（注册表 HKCU Run，仅冻结模式 exe 有效） ----
@@ -831,50 +887,59 @@ class AgentTray:
         threading.Thread(target=self._pet_action, args=("setup",), daemon=True).start()
 
     def _on_terminal_open(self, icon, item):
-        threading.Thread(target=self._terminal_action, daemon=True).start()
+        threading.Thread(target=self._smart_open_terminal, daemon=True).start()
 
-    def _terminal_action(self) -> None:
-        """终端对话入口（三本地合一 2026-10-23 + 发布版内置 2026-11-11 +
-        WT 承载 #36 2026-11-12）：冻结 exe 启动自身 --run-terminal 子进程
-        （自建控制台，#13 已补 VT 处理全功能）；源码树运行优先开 Windows
-        Terminal 标签页（与用户手动开 WT 跑 yuan 体验一致），未装 WT 回落到
-        新控制台窗口。1.5s 防连点（2026-11-12 用户问「多次点击托盘会出问题吗」）：
-        双击/连点只开一个终端窗口，不弹多个。"""
+    def _smart_open_terminal(self) -> None:
+        """「打开终端」智能路由（T35 P1，2026-12-03，方案 local-entry-merge-
+        2026-12 B 节）——原「终端对话」+「Claude Code 原生终端」两个入口合并
+        为一个，按检测+偏好决定开哪个终端；托盘图标左键单击=菜单默认项直接
+        进这里（pystray WM_LBUTTONUP 激活 default 项），桌面图标双击走
+        --open-terminal 同一套路由（_standalone_smart_open_terminal）。
+        - 偏好=内置终端（面板可改）→ 内置 Textual 终端，不探测 CC
+        - 偏好=Claude Code → 原生 CC（未装则通知 + 引导面板一键补全）
+        - 智能（默认）：CC 就绪（已装+Key 已配+插件已注册）→ 原生 CC；
+          已装但缺 Key/插件 → 通知 + 面板补全卡；未装但有 Key → 通知 +
+          面板一键补全；无 Key → 内置终端兜底（无凭证用户，行为不变）
+        检测在点击线程跑（claude mcp list 最坏 60s），不阻塞托盘。
+        防连点冷却落盘（双击托盘图标=两次激活，只开一个窗口）。"""
         try:
-            global _TERMINAL_LAST_LAUNCH
-            import time
-            now = time.time()
-            if now - _TERMINAL_LAST_LAUNCH < _TERMINAL_LAUNCH_COOLDOWN:
+            if _terminal_in_cooldown():
                 self._icon.notify("终端已打开（防连点，X 关掉后稍候再点）", "终端对话")
                 return
-            _TERMINAL_LAST_LAUNCH = now
-            if getattr(sys, "frozen", False):
-                # 发布版内置终端：--no-agent 跳过内嵌 Agent（托盘进程已持云端
-                # 连接，再拉同身份双连互踢）。#41（2026-11-14）：优先 WT 标签页
-                # 承载（与源码形态一致：颜色/历史/多行全功能，--run-terminal
-                # 感知到管道直接复用宿主）；未装 WT 回落自建控制台
-                cmd = [sys.executable, "--run-terminal", "--no-agent"]
-                if not _open_in_windows_terminal(cmd, cwd=os.path.dirname(sys.executable)):
-                    subprocess.Popen(cmd, stdin=subprocess.DEVNULL)
+            _terminal_mark_launched()
+            pref = load_terminal_pref()
+            if pref == "tui":
+                self._terminal_action()
                 return
-            from agent.terminal import find_terminal_launcher
-            launcher = find_terminal_launcher()
-            if not launcher:
-                self._icon.notify("未找到 Python 环境，无法启动终端对话", "终端对话")
+            from agent import cc_env
+            if pref == "cc":
+                self._on_native_cc_open(None, None)  # 就绪→启动 / 未就绪→引导面板
                 return
-            python_exe, root = launcher
-            cmd = [python_exe, "-m", "agent.terminal"]
-            if not _open_in_windows_terminal(cmd, cwd=root):
-                kwargs = {}
-                if os.name == "nt":
-                    kwargs["creationflags"] = subprocess.CREATE_NEW_CONSOLE
-                else:
-                    kwargs["start_new_session"] = True
-                subprocess.Popen(cmd, cwd=root,
-                                 stdin=subprocess.DEVNULL, **kwargs)
+            claude_ok, _ = cc_env.check_claude()
+            key_ok, _ = cc_env.check_key()
+            if claude_ok:
+                if not key_ok or not cc_env.check_mcp()[0]:
+                    self._icon.notify("Claude Code 环境不完整（Key 或小元AI 插件）——"
+                                      "正在打开设置面板补齐", "Claude Code")
+                    self._open_panel("?ccenv")
+                    return
+                cc_env.launch_claude()
+                return
+            if key_ok:
+                self._icon.notify("首次使用需要约 2 分钟装好 Claude Code 环境——"
+                                  "正在打开设置面板一键补全", "Claude Code")
+                self._open_panel("?ccenv")
+                return
+            self._terminal_action()
         except Exception as e:
-            logger.warning("打开终端对话失败: %s", e)
-            self._icon.notify(f"终端对话启动失败：{e}", "终端对话")
+            logger.warning("打开终端智能路由失败: %s", e)
+            self._icon.notify(f"终端启动失败：{e}", "终端对话")
+
+    def _terminal_action(self) -> None:
+        """内置终端（三本地合一 2026-10-23 + 发布版内置 2026-11-11 +
+        WT 承载 #36 2026-11-12）。防连点在 _smart_open_terminal 统一落盘
+        （T35 P1）；启动细节见 _spawn_builtin_terminal。"""
+        _spawn_builtin_terminal(lambda msg: self._icon.notify(msg, "终端对话"))
 
     def _on_native_cc_open(self, icon, item):
         """原生 Claude Code TUI（2026-11-11）：探测本机 claude CLI，新控制台
@@ -1008,11 +1073,16 @@ class AgentTray:
             ))
         items += [
             TrayMenu.SEPARATOR,
-            MenuItem("打开 Web 对话", on_open_web),
-            # 2026-11-12 用户拍板：点托盘图标（默认动作）直接开终端对话——
-            # X 关终端回托盘、再点图标再开，一步循环；网页对话/设置面板走菜单
-            MenuItem("终端对话", self._on_terminal_open, default=True),
-            MenuItem("Claude Code 原生终端", self._on_native_cc_open),
+            # 2026-11-12 用户拍板：点托盘图标（默认动作）直接开终端——X 关
+            # 终端回托盘、再点图标再开，一步循环；网页对话/设置面板走菜单。
+            # T35 P1（2026-12-03）：原「终端对话」+「Claude Code 原生终端」
+            # 合并为一个「打开终端」智能路由（CC 就绪→原生 CC / 环境不完整
+            # →面板补全 / 无凭证→内置终端兜底；默认方式在设置面板可改）
+            MenuItem("打开终端", self._on_terminal_open, default=True),
+            # D2 拍板：独立菜单项直达面板「Claude Code 环境」卡（扫描/一键补全）
+            MenuItem("Claude Code 环境", self._on_cc_env_open),
+            # 主对话入口大方向：网站/移动端 = 主对话入口，提级为「打开网站对话」
+            MenuItem("打开网站对话", on_open_web),
             TrayMenu.SEPARATOR,
             MenuItem("桌宠", TrayMenu(
                 MenuItem("启动桌宠", self._on_pet_launch),
@@ -1058,6 +1128,10 @@ class AgentTray:
 
     def _on_panel_open(self, icon, item):
         self._open_panel("")
+
+    def _on_cc_env_open(self, icon, item):
+        """托盘菜单「Claude Code 环境」→ 设置面板补全卡锚点（T35 P1）"""
+        self._open_panel("?ccenv")
 
     # ==================== T3 注销/停用兜底引导（2026-11-09） ====================
 
@@ -1258,6 +1332,148 @@ class AgentTray:
         threading.Thread(target=_do, daemon=True).start()
 
 
+# ==================== T35 P1 桌面图标直达终端（2026-12-03） ====================
+
+def _spawn_builtin_terminal(notify) -> None:
+    """内置终端启动（冻结/源码两形态共用，托盘与 --open-terminal 第二实例
+    同一条路）：冻结 exe 启动自身 --run-terminal 子进程（自建控制台，#13 已补
+    VT 处理全功能；#41 优先 WT 标签页承载——--run-terminal 感知到管道直接复用
+    宿主）；源码树运行优先开 Windows Terminal 标签页，未装 WT 回落到新控制台
+    窗口。失败走 notify（托盘=气泡，第二实例=MessageBox）"""
+    try:
+        if getattr(sys, "frozen", False):
+            # 发布版内置终端：--no-agent 跳过内嵌 Agent（托盘进程已持云端
+            # 连接，再拉同身份双连互踢）
+            cmd = [sys.executable, "--run-terminal", "--no-agent"]
+            if not _open_in_windows_terminal(cmd, cwd=os.path.dirname(sys.executable)):
+                subprocess.Popen(cmd, stdin=subprocess.DEVNULL)
+            return
+        from agent.terminal import find_terminal_launcher
+        launcher = find_terminal_launcher()
+        if not launcher:
+            notify("未找到 Python 环境，无法启动终端对话")
+            return
+        python_exe, root = launcher
+        cmd = [python_exe, "-m", "agent.terminal"]
+        if not _open_in_windows_terminal(cmd, cwd=root):
+            kwargs = {}
+            if os.name == "nt":
+                kwargs["creationflags"] = subprocess.CREATE_NEW_CONSOLE
+            else:
+                kwargs["start_new_session"] = True
+            subprocess.Popen(cmd, cwd=root,
+                             stdin=subprocess.DEVNULL, **kwargs)
+    except Exception as e:
+        logger.warning("打开内置终端失败: %s", e)
+        notify(f"终端启动失败：{e}")
+
+
+def _msgbox(text: str, title: str) -> None:
+    """前台 MessageBox（无托盘气泡场景的可见通知——与 _notify_already_running
+    同口径，T35 P1 抽成通用件）"""
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, text, title, 0x40)  # MB_ICONINFORMATION
+    except Exception:
+        pass
+
+
+def _open_tray_panel(anchor: str = "") -> None:
+    """打开常驻托盘实例的本地设置面板（URL 由托盘实例落盘 panel_url.json）——
+    供 --open-terminal 第二实例等无托盘上下文场景引导补全；读不到则开网站"""
+    try:
+        p = os.path.join(os.path.dirname(_config_file()), "panel_url.json")
+        with open(p, encoding="utf-8") as f:
+            url = json.load(f).get("url") or ""
+        if url:
+            webbrowser.open(url + anchor)
+            return
+    except Exception:
+        pass
+    webbrowser.open("https://cjyuanai.cn")
+
+
+def _standalone_smart_open_terminal() -> None:
+    """桌面图标 --open-terminal 第二实例（T35 P1，2026-12-03）：与托盘
+    _smart_open_terminal 同一套智能路由，但无托盘实例——通知走 MessageBox、
+    引导面板走 panel_url.json。防连点同落盘时间戳（双击桌面图标=两次启动，
+    只开一个窗口；冷却期内静默退出，不弹窗）"""
+    if _terminal_in_cooldown():
+        return
+    _terminal_mark_launched()
+    try:
+        pref = load_terminal_pref()
+        from agent import cc_env
+        if pref == "tui":
+            _spawn_builtin_terminal(lambda msg: _msgbox(msg, "小元AI Agent"))
+            return
+        if pref == "cc":
+            if cc_env.check_claude()[0]:
+                cc_env.launch_claude()
+            else:
+                _msgbox("还没装好 Claude Code 环境——正在打开设置面板，"
+                        "一键补全（约 2 分钟）", "Claude Code")
+                _open_tray_panel("?ccenv")
+            return
+        claude_ok, _ = cc_env.check_claude()
+        key_ok, _ = cc_env.check_key()
+        if claude_ok:
+            if not key_ok or not cc_env.check_mcp()[0]:
+                _msgbox("Claude Code 环境不完整（Key 或小元AI 插件）——"
+                        "正在打开设置面板补齐", "Claude Code")
+                _open_tray_panel("?ccenv")
+                return
+            cc_env.launch_claude()
+            return
+        if key_ok:
+            _msgbox("首次使用需要约 2 分钟装好 Claude Code 环境——"
+                    "正在打开设置面板一键补全", "Claude Code")
+            _open_tray_panel("?ccenv")
+            return
+        _spawn_builtin_terminal(lambda msg: _msgbox(msg, "小元AI Agent"))
+    except Exception as e:
+        logger.warning("桌面图标打开终端失败: %s", e)
+        _msgbox(f"终端启动失败：{e}", "小元AI Agent")
+
+
+def _ensure_tray_running() -> None:
+    """托盘没在跑时由 --open-terminal 实例顺手拉起常驻托盘（T35 P1）——
+    双击桌面图标=直接进终端+托盘兜底常驻，一个图标两个保证。父进程持锁退出
+    后内核自动释放互斥体，托盘子进程自己等锁接管"""
+    try:
+        handle, is_dup = _acquire_single_instance(wait_s=0.1)
+        if not is_dup and handle:
+            subprocess.Popen([sys.executable], stdin=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
+def _refresh_desktop_shortcut() -> None:
+    """桌面快捷方式自愈（T35 P1，2026-12-03）：把「小元AI Agent」桌面图标
+    参数补成 --open-terminal——老安装的快捷方式无参数（双击只弹「已经在运行
+    了」或直接起托盘），新 exe 每次启动静默改写，双击图标即直达终端。
+    仅冻结模式；后台线程跑不拖启动"""
+    if not getattr(sys, "frozen", False):
+        return
+
+    def _do():
+        try:
+            import agent.bootstrap as _b
+            lnk_name = _b.EXE_NAME.replace(".exe", "") + ".lnk"
+            ps = ("$ws = New-Object -ComObject WScript.Shell; "
+                  "$lnk = [System.IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), '"
+                  + lnk_name + "'); "
+                  "if (Test-Path $lnk) { $s = $ws.CreateShortcut($lnk); "
+                  "if ($s.Arguments -ne '--open-terminal') { "
+                  "$s.Arguments = '--open-terminal'; $s.Save() } }")
+            subprocess.run(["powershell", "-NoProfile", "-NonInteractive",
+                            "-Command", ps], timeout=30, capture_output=True)
+        except Exception:
+            pass
+
+    threading.Thread(target=_do, daemon=True).start()
+
+
 def main():
     # 冻结+窗口模式：无控制台，sys.stdout/stderr 为 None → 日志写入崩溃。
     # 启动最早阶段先把它们指向空设备（log 文件仍正常写入）
@@ -1300,6 +1516,16 @@ def main():
         build_server().run()  # stdio 阻塞循环（管道关闭/进程退出才返回）
         sys.exit(0)
 
+    # 桌面图标直达终端（T35 P1，2026-12-03）：exe --open-terminal 直接智能
+    # 路由开终端后退出——双击桌面「小元AI Agent」图标即进终端（托盘常驻实例
+    # 继续后台运行；没在跑则顺手拉起）。位置在单实例保护之前（点图标开终端
+    # 是常态，不得被互斥体拦成「已经在运行了」弹窗）
+    if "--open-terminal" in sys.argv:
+        sys.argv = [a for a in sys.argv if a != "--open-terminal"]
+        _standalone_smart_open_terminal()
+        _ensure_tray_running()
+        sys.exit(0)
+
     # 首启安装引导（安装包化 2026-10-16）：exe 非安装位置双击 → 引导安装
     # （选目录 + 桌面快捷方式 + 旧数据迁移），装完启动新副本；已安装则跳过
     if getattr(sys, "frozen", False) and len(sys.argv) < 2:
@@ -1318,6 +1544,9 @@ def main():
         _notify_already_running()
         sys.exit(0)
     _SINGLE_INSTANCE_HANDLE = _mutex_handle
+
+    # 桌面快捷方式自愈（T35 P1）：老安装的快捷方式补 --open-terminal 参数
+    _refresh_desktop_shortcut()
 
     import argparse
 

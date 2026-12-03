@@ -57,6 +57,10 @@ def panel(monkeypatch, tmp_path):
     tray = FakeTray()
     # save_toggles 落盘到 tmp（面板 toggle API 会调 tray.save_toggles）
     monkeypatch.setattr(tray_mod, "save_toggles", lambda toggles: tray.saved.append(dict(toggles)))
+    # T35 P1 默认方式：面板读写走打桩（不碰真实 agent_config.json）
+    tray.prefs = {"v": ""}
+    monkeypatch.setattr(tray_mod, "load_terminal_pref", lambda: tray.prefs["v"])
+    monkeypatch.setattr(tray_mod, "save_terminal_pref", lambda p: tray.prefs.__setitem__("v", p))
 
     def fake_pick(*a, **k):
         return "C:\\Users\\test\\repo"
@@ -176,10 +180,12 @@ def test_cc_env_page_and_scan(panel, monkeypatch):
     status, body = _get(srv.url)
     assert "Claude Code 环境" in body.decode("utf-8")
     assert "card-ccenv" in body.decode("utf-8")
+    assert "打开终端默认方式" in body.decode("utf-8")  # T35 P1 偏好单选组
     status, data = _get(f"http://127.0.0.1:{srv._port}/api/cc-env")
     assert status == 200 and data["ok"] is True
     assert data["checks"]["node"]["ok"] is True
     assert data["state"]["running"] is False
+    assert data["pref"] == "auto"  # 未设置 → 智能
 
 
 def test_cc_deploy_validation(panel, monkeypatch):
@@ -259,6 +265,22 @@ def test_cc_open_terminal_endpoint(panel, monkeypatch):
     monkeypatch.setattr(cc_env_mod, "check_claude", lambda: (False, "未安装"))
     status, data = _post(base + "/api/cc-env/open-terminal")
     assert data["ok"] is False and "补全" in data["error"]
+
+
+def test_cc_pref_endpoint(panel, monkeypatch):
+    """T35 P1：默认方式读写——POST 保存（auto 落 ""）、非法值拒绝、GET 回显"""
+    srv, tray = panel
+    _cc_patch(monkeypatch)
+    base = f"http://127.0.0.1:{srv._port}"
+    status, data = _post(base + "/api/cc-env/pref", {"pref": "tui"})
+    assert data["ok"] is True and tray.prefs["v"] == "tui"
+    status, data = _post(base + "/api/cc-env/pref", {"pref": "auto"})
+    assert data["ok"] is True and tray.prefs["v"] == ""  # 智能存空串
+    status, data = _post(base + "/api/cc-env/pref", {"pref": "hack"})
+    assert data["ok"] is False and "取值" in data["error"]
+    tray.prefs["v"] = "cc"
+    status, data = _get(base + "/api/cc-env")
+    assert data["pref"] == "cc"  # GET 回显当前默认方式
 
 
 def test_cc_uninstall_run_and_poll(panel, monkeypatch):

@@ -152,6 +152,14 @@ _PAGE_HTML = """<!DOCTYPE html>
       <button class="btn btn-outline" id="btn-cc-open">打开终端</button>
       <button class="btn btn-danger" id="btn-cc-uninstall">还原环境</button>
     </div>
+    <div style="margin-top:10px">
+      <div class="label" style="margin-bottom:4px">打开终端默认方式（托盘「打开终端」用）</div>
+      <div id="cc-pref" style="display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--text-secondary)">
+        <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="radio" name="ccpref" value="auto" checked>智能（CC 优先）</label>
+        <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="radio" name="ccpref" value="cc">Claude Code</label>
+        <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="radio" name="ccpref" value="tui">内置终端</label>
+      </div>
+    </div>
     <div class="msg" id="m-cc"></div>
     <pre class="logbox" id="cc-log"></pre>
   </div>
@@ -275,11 +283,22 @@ _PAGE_HTML = """<!DOCTYPE html>
       '再次使用请双击桌面「小元AI Agent」图标。</p></div></div>'
   }
 
-  // ---- Claude Code 环境（T35 P0）----
+  // ---- Claude Code 环境（T35 P0 + P1 默认方式）----
   const CC_LABELS = { node: 'Node.js', npm: 'npm', git: 'Git', claude: 'Claude Code', mcp: '小元AI 插件', key: 'DeepSeek Key' }
+  const ccPrefEls = document.querySelectorAll('#cc-pref input[name="ccpref"]')
+  ccPrefEls.forEach(el => {
+    el.onchange = async () => {
+      const res = await post('/api/cc-env/pref', { pref: el.value })
+      if (res.ok) setMsg('m-cc', el.value === 'auto' ? '已设为智能（CC 优先）——环境就绪自动开 Claude Code，无 Key 用内置终端'
+        : (el.value === 'cc' ? '已设为 Claude Code' : '已设为内置终端'), 'ok')
+      else { setMsg('m-cc', res.error || '保存失败', 'err'); ccRefresh() }
+    }
+  })
   async function ccRefresh() {
     let r
     try { r = await (await fetch('/api/cc-env')).json() } catch (e) { return }
+    const pref = r.pref || 'auto'
+    ccPrefEls.forEach(el => { el.checked = el.value === pref })
     const box = $('cc-checks'); box.innerHTML = ''
     for (const [k, label] of Object.entries(CC_LABELS)) {
       const it = r.checks[k] || {}
@@ -418,6 +437,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(self._cc_open_terminal())
         elif self.path == "/api/cc-env/uninstall":
             self._json(self._cc_uninstall())
+        elif self.path == "/api/cc-env/pref":
+            self._json(self._cc_env_pref(body))
         else:
             self._json({"ok": False, "error": "not found"}, 404)
 
@@ -554,7 +575,25 @@ class _Handler(BaseHTTPRequestHandler):
                 _CC_SCAN_CACHE["ts"] = now
             except Exception as e:
                 logger.warning("CC 环境扫描失败: %s", e)
-        return {"ok": True, "checks": _CC_SCAN_CACHE["data"], "state": state}
+        try:
+            from agent.tray import load_terminal_pref
+            pref = load_terminal_pref() or "auto"
+        except Exception:
+            pref = "auto"
+        return {"ok": True, "checks": _CC_SCAN_CACHE["data"], "state": state,
+                "pref": pref}
+
+    def _cc_env_pref(self, body):
+        """「打开终端」默认方式（T35 P1）：auto=智能（CC 优先）/ cc / tui"""
+        pref = str(body.get("pref") or "").strip()
+        if pref not in ("auto", "cc", "tui"):
+            return {"ok": False, "error": "默认方式取值不对（智能 / Claude Code / 内置终端）"}
+        try:
+            from agent.tray import save_terminal_pref
+            save_terminal_pref("" if pref == "auto" else pref)
+        except Exception as e:
+            return {"ok": False, "error": "保存失败：" + str(e)[:120]}
+        return {"ok": True, "pref": pref}
 
     def _cc_deploy(self, body):
         key = str(body.get("key") or "").strip()

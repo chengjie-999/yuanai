@@ -4,7 +4,7 @@
 
 ## 当前任务
 
-**用户定调（2026-12-03）「PC 就只是终端……本地智能体按此方向前进，先开个好头。接下来就做界面业界对齐和终端智能体了」→ 两条工作线开工：T34-B 桌面打磨 + T35 终端智能体。T35 已拍板（四问四答全按推荐：CC 优先/托盘独立菜单项「Claude Code 环境」/demo 吸收后不再单独发/模型 deepseek-v4-pro[1m]+v4-flash 可改；桌面打磨五项全做；自动化 A 下线保能力位）——P0 面板「Claude Code 环境」页开工**。
+**用户定调（2026-12-03）「PC 就只是终端……本地智能体按此方向前进，先开个好头。接下来就做界面业界对齐和终端智能体了」→ 两条工作线开工：T34-B 桌面打磨 + T35 终端智能体。T35 已拍板（四问四答全按推荐：CC 优先/托盘独立菜单项「Claude Code 环境」/demo 吸收后不再单独发/模型 deepseek-v4-pro[1m]+v4-flash 可改；桌面打磨五项全做；自动化 A 下线保能力位）——P0 面板「Claude Code 环境」页已落地；下一步 P1 托盘菜单合并智能路由 → 自动化下线 → T34-B 打磨**。
 **T33 聊天框 UI 对齐业界（2026-12-03 用户立项，六 commit）+ T34 双调研设计**：
 用户定调「网页端适应键鼠/手机端适应触屏；微信聊天框语音（单击打字/长按
 语音转文字/上滑取消/有内容松开发送）；AI 别输出一大段、生成速度放缓；
@@ -49,6 +49,20 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 
 ## 最近改动
 
+- **T35-P0 面板「Claude Code 环境」页落地（2026-12-03，愿景第一步）**：
+  新建 agent/cc_env.py（纯 stdlib ~570 行零新依赖，检测/补全逻辑可探测分层
+  ——Node/npm/Git/CC/MCP/key 各层独立 check-then-act 幂等，将来换系统只换
+  安装命令层）——扫描六状态、一键补全（npmmirror 镜像静默装 + winget 兜底
+  + npm i -g @anthropic-ai/claude-code）、MCP 注册双形态（exe --run-mcp /
+  源码 venv python mcp_server.py）、setx 11 变量白名单、验证 Key、还原
+  环境（Node/Git 不动）；面板 card-ccenv 卡（2s 轮询 + 5s TTL 缓存 + 四按钮
+  + _CCState 忙互斥 + 日志截断 + key 零泄漏）+ /api/cc-env 五端点；托盘
+  未装 CC 改引导面板 ?ccenv 锚点；spec hiddenimports 登记。实现中修掉 demo
+  两个坑（urllib 替代 PowerShell；Git 走 CNPM binary API JSON 两跳）+
+  两个新坑（GBK 解码吞 claude 输出致 mcp 误判——_run 显式 utf-8；
+  .cmd shim 走 cmd /s /c 包装）。51 项单测全绿（test_cc_env 30 +
+  test_panel +7）+ 真机 live scan 六项全绿（node v24.15.0/npm 12.0.2/
+  git 2.33.0/claude 2.1.205/插件已注册/key sk-c****）
 - **T35 拍板完成（2026-12-03，AskUserQuestion 四问四答全按推荐）**：CC 优先
   / 托盘独立菜单项「Claude Code 环境」/ demo 吸收后不再单独发 /
   deepseek-v4-pro[1m]+v4-flash 可改；桌面打磨五项全做；自动化下线保能力位
@@ -386,10 +400,11 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
   判据改版本号/回退人话）治耦合；B 桌面 UI 打磨点五项（底色对比/身份行
   色点保留/深色模式走查/exec 窗口/停止按钮位）。用户本机 Agent 已手动
   拉起（v20261128 连云端正常，托盘应在右下角）
-- **T35 已拍板开工（2026-12-03 四问四答全按推荐）**：CC 优先 / 托盘独立
-  菜单项「Claude Code 环境」/ demo 吸收后不再单独发 / 模型
-  deepseek-v4-pro[1m]+v4-flash 可改；桌面打磨五项全做；自动化 A 下线保
-  能力位。实施顺序：P0 面板页先行 → P1 菜单路由 → 自动化下线 → T34-B 打磨
+- **T35 P0 已落地（2026-12-03）**：面板「Claude Code 环境」页（扫描/一键
+  补全/验证 Key/打开终端/还原）+ 托盘未装引导面板 + spec 打包登记，51 单测
+  全绿 + 真机 live scan 冒烟。**下一批**：P1 托盘菜单合并智能路由（「打开
+  终端」一个入口：CC 就绪→原生 / 未就绪→面板补全 / 无凭证→TUI 兜底，
+  记住偏好）→ 自动化用户面下线（A 保能力位）→ T34-B 桌面打磨五项
 - **T32 候选笔记人话化已全部落地（三 commit）**：待用户部署（纯后端+
   前端，无迁移；服务器 models.json 部署前人工 review 候选区默认值）；
   部署后回归=候选区排版化笔记无裸露符号 + 配图渲染 + 频率护栏（同会话

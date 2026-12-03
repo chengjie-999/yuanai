@@ -87,16 +87,21 @@ def test_native_cc_open_spawns_claude(monkeypatch):
 
 
 def test_native_cc_open_missing_cli(monkeypatch):
-    import shutil as sh
+    """T35 P0（2026-12-03）：未装 CC 不再只弹一句 npm 命令——通知 + 打开设置
+    面板「Claude Code 环境」锚点（?ccenv），引导一键补全"""
+    from agent import cc_env
     t = tray.AgentTray("ws://localhost", "1", "t")
     notes = []
     t._icon = SimpleNamespace(notify=lambda msg, title: notes.append(msg))
-    monkeypatch.setattr(sh, "which", lambda name: None)
-    spawned = []
-    monkeypatch.setattr(tray.subprocess, "Popen", lambda *a, **k: spawned.append(1))
+    monkeypatch.setattr(cc_env, "check_claude", lambda: (False, "未安装"))
+    launched = []
+    monkeypatch.setattr(cc_env, "launch_claude", lambda: launched.append(1))
+    panels = []
+    monkeypatch.setattr(tray.AgentTray, "_open_panel", lambda self, anchor="": panels.append(anchor))
     t._on_native_cc_open(None, None)
-    assert not spawned  # 未安装不 spawn，只提示
-    assert notes and "npm" in notes[0]  # 给出安装指引
+    assert not launched  # 未安装不 spawn 终端
+    assert notes and "补全" in notes[0]  # 给出引导
+    assert panels == ["?ccenv"]  # 面板锚点直达补全卡
 
 
 def test_terminal_action_cooldown_blocks_rapid_clicks(monkeypatch):

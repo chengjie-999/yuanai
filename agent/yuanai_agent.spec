@@ -53,6 +53,8 @@ a = Analysis(
         'agent', 'agent.main', 'agent.ws_client', 'agent.orchestrator', 'agent.intent_classifier',
         'agent.claude_bridge', 'agent.claude_loop', 'agent.bootstrap', 'agent.bridge_policy',
         'agent.vault_sync',
+        # CC 环境自部署（T35 P0）：panel.py 顶层 import，纯 stdlib 零新依赖
+        'agent.panel', 'agent.cc_env',
         'agent.plan_executor', 'agent.pet_events',
         # 发布版内置终端（2026-11-11）：托盘「终端对话」exe 自建控制台跑
         # agent.terminal REPL——rich/prompt_toolkit 惰性导入也随 bytecode 分析

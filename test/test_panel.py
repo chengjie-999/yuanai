@@ -151,3 +151,134 @@ def test_404(panel):
         assert False
     except urllib.error.HTTPError as e:
         assert e.code == 404
+
+
+# ==================== Claude Code 环境页（T35 P0） ====================
+
+def _cc_patch(monkeypatch):
+    """cc_env 全部打桩（面板端点不跑真实子进程）"""
+    import agent.cc_env as cc_env_mod
+    canned = {"node": {"ok": True, "text": "v22.16.0"},
+              "npm": {"ok": True, "text": "10.9.0"},
+              "git": {"ok": True, "text": "2.47.0"},
+              "claude": {"ok": True, "text": "2.0.1"},
+              "mcp": {"ok": True, "text": "已注册"},
+              "key": {"ok": False, "text": "未配置"}}
+    monkeypatch.setattr(cc_env_mod, "scan", lambda: canned)
+    monkeypatch.setattr(cc_env_mod, "check_claude", lambda: (True, "2.0.1"))
+    monkeypatch.setattr(cc_env_mod, "launch_claude", lambda: None)
+    return cc_env_mod
+
+
+def test_cc_env_page_and_scan(panel, monkeypatch):
+    srv, _ = panel
+    _cc_patch(monkeypatch)
+    status, body = _get(srv.url)
+    assert "Claude Code 环境" in body.decode("utf-8")
+    assert "card-ccenv" in body.decode("utf-8")
+    status, data = _get(f"http://127.0.0.1:{srv._port}/api/cc-env")
+    assert status == 200 and data["ok"] is True
+    assert data["checks"]["node"]["ok"] is True
+    assert data["state"]["running"] is False
+
+
+def test_cc_deploy_validation(panel, monkeypatch):
+    srv, _ = panel
+    _cc_patch(monkeypatch)
+    base = f"http://127.0.0.1:{srv._port}"
+    status, data = _post(base + "/api/cc-env/deploy", {"key": "notsk"})
+    assert data["ok"] is False and "sk-" in data["error"]
+    status, data = _post(base + "/api/cc-env/deploy", {"main_model": "a;rm -rf"})
+    assert data["ok"] is False and "模型" in data["error"]
+
+
+def test_cc_deploy_run_and_poll(panel, monkeypatch):
+    srv, _ = panel
+    cc_env_mod = _cc_patch(monkeypatch)
+
+    def fake_deploy(key="", main=None, haiku=None, on_step=None):
+        on_step("node", "skip", "Node.js v22.16.0 已就绪")
+        return True, "环境就绪——点「打开终端」直接进 Claude Code"
+
+    monkeypatch.setattr(cc_env_mod, "deploy", fake_deploy)
+    base = f"http://127.0.0.1:{srv._port}"
+    status, data = _post(base + "/api/cc-env/deploy", {"key": "sk-test123"})
+    assert status == 200 and data["ok"] is True
+    import time
+    st = None
+    for _ in range(50):
+        _, st = _get(base + "/api/cc-env")
+        if not st["state"]["running"]:
+            break
+        time.sleep(0.1)
+    assert st["state"]["result"] == "环境就绪——点「打开终端」直接进 Claude Code"
+    assert any("Node.js" in ln for ln in st["state"]["log"])
+    assert "sk-test123" not in json.dumps(st)  # key 零泄漏
+
+
+def test_cc_deploy_busy_rejected(panel, monkeypatch):
+    srv, _ = panel
+    cc_env_mod = _cc_patch(monkeypatch)
+    import time
+
+    def slow_deploy(key="", main=None, haiku=None, on_step=None):
+        time.sleep(0.4)
+        return True, "ok"
+
+    monkeypatch.setattr(cc_env_mod, "deploy", slow_deploy)
+    base = f"http://127.0.0.1:{srv._port}"
+    _, data = _post(base + "/api/cc-env/deploy")
+    assert data["ok"] is True
+    _, data2 = _post(base + "/api/cc-env/deploy")
+    assert data2["ok"] is False and "已有任务" in data2["error"]
+
+
+def test_cc_verify_key_endpoint(panel, monkeypatch):
+    srv, _ = panel
+    cc_env_mod = _cc_patch(monkeypatch)
+    monkeypatch.setattr(cc_env_mod, "verify_key", lambda key: (True, ""))
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)  # configured 判定看真实 env（开发机已配置会误判）
+    base = f"http://127.0.0.1:{srv._port}"
+    status, data = _post(base + "/api/cc-env/verify-key", {"key": "sk-test123"})
+    assert data["ok"] is True and data["valid"] is True
+    assert data["configured"] is False
+    status, data = _post(base + "/api/cc-env/verify-key", {"key": ""})
+    assert data["ok"] is False and "粘贴" in data["error"]
+    status, data = _post(base + "/api/cc-env/verify-key", {"key": "bad"})
+    assert data["ok"] is False and "sk-" in data["error"]
+
+
+def test_cc_open_terminal_endpoint(panel, monkeypatch):
+    srv, _ = panel
+    cc_env_mod = _cc_patch(monkeypatch)
+    base = f"http://127.0.0.1:{srv._port}"
+    opened = []
+    monkeypatch.setattr(cc_env_mod, "launch_claude", lambda: opened.append(1))
+    status, data = _post(base + "/api/cc-env/open-terminal")
+    assert data["ok"] is True and opened
+    monkeypatch.setattr(cc_env_mod, "check_claude", lambda: (False, "未安装"))
+    status, data = _post(base + "/api/cc-env/open-terminal")
+    assert data["ok"] is False and "补全" in data["error"]
+
+
+def test_cc_uninstall_run_and_poll(panel, monkeypatch):
+    srv, _ = panel
+    cc_env_mod = _cc_patch(monkeypatch)
+
+    def fake_uninstall(on_step=None):
+        on_step("claude", "ok", "Claude Code 已卸载")
+        return True, "已还原（Node.js / Git 未卸载）"
+
+    monkeypatch.setattr(cc_env_mod, "uninstall_all", fake_uninstall)
+    base = f"http://127.0.0.1:{srv._port}"
+    status, data = _post(base + "/api/cc-env/uninstall")
+    assert data["ok"] is True
+    import time
+    st = None
+    for _ in range(50):
+        _, st = _get(base + "/api/cc-env")
+        if not st["state"]["running"]:
+            break
+        time.sleep(0.1)
+    assert st["state"]["result"] == "已还原（Node.js / Git 未卸载）"
+    assert any("已卸载" in ln for ln in st["state"]["log"])

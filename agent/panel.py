@@ -13,7 +13,10 @@ import json
 import logging
 import os
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from agent import cc_env
 
 logger = logging.getLogger("agent.panel")
 
@@ -75,7 +78,11 @@ _PAGE_HTML = """<!DOCTYPE html>
                 text-overflow: ellipsis; white-space: nowrap; text-align: right; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
   .dot.online { background: var(--success); } .dot.offline { background: var(--text-muted); }
-  .dot.working { background: var(--warning); }
+  .dot.working { background: var(--warning); } .dot.err { background: var(--danger); }
+  .logbox { font-family: Consolas,'Courier New',monospace; font-size: 11px; color: var(--text-secondary);
+            background: var(--bg-secondary); border: 1px solid var(--border-light); border-radius: 8px;
+            padding: 10px; margin-top: 8px; max-height: 220px; overflow-y: auto; white-space: pre-wrap;
+            word-break: break-all; display: none; }
   /* 开关（网页化 toggle） */
   .switch { position: relative; width: 40px; height: 22px; flex-shrink: 0; cursor: pointer; }
   .switch input { opacity: 0; width: 0; height: 0; }
@@ -125,6 +132,28 @@ _PAGE_HTML = """<!DOCTYPE html>
   <div class="card">
     <h2>能力开关</h2>
     <div id="toggles"></div>
+  </div>
+
+  <div class="card" id="card-ccenv">
+    <h2>Claude Code 环境</h2>
+    <div class="hint" style="font-size:12px;color:var(--text-muted);margin-bottom:6px">
+      本机智能体的终端入口：自动装好 Claude Code + 小元AI 插件（Node.js / Git 缺了也会补上，约 2 分钟）。Key 只写进这台电脑，不上传</div>
+    <div id="cc-checks"></div>
+    <div style="margin-top:10px">
+      <input class="input" id="in-cc-key" type="password" placeholder="粘贴 DeepSeek API Key（sk- 开头；还没有？platform.deepseek.com/api_keys 免费获取）" autocomplete="off">
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <input class="input" id="in-cc-main" style="margin:0;flex:1" placeholder="主模型（默认 deepseek-v4-pro[1m]，可不填）" autocomplete="off">
+        <input class="input" id="in-cc-haiku" style="margin:0;flex:1" placeholder="快模型（默认 deepseek-v4-flash，可不填）" autocomplete="off">
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+      <button class="btn btn-primary" id="btn-cc-deploy">一键补全</button>
+      <button class="btn btn-outline" id="btn-cc-verify">验证 Key</button>
+      <button class="btn btn-outline" id="btn-cc-open">打开终端</button>
+      <button class="btn btn-danger" id="btn-cc-uninstall">还原环境</button>
+    </div>
+    <div class="msg" id="m-cc"></div>
+    <pre class="logbox" id="cc-log"></pre>
   </div>
 
   <div class="card">
@@ -246,8 +275,72 @@ _PAGE_HTML = """<!DOCTYPE html>
       '再次使用请双击桌面「小元AI Agent」图标。</p></div></div>'
   }
 
+  // ---- Claude Code 环境（T35 P0）----
+  const CC_LABELS = { node: 'Node.js', npm: 'npm', git: 'Git', claude: 'Claude Code', mcp: '小元AI 插件', key: 'DeepSeek Key' }
+  async function ccRefresh() {
+    let r
+    try { r = await (await fetch('/api/cc-env')).json() } catch (e) { return }
+    const box = $('cc-checks'); box.innerHTML = ''
+    for (const [k, label] of Object.entries(CC_LABELS)) {
+      const it = r.checks[k] || {}
+      const row = document.createElement('div'); row.className = 'row'
+      const lab = document.createElement('div'); lab.className = 'label'
+      const dot = document.createElement('span')
+      dot.className = 'dot ' + (it.ok ? 'online' : (it.pending ? 'working' : 'err'))
+      lab.appendChild(dot); lab.appendChild(document.createTextNode(label))
+      const val = document.createElement('div'); val.className = 'value'
+      val.textContent = it.text || ''
+      row.appendChild(lab); row.appendChild(val); box.appendChild(row)
+    }
+    if (r.state && r.state.log && r.state.log.length) {
+      const lg = $('cc-log'); lg.style.display = 'block'
+      lg.textContent = r.state.log.join('\n'); lg.scrollTop = lg.scrollHeight
+    }
+    if (r.state && r.state.running) {
+      setMsg('m-cc', (r.state.action === 'uninstall' ? '正在还原…' : '正在补全（安装类步骤约 1-3 分钟）…'), 'info')
+      setTimeout(ccRefresh, 2000)
+    } else if (r.state && r.state.result) {
+      setMsg('m-cc', r.state.result, r.state.ok === false ? 'err' : 'ok')
+    }
+  }
+  $('btn-cc-deploy').onclick = async () => {
+    const key = $('in-cc-key').value.trim()
+    if (key && !key.startsWith('sk-')) { setMsg('m-cc', 'Key 需以 sk- 开头（去 platform.deepseek.com/api_keys 复制完整）', 'err'); return }
+    setMsg('m-cc', '正在扫描环境…', 'info')
+    const res = await post('/api/cc-env/deploy', {
+      key,
+      main_model: $('in-cc-main').value.trim(),
+      haiku_model: $('in-cc-haiku').value.trim(),
+    })
+    if (!res.ok) { setMsg('m-cc', res.error || '启动失败', 'err'); return }
+    setTimeout(ccRefresh, 500)
+  }
+  $('btn-cc-verify').onclick = async () => {
+    const key = $('in-cc-key').value.trim()
+    if (!key) { setMsg('m-cc', '请先粘贴 Key', 'err'); return }
+    if (!key.startsWith('sk-')) { setMsg('m-cc', 'Key 需以 sk- 开头', 'err'); return }
+    setMsg('m-cc', '验证中（直接问 DeepSeek 官方接口，Key 不出本机）…', 'info')
+    const res = await post('/api/cc-env/verify-key', { key })
+    if (!res.ok) setMsg('m-cc', res.error || '验证失败', 'err')
+    else if (res.valid && !res.configured) setMsg('m-cc', 'Key 有效——点「一键补全」写入本机（已装好的步骤会自动跳过）', 'ok')
+    else if (res.valid) setMsg('m-cc', 'Key 有效（本机已有配置；换成这个 Key 就点「一键补全」）', 'ok')
+    else setMsg('m-cc', 'Key 无效：' + (res.error || '未知原因'), 'err')
+  }
+  $('btn-cc-open').onclick = async () => {
+    const res = await post('/api/cc-env/open-terminal')
+    if (!res.ok) setMsg('m-cc', res.error || '打不开', 'err')
+  }
+  $('btn-cc-uninstall').onclick = async () => {
+    if (!confirm('还原环境会卸载 Claude Code、移除小元AI 插件并清除本机 Key 环境变量（Node.js / Git 不动）。确定？')) return
+    const res = await post('/api/cc-env/uninstall')
+    if (!res.ok) { setMsg('m-cc', res.error || '启动失败', 'err'); return }
+    setTimeout(ccRefresh, 500)
+  }
+
   refresh()
+  ccRefresh()
   if (location.search.includes('reinstall')) $('card-reinstall').scrollIntoView({ behavior: 'smooth' })
+  if (location.search.includes('ccenv')) $('card-ccenv').scrollIntoView({ behavior: 'smooth' })
 </script>
 </body>
 </html>
@@ -295,6 +388,9 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path == "/api/status":
             self._json(self._tray_panel_status())
             return
+        if self.path == "/api/cc-env":
+            self._json(self._cc_env_status())
+            return
         self._json({"ok": False, "error": "not found"}, 404)
 
     def do_POST(self):
@@ -314,6 +410,14 @@ class _Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/quit":
             self._json({"ok": True})
             threading.Thread(target=self._tray_quit, daemon=True).start()
+        elif self.path == "/api/cc-env/deploy":
+            self._json(self._cc_deploy(body))
+        elif self.path == "/api/cc-env/verify-key":
+            self._json(self._cc_verify_key(body))
+        elif self.path == "/api/cc-env/open-terminal":
+            self._json(self._cc_open_terminal())
+        elif self.path == "/api/cc-env/uninstall":
+            self._json(self._cc_uninstall())
         else:
             self._json({"ok": False, "error": "not found"}, 404)
 
@@ -435,6 +539,147 @@ class _Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
+    # ---- Claude Code 环境（T35 P0，2026-12-03） ----
+
+    def _cc_env_status(self):
+        st = getattr(_Handler, "ccstate", None)
+        state = st.snapshot() if st else {
+            "running": False, "action": "", "log": [], "result": "", "ok": True}
+        # 扫描 5s TTL 缓存：面板 2s 轮询期间避免连跑 6 个子进程（claude mcp
+        # list 最坏 60s 会卡页面）；任务结束后的下一次轮询自然拿到新结果
+        now = time.time()
+        if now - _CC_SCAN_CACHE["ts"] >= _CC_SCAN_TTL:
+            try:
+                _CC_SCAN_CACHE["data"] = cc_env.scan()
+                _CC_SCAN_CACHE["ts"] = now
+            except Exception as e:
+                logger.warning("CC 环境扫描失败: %s", e)
+        return {"ok": True, "checks": _CC_SCAN_CACHE["data"], "state": state}
+
+    def _cc_deploy(self, body):
+        key = str(body.get("key") or "").strip()
+        main = str(body.get("main_model") or "").strip() or None
+        haiku = str(body.get("haiku_model") or "").strip() or None
+        if key and not key.startswith("sk-"):
+            return {"ok": False, "error": "Key 需以 sk- 开头（去 platform.deepseek.com/api_keys 复制完整）"}
+        for m in (main, haiku):
+            if m and not cc_env.MODEL_RE.match(m):
+                return {"ok": False, "error": "模型名格式不对（字母数字与 . _ : - [ ]）"}
+        st = getattr(_Handler, "ccstate", None)
+        if not st or not st.start("deploy"):
+            return {"ok": False, "error": "已有任务在跑，等它完成"}
+        threading.Thread(target=self._run_cc_deploy,
+                         args=(key, main, haiku), daemon=True).start()
+        return {"ok": True}
+
+    def _run_cc_deploy(self, key, main, haiku):
+        st = _Handler.ccstate
+
+        def step(_step, _status, msg):
+            st.append(msg)
+
+        try:
+            ready, summary = cc_env.deploy(key=key, main=main, haiku=haiku,
+                                           on_step=step)
+            st.finish(ready, summary)
+        except Exception as e:
+            logger.warning("CC 环境补全异常: %s", e)
+            st.append("出错了：" + str(e)[:120])
+            st.finish(False, "补全过程中出了错，详情见下方日志（重跑一次是安全的）")
+
+    def _cc_verify_key(self, body):
+        key = str(body.get("key") or "").strip()
+        if not key:
+            return {"ok": False, "error": "请先粘贴 Key"}
+        if not key.startswith("sk-"):
+            return {"ok": False, "error": "Key 需以 sk- 开头"}
+        try:
+            valid, err = cc_env.verify_key(key)
+        except Exception as e:
+            return {"ok": False, "error": "验证出错：" + str(e)[:120]}
+        return {"ok": True, "valid": valid, "error": cc_env.mask_text(err),
+                "configured": bool(os.environ.get("ANTHROPIC_AUTH_TOKEN"))}
+
+    def _cc_open_terminal(self):
+        ok, _txt = cc_env.check_claude()
+        if not ok:
+            return {"ok": False, "error": "Claude Code 还没装好——先点「一键补全」"}
+        try:
+            cc_env.launch_claude()
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:120]}
+        return {"ok": True}
+
+    def _cc_uninstall(self):
+        st = getattr(_Handler, "ccstate", None)
+        if not st or not st.start("uninstall"):
+            return {"ok": False, "error": "已有任务在跑，等它完成"}
+        threading.Thread(target=self._run_cc_uninstall, daemon=True).start()
+        return {"ok": True}
+
+    def _run_cc_uninstall(self):
+        st = _Handler.ccstate
+
+        def step(_step, _status, msg):
+            st.append(msg)
+
+        try:
+            _ready, summary = cc_env.uninstall_all(on_step=step)
+            st.finish(True, summary)
+        except Exception as e:
+            logger.warning("CC 环境还原异常: %s", e)
+            st.append("出错了：" + str(e)[:120])
+            st.finish(False, "还原过程中出了错，详情见下方日志")
+
+
+_CC_SCAN_TTL = 5.0
+_CC_SCAN_CACHE = {"ts": 0.0, "data": {}}
+
+
+class _CCState:
+    """补全/还原任务状态（面板 2s 轮询展示进度；日志脱敏 + 截断纪律 #3：
+    每行 160 字、最多 40 行，工具输出最坏情况有界）"""
+
+    _MAX_LOG = 40
+    _MAX_LINE = 160
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.running = False
+        self.action = ""
+        self.log = []
+        self.result = ""
+        self.ok = True
+
+    def start(self, action):
+        with self._lock:
+            if self.running:
+                return False
+            self.running = True
+            self.action = action
+            self.log = []
+            self.result = ""
+            self.ok = True
+            return True
+
+    def append(self, text):
+        text = cc_env.mask_text(str(text))[:_CCState._MAX_LINE]
+        with self._lock:
+            self.log.append(text)
+            if len(self.log) > _CCState._MAX_LOG:
+                del self.log[:-_CCState._MAX_LOG]
+
+    def finish(self, ok, result):
+        with self._lock:
+            self.running = False
+            self.ok = ok
+            self.result = cc_env.mask_text(str(result))[:200]
+
+    def snapshot(self):
+        with self._lock:
+            return {"running": self.running, "action": self.action,
+                    "log": list(self.log), "result": self.result, "ok": self.ok}
+
 
 class PanelServer:
     """本地设置面板服务：AgentTray 内嵌，127.0.0.1 随机端口"""
@@ -451,6 +696,7 @@ class PanelServer:
     def start(self):
         try:
             _Handler.tray = self._tray
+            _Handler.ccstate = _CCState()
             self._server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
             self._port = self._server.server_address[1]
             threading.Thread(target=self._server.serve_forever,

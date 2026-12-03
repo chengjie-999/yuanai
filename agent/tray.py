@@ -878,19 +878,18 @@ class AgentTray:
 
     def _on_native_cc_open(self, icon, item):
         """原生 Claude Code TUI（2026-11-11）：探测本机 claude CLI，新控制台
-        窗口直接跑官方全屏界面——与内置 REPL 终端并存，互不干扰"""
+        窗口直接跑官方全屏界面——与内置 REPL 终端并存，互不干扰。
+        T35 P0（2026-12-03）：未装不再只弹一句 npm 命令，改打开设置面板
+        「Claude Code 环境」一键补全（约 2 分钟）"""
         try:
-            import shutil
-            claude_path = shutil.which("claude")
-            if not claude_path:
-                self._icon.notify("未检测到 Claude Code CLI\n"
-                                  "安装：npm install -g @anthropic-ai/claude-code",
-                                  "Claude Code")
+            from agent.cc_env import check_claude, launch_claude
+            ok, _txt = check_claude()
+            if not ok:
+                self._icon.notify("还没装好 Claude Code 环境——正在打开设置面板，"
+                                  "一键补全（约 2 分钟）", "Claude Code")
+                self._open_panel("?ccenv")
                 return
-            kwargs = {}
-            if os.name == "nt":
-                kwargs["creationflags"] = subprocess.CREATE_NEW_CONSOLE
-            subprocess.Popen([claude_path], **kwargs)
+            launch_claude()
         except Exception as e:
             logger.warning("打开原生 Claude Code 失败: %s", e)
             self._icon.notify(f"启动失败：{e}", "Claude Code")

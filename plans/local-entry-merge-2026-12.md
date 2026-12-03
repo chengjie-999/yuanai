@@ -113,6 +113,29 @@
 - **P1**：菜单合并智能路由 + 记住偏好；「打开网站对话」提级；dsh 建成后挂路由
 - **挂账**：macOS/Linux（Agent 是 Windows exe）；安装器最后一步勾选「顺便部署 CC 环境」（Inno Setup 联动）；无凭证用户首次进 TUI 的引导话术
 
+## 落地记录
+
+### P0 已落地（2026-12-03，commit `ed3726d`）
+
+**新建 `agent/cc_env.py`（纯 stdlib ~570 行，零新依赖）**——检测/补全逻辑按愿景底座分层（Node/Git/CC/MCP/key 各层独立 check-then-act 幂等），将来换系统（含机器人 OS）只换安装命令层：
+
+- **检测层**：`check_node`（≥18）/`check_npm`/`check_git`/`check_claude`/`check_mcp`（`claude mcp list` 行匹配 xiaoyuan；CC 未装时返回「Claude Code 未安装」）/`check_key`（env ANTHROPIC_AUTH_TOKEN 存在性 + sk- 前 4 位脱敏）/`scan()` 汇总（npm pending=随 Node 一起补全、mcp pending=挂 claude）
+- **补全层**：`install_node`（npmmirror MSI 下载 → `msiexec /i /quiet /norestart` → refresh_path → winget OpenJS.NodeJS.LTS 兜底）、`install_git`（npmmirror exe /VERYSILENT + winget Git.Git 兜底）、`install_claude`（npm registry 设 npmmirror → `npm i -g @anthropic-ai/claude-code`）、`register_mcp`（cwd=用户主目录绕开项目级询问）、`write_env`（setx 11 变量白名单 + os.environ 双写）、`uninstall_claude`/`remove_mcp`/`clear_env`
+- **编排层**：`deploy()`（refresh_path → node → npm → git → claude → mcp → key 顺序；Node/npm 缺一不可→error 中止，Git/MCP/key 失败→warn 继续——与 demo 同口径）、`uninstall_all()`（claude/mcp/env/registry 四步，Node/Git 不动）
+- **实现中修掉 demo 的两个坑 + 两个新坑**：① demo 的 PowerShell 下载用纯 stdlib urllib 替代；② git-for-windows npmmirror 索引页是 JS 渲染取不到包 → 实测发现 **CNPM binary API** JSON 两跳结构（`registry.npmmirror.com/-/binary/git-for-windows/` 目录 → 版本目录 → `Git-*-64-bit.exe`），`_git_installer_url()` 按真实结构实现；③ `subprocess.run(text=True)` 在中文 Windows 用系统 GBK 解码 claude CLI 的 UTF-8 输出 → `_readerthread` UnicodeDecodeError 吞掉 stdout、check_mcp 误判「未注册」→ `_run` 显式 `encoding="utf-8", errors="replace"`；④ .cmd shim（npm/claude）CreateProcess 直跑不了 → `[COMSPEC, "/s", "/c", ...]` 包装 + `_quote` 对含空白/`&|<>^()%!`/中文路径加引号
+
+**面板「Claude Code 环境」卡（`agent/panel.py`）**：能力开关卡之后新增 `card-ccenv`——六行状态点扫描（Node.js/npm/Git/Claude Code/小元AI 插件/DeepSeek Key，2s 轮询 + 5s TTL 缓存防连跑子进程）+ key 密码输入（sk- 校验）+ 主/快模型输入（正则校验防注入，placeholder 带默认值）+ 四按钮：**一键补全**（后台线程逐项 check-then-act，日志实时回传，已装步骤自动跳过，约 2 分钟）、**验证 Key**（DeepSeek 原生 API 最小请求）、**打开终端**（launch_claude 新控制台）、**还原环境**（danger，confirm 文案明说 Node.js/Git 不动）。HTTP 面新增 `/api/cc-env` GET + `/api/cc-env/{deploy,verify-key,open-terminal,uninstall}` POST 四端点（面板仅回环 127.0.0.1）；`_CCState` 忙互斥（部署中重复请求拒绝「已有任务」）；日志纪律 #3 全链路截断（每行 160 字、最多 40 行）；key 零泄漏（脱敏 + 不回传云端 + 测试断言 `sk-test123 not in json.dumps(st)`）。
+
+**托盘 P0 改造（`agent/tray.py` `_on_native_cc_open`）**：未装 CC 时从「弹一句 npm 命令」改为 notify「还没装好 Claude Code 环境——正在打开设置面板，一键补全（约 2 分钟）」+ `_open_panel("?ccenv")` 锚点直达新卡。
+
+**打包（`agent/yuanai_agent.spec`）**：hiddenimports 登记 `agent.panel`/`agent.cc_env`（panel.py 顶层 import，纯 stdlib 零新依赖）。
+
+**测试（51 项单测全绿）**：`test/test_cc_env.py` 30 用例全打桩零网络（mask_text/quote/版本三态/mcp 三态/scan pending/write_env 11 项/clear_env/verify_key 三态/镜像解析 JSON 两跳/refresh_path reg fixture/_mcp_add_parts 双形态/register_mcp 参数断言/deploy 全流（skip 流/装 node/Node 失败中止/Git 失败 warn 继续/粘贴 key 零泄漏/验证失败仍继续/无 key skip）/uninstall_all 双态）；`test/test_panel.py` +7 用例（页面+端点/校验拒绝/部署+轮询+零泄漏/忙拒绝/verify/open/uninstall）。
+
+**真机 live scan 冒烟（用户本机）**：node v24.15.0 ✓ / npm 12.0.2 ✓ / git 2.33.0 ✓ / claude 2.1.205 ✓ / 小元AI 插件已注册 ✓ / key sk-c**** ✓（models deepseek-v4-pro[1m] + deepseek-flash）——GBK 修复后 mcp 检查恢复正确结果。
+
+**验收口径（普通用户路径）**：设置面板页顶部新增「Claude Code 环境」卡，六行状态点实时显示本机环境；缺环境时点「一键补全」看日志逐项装好（约 2 分钟），粘贴 DeepSeek key → 验证 → 「打开终端」直接进带小元AI 插件的 Claude Code。**本次批次不涉及打包**——面板新卡需下一次打包 exe 才进用户机器（源码树运行 `python -m agent.main --tray` 已可见）。
+
 ## 验收口径（普通用户路径）
 
 新用户（有 DeepSeek key）：下载 Agent → 托盘点「Claude Code 环境」→ 页面上四行 V/X 扫描 → 点「一键补全」→ 粘贴 key → 完成 → 点「打开终端」直接进 Claude Code（带小元AI MCP，可说「让统筹帮我跑个数据分析」）

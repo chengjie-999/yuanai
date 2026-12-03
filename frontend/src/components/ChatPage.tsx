@@ -1767,6 +1767,12 @@ ${full}
         onEditMessage={handleEditMessage} onFeedback={handleFeedback} onReport={handleReport}
         onRegenerate={handleRegenerate} onContinue={() => handleSend('继续')}
         onStartVoiceCall={startVoiceCallWithPermission}
+        // T33-C2：微信式按住说话与 VoiceCall 弹卡同一桥接（落库/发送链路同源）
+        voiceBridge={{
+          ensureSession: ensureVoiceSession,
+          onTranscript: handleVoiceTranscript,
+          onSendText: (text, msgId) => { setInput(''); handleSend(text, msgId) },
+        }}
         entMode={entMode} toggleEntMode={toggleEntMode}
         onStop={stopStream} notice={notice}
         onSuggest={handleSend}

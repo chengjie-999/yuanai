@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { createPortal } from 'react-dom'
 import { voiceAsr } from '../../api'
 import { useIsMobile } from '../../hooks/useIsMobile'
+import { encodeWav16k } from './voiceUtils'
 
 /* ============================================================
    语音聊天卡（2026-11-14 半双工重写，DeepSeek 替代火山 RTC）
@@ -10,32 +11,7 @@ import { useIsMobile } from '../../hooks/useIsMobile'
    AI 回答流式 → 自动朗读（DeepSeek TTS 链路）。
    砍掉：RTC SDK/波形/计时/机器人状态协议。
    ============================================================ */
-
-/** 浏览器录音 → 16kHz 16 位 PCM WAV（DeepSeek ASR 要求；OfflineAudioContext 重采样） */
-async function encodeWav16k(audioBuffer: AudioBuffer): Promise<Blob> {
-  const rate = 16000
-  const offline = new OfflineAudioContext(1, Math.ceil(audioBuffer.duration * rate), rate)
-  const src = offline.createBufferSource()
-  src.buffer = audioBuffer
-  src.connect(offline.destination)
-  src.start()
-  const rendered = await offline.startRendering()
-  const samples = rendered.getChannelData(0)
-  const buf = new ArrayBuffer(44 + samples.length * 2)
-  const view = new DataView(buf)
-  const wstr = (off: number, s: string) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)) }
-  wstr(0, 'RIFF'); view.setUint32(4, 36 + samples.length * 2, true); wstr(8, 'WAVE')
-  wstr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true)
-  view.setUint16(22, 1, true); view.setUint32(24, rate, true)
-  view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true)
-  wstr(36, 'data'); view.setUint32(40, samples.length * 2, true)
-  let off = 44
-  for (const s of samples) {
-    view.setInt16(off, Math.max(-1, Math.min(1, s)) * 0x7fff, true)
-    off += 2
-  }
-  return new Blob([buf], { type: 'audio/wav' })
-}
+// encodeWav16k 已抽取至 voiceUtils.ts（T33-C2，与微信式按住说话共用）
 
 type RecState = 'idle' | 'recording' | 'recognizing'
 

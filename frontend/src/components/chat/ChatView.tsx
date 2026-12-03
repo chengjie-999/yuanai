@@ -7,9 +7,10 @@ import { ArrowDownIcon } from '../icons'
 import Mascot from '../Mascot'
 import MessageBubble from './MessageBubble'
 import InputArea from './InputArea'
+import type { HoldToTalkBridge } from './useHoldToTalk'
 import ApprovalCard from './ApprovalCard'
 
-export default function ChatView({ messages, loading, user, setExpandedImage, agentKind, input, setInput, handleSend, images, setImages, currentSid, sessions, dmTarget, ccActivity, claudeOnline, autoRead, autoReadTick, pendingApproval, handleDecision, likes, editingIndex, setEditingIndex, onEditMessage, onFeedback, onReport, onRegenerate, onContinue, onStartVoiceCall, entMode, toggleEntMode, onStop, notice, onSuggest, sendTick, onOpenPanel, onSwitchWindow, onShareMessage, onShareCodeBlock }: {
+export default function ChatView({ messages, loading, user, setExpandedImage, agentKind, input, setInput, handleSend, images, setImages, currentSid, sessions, dmTarget, ccActivity, claudeOnline, autoRead, autoReadTick, pendingApproval, handleDecision, likes, editingIndex, setEditingIndex, onEditMessage, onFeedback, onReport, onRegenerate, onContinue, onStartVoiceCall, voiceBridge, entMode, toggleEntMode, onStop, notice, onSuggest, sendTick, onOpenPanel, onSwitchWindow, onShareMessage, onShareCodeBlock }: {
   messages: ChatMessage[]; loading: boolean; user?: any
   agentKind: 'chat' | 'claude' | 'automation'
   // 多窗口 #16：sid 可选——任务卡「去执行窗口」精确定位到执行会话
@@ -34,6 +35,7 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
   onRegenerate: (index: number) => void
   onContinue: () => void
   onStartVoiceCall: () => void
+  voiceBridge?: HoldToTalkBridge
   entMode: boolean
   toggleEntMode: () => void
   onStop: () => void
@@ -305,6 +307,7 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
         sessions={sessions} messages={messages}
         agentKind={agentKind}
         onStartVoiceCall={onStartVoiceCall}
+        voiceBridge={voiceBridge}
         entMode={entMode} toggleEntMode={toggleEntMode}
         onStop={onStop} notice={notice} />
     </>

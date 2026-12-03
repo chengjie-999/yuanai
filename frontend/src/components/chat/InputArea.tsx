@@ -7,8 +7,11 @@ import { uploadDataset } from '../../api'
 import { PaperclipIcon, XIcon } from '../icons'
 import TaskSettingsPopover from './TaskSettingsPopover'
 import { useKeyboardScrollIntoView } from '../../hooks/useKeyboardScrollIntoView'
+import { useTouchDevice } from '../../hooks/useTouchDevice'
+import HoldToTalkOverlay from './HoldToTalkOverlay'
+import { useHoldToTalk, type HoldToTalkBridge } from './useHoldToTalk'
 
-export default function InputArea({ input, setInput, loading, handleSend, images, setImages, currentSid, sessions, messages, agentKind, onStartVoiceCall, entMode, toggleEntMode, onStop, notice }: {
+export default function InputArea({ input, setInput, loading, handleSend, images, setImages, currentSid, sessions, messages, agentKind, onStartVoiceCall, entMode, toggleEntMode, onStop, notice, voiceBridge }: {
   input: string; setInput: (v: string | ((p: string) => string)) => void; loading: boolean; handleSend: (textOverride?: string) => void
   images: string[]; setImages: (v: string[] | ((p: string[]) => string[])) => void
   currentSid: string
@@ -18,6 +21,7 @@ export default function InputArea({ input, setInput, loading, handleSend, images
   entMode: boolean; toggleEntMode: () => void
   onStop: () => void
   notice: string
+  voiceBridge?: HoldToTalkBridge
 }) {
   const fileRef = useRef<HTMLInputElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
@@ -43,6 +47,14 @@ export default function InputArea({ input, setInput, loading, handleSend, images
   // T14 P1-2（2026-11-17）→ 2026-11-19 抽成共享 hook useKeyboardScrollIntoView：
   // iOS Safari/独立 PWA 键盘弹起盖住输入框的兜底（INPUT/TEXTAREA 通吃）
   useKeyboardScrollIntoView()
+  // T33-C2（2026-12-03）微信式语音输入：触屏设备（pointer:coarse）才提供；
+  // 桌面键鼠习惯=打字（工具行语音通话入口保留）。桥接与 VoiceCall 弹卡同源
+  const isTouch = useTouchDevice()
+  const [voiceMode, setVoiceMode] = useState(false)
+  const hold = useHoldToTalk(
+    voiceBridge || { ensureSession: async () => '', onTranscript: async () => null, onSendText: () => {} },
+    (text) => setInput(text),
+  )
   // 切换即时反馈（方案 C1）：任何设置切换 → 提示条 2s 消失
   const [tip, setTip] = useState('')
   const tipTimerRef = useRef<number | null>(null)
@@ -146,13 +158,47 @@ export default function InputArea({ input, setInput, loading, handleSend, images
             </div>
           )}
           {/* 输入行：只留输入框 + 发送/停止（豆包式，功能键全部下沉工具行）；
-              P1-2：loading 时输入框不锁（可继续打字），发送键变停止键 */}
+              P1-2：loading 时输入框不锁（可继续打字），发送键变停止键。
+              T33-C2（2026-12-03）：触屏+对话窗口+语音模式且无内容 → 微信式
+              「按住 说话」条替换输入框（右侧键盘图标切回打字） */}
           <div style={{ display: 'flex', alignItems: 'flex-end', padding: '4px 4px 4px 16px' }}>
+            {isTouch && agentKind === 'chat' && voiceMode && !input.trim() && !loading ? (
+              <>
+                <button
+                  onPointerDown={hold.startRecording}
+                  onPointerMove={hold.handleMove}
+                  onPointerUp={hold.stopRecording}
+                  onPointerCancel={hold.stopRecording}
+                  aria-label="按住说话"
+                  style={{
+                    flex: 1, border: '1px solid var(--border)', background: 'var(--bg-tertiary)',
+                    borderRadius: 10, padding: '11px 0', fontSize: 14, fontWeight: 600,
+                    color: 'var(--text-secondary)', cursor: 'pointer',
+                    touchAction: 'none', userSelect: 'none', fontFamily: 'inherit',
+                    WebkitUserSelect: 'none', WebkitTouchCallout: 'none',
+                  }}
+                >按住 说话</button>
+                <button onClick={() => setVoiceMode(false)} className="yuan-tip" data-tip="键盘输入" aria-label="键盘输入"
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: '10px 8px', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: 40, minHeight: 40 }}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect width="20" height="16" x="2" y="4" rx="2" />
+                    <path d="M6 8h.01" /><path d="M10 8h.01" /><path d="M14 8h.01" /><path d="M18 8h.01" />
+                    <path d="M6 12h.01" /><path d="M10 12h.01" /><path d="M14 12h.01" /><path d="M18 12h.01" />
+                    <path d="M6 16h12" />
+                  </svg>
+                </button>
+              </>
+            ) : (
+              <>
             <textarea ref={taRef} value={input} onChange={(e) => { setInput(e.target.value); const t = e.target; t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 200) + 'px'; t.style.overflowY = t.scrollHeight > 200 ? 'auto' : 'hidden' }}
               onKeyDown={(e) => {
                 // T16 批次 2（2026-11-18）：生成中 Enter = 排队自动发送
-                // （handleSend 内部排队）；「停止」按钮保留显式停止
-                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend() }
+                // （handleSend 内部排队）；「停止」按钮保留显式停止。
+                // T33-C2：IME 组合态回车放行（中文输入法选词回车不误发送）
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  if ((e.nativeEvent as KeyboardEvent).isComposing) return
+                  e.preventDefault(); handleSend()
+                }
               }}
               onPaste={(e) => {
                 // U1：Ctrl+V 粘贴图片/截图（通用 AI 对话方案）
@@ -175,11 +221,27 @@ export default function InputArea({ input, setInput, loading, handleSend, images
               <button onClick={onStop} title="停止生成" aria-label="停止生成"
                 style={{ padding: '10px 20px', fontSize: 14, fontWeight: 600, borderRadius: 10, border: '1px solid var(--danger)', background: 'transparent', color: 'var(--danger)', cursor: 'pointer' }}
               >停止</button>
-            ) : (
-              <button onClick={() => handleSend()} disabled={!input.trim() || !currentSid}
+            ) : input.trim() ? (
+              <button onClick={() => handleSend()} disabled={!currentSid}
                 className="btn btn-primary"
-                style={{ padding: '10px 24px', fontSize: 14, fontWeight: 600, borderRadius: 10, opacity: !input.trim() || !currentSid ? 0.5 : 1 }}
+                style={{ padding: '10px 24px', fontSize: 14, fontWeight: 600, borderRadius: 10, opacity: !currentSid ? 0.5 : 1 }}
               >发送</button>
+            ) : isTouch && agentKind === 'chat' ? (
+              /* 微信式：空输入+触屏 → 发送位变麦克风（单击切语音模式） */
+              <button onClick={() => setVoiceMode(true)} className="yuan-tip" data-tip="语音输入" aria-label="语音输入"
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: '8px 10px', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: 44, minHeight: 44 }}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                  <line x1="12" x2="12" y1="19" y2="22" />
+                </svg>
+              </button>
+            ) : (
+              <button disabled className="btn btn-primary"
+                style={{ padding: '10px 24px', fontSize: 14, fontWeight: 600, borderRadius: 10, opacity: 0.5 }}
+              >发送</button>
+            )}
+              </>
             )}
           </div>
           {notice && (
@@ -293,6 +355,12 @@ export default function InputArea({ input, setInput, loading, handleSend, images
           </div>
         </div>
       </div>
+      {/* 微信式按住说话浮层（T33-C2）：纯展示（pointer-events:none），
+          手势全部挂在「按住 说话」条上（pointer capture 路由） */}
+      {isTouch && agentKind === 'chat' && (
+        <HoldToTalkOverlay phase={hold.phase} slideZone={hold.slideZone}
+          statusText={hold.statusText} elapsed={hold.elapsed} />
+      )}
     </div>
   )
 }

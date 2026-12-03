@@ -17,6 +17,8 @@ import SourcesBlock from './SourcesBlock'
 // 图表/HTML/SVG 渲染块（T32，2026-12-02 提取至 DiagramBlocks.tsx——候选区/
 // 星球笔记复用同一渲染口径；buildInlineHtmlSrcDoc 供下载菜单复用）
 import { InlineHtmlFrame, MermaidBlock, SvgBlock, buildInlineHtmlSrcDoc } from './DiagramBlocks'
+// 消息头像（T33-C1，2026-12-03）：AI 左 + 用户右（微信式）
+import { AgentAvatar, UserAvatar } from './Avatars'
 
 /* 统一下载（2026-11-14 收敛）：downloadBlob/downloadTs/svgToPngBlob 在 helpers.tsx
    单一实现点——HTML/SVG/PNG/聊天记录同款 Blob + a[download] 链路 */
@@ -625,6 +627,10 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
     }
   }
 
+  // T33-C1（2026-12-03）：微信式头像——常规 AI/用户气泡横向行布局（头像+
+  // 内容列）；exec 执行窗口/委派任务卡保持原纵向全宽（身份在窗口顶部身份卡/
+  // 卡头，无需头像）
+  const showAvatar = !isExec && !isDelegation
   return (
     <div className="chat-msg-row"
       onContextMenu={isMobile ? (e) => e.preventDefault() : undefined}
@@ -650,14 +656,24 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
       style={{
       marginBottom: isExec ? 10 : 14,
       display: 'flex',
-      flexDirection: 'column',
-      alignItems: !isExec && isUser ? 'flex-end' : 'flex-start',
+      flexDirection: showAvatar ? 'row' : 'column',
+      alignItems: showAvatar ? 'flex-end' : (!isExec && isUser ? 'flex-end' : 'flex-start'),
+      justifyContent: showAvatar ? (isUser ? 'flex-end' : 'flex-start') : undefined,
+      gap: showAvatar ? 10 : undefined,
       maxWidth: '100%',
       minWidth: 0,  // 溢出修复：防止行内 flex 链把整页撑出横向滚动
     }}>
       {menuOpen && mobileMenuItems.length > 0 && (
         <MobileSheetMenu items={mobileMenuItems} onClose={closeMobileMenu} />
       )}
+      {showAvatar && !isUser && <AgentAvatar sender={msg.sender || 'orchestrator'} size={30} />}
+      <div style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: !isExec && isUser ? 'flex-end' : 'flex-start',
+        maxWidth: showAvatar ? 'calc(100% - 40px)' : '100%',
+        minWidth: 0,
+      }}>
       {agent && !msg.windowKind && (
         <div style={{
           fontSize: 12, fontWeight: 600, marginBottom: 3, marginLeft: 2,
@@ -738,11 +754,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
           )}
         </div>
       )}
-      {isUser && (
-        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 3, marginRight: 4, fontWeight: 500 }}>
-          {user?.display_name || user?.username || '我'}
-        </div>
-      )}
+      {/* 用户昵称行已移除（T33-C1 头像化：头像即身份，微信式不重复署名） */}
 
       <div className="chat-msg-bubble" style={{
         position: 'relative',
@@ -754,15 +766,19 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
         WebkitUserSelect: freeSelect ? 'text' : undefined,
         WebkitTouchCallout: freeSelect ? 'default' : undefined,
         borderRadius: isDelegation ? 12 : isExec ? 8 : (isUser ? '18px 18px 4px 18px' : '4px 14px 14px 14px'),
-        maxWidth: (isExec || isDelegation) ? '100%' : '75%',
+        // T33-C1（2026-12-03）：75%→65% 收紧（业界桌面 AI 气泡 65-72%；
+        // 手机端由 ChatPage 媒体查询覆盖 85%）
+        maxWidth: (isExec || isDelegation) ? '100%' : '65%',
         minWidth: 0,  // 2026-10-26 溢出修复：flex 项默认 min-width:auto 会被
-                      // 超长内容撑开——min-width:0 让气泡严守 75% 上限
+                      // 超长内容撑开——min-width:0 让气泡严守上限
         // 委派任务卡（多窗口 P3，2026-11-13）：主对话不出现 CC/自动化 聊天气泡——
         // 以带边框的卡片呈现（身份+状态+执行摘要+去执行窗口），区别于对话气泡
         // 执行窗口（P2）：扁平块全宽灰底（Linear 式左色条），无气泡圆角/阴影
         background: isDelegation ? 'var(--bg-input)' : isExec ? 'var(--bg-secondary)' : isUser ? 'var(--accent)' : 'var(--bg-tertiary)',
         color: (isExec || isDelegation) ? 'var(--text-primary)' : isUser ? '#fff' : 'var(--text-primary)',
-        border: isDelegation ? '1px solid var(--border)' : undefined,
+        // T33-C1：AI 常规气泡加 1px 边框强化边界（底色与页面底对比弱）；
+        // 左 3px 身份色条由 borderLeft 叠加覆盖
+        border: isDelegation ? '1px solid var(--border)' : (!isUser && !isExec) ? '1px solid var(--border)' : undefined,
         borderLeft: agent ? `3px solid ${agent.color}`
           : isExec && isUser ? '3px solid var(--accent)' : undefined,
         boxShadow: isExec ? 'none' : (isUser
@@ -1099,6 +1115,8 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
           ))}
         </div>
       )}
+      </div>
+      {showAvatar && isUser && <UserAvatar avatar={user?.avatar} name={user?.display_name || user?.username} size={30} />}
     </div>
   )
 }

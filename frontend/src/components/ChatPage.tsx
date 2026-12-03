@@ -1787,12 +1787,14 @@ ${full}
     <>
     <style>{`
       @media (max-width: 768px) {
-        .chat-main { padding: 12px 4px !important; }
+        /* T33-C1（2026-12-03）：手机不再铺满——消息区 4px→8px 边距，
+           气泡 90%→85%（列内相对宽度，微信式头像列已占 40px） */
+        .chat-main { padding: 12px 8px !important; }
         /* 回到底部按钮：手机放大触控目标（36 → 44px，接近触控标准） */
         .yuan-jump-bottom { width: 44px !important; height: 44px !important; bottom: 12px !important; }
         .chat-welcome { padding: 3vh 8px 24px !important; }
         .chat-welcome h1 { font-size: 20px !important; }
-        .chat-msg-bubble { max-width: 90% !important; }
+        .chat-msg-bubble { max-width: 85% !important; }
         .chat-input-area { padding: 6px 6px 10px !important; }
         .chat-input-inner { max-width: 100% !important; }
         .chat-input-area textarea { font-size: 16px !important; }
@@ -1801,7 +1803,7 @@ ${full}
         .chat-suggest-row::-webkit-scrollbar { display: none; }
       }
       @media (max-width: 480px) {
-        .chat-msg-bubble { max-width: 94% !important; font-size: 13px !important; padding: 8px 12px !important; }
+        .chat-msg-bubble { max-width: 85% !important; font-size: 13px !important; padding: 8px 12px !important; }
         .chat-welcome h1 { font-size: 18px !important; }
         .chat-input-area textarea { font-size: 16px !important; }
         .chat-tool-row { flex-wrap: wrap !important; gap: 6px !important; padding: 0 10px 8px !important; }

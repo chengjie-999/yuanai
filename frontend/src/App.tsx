@@ -6,6 +6,7 @@ import { ThemeProvider } from './contexts/ThemeContext'
 import AgentStatus from './components/AgentStatus'
 import AnnouncementBar from './components/AnnouncementBar'
 import ContextUsageBadge from './components/chat/ContextUsageBadge'
+import { UserAvatar } from './components/chat/Avatars'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { useAutoRead, toggleAutoRead } from './hooks/useAutoRead'
 import { useIsMobile } from './hooks/useIsMobile'
@@ -165,20 +166,9 @@ function AppLayout() {
             whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 6,
             borderBottom: location.pathname === '/chat/user' ? '1px solid var(--accent)' : '1px solid transparent',
           }}>
-            {user?.avatar ? (
-              <img src={user.avatar} alt="" style={{
-                width: 22, height: 22, borderRadius: '50%', objectFit: 'cover',
-                border: '1px solid var(--border)',
-              }} />
-            ) : (
-              /* R2 自动分配账号（2026-11-15 收尾）：无头像用户显示默认首字圆
-                 （accent 底白字，与个人页 72px 同口径）——移动端此前什么都不显示 */
-              <span style={{
-                width: 22, height: 22, borderRadius: '50%', background: 'var(--accent)',
-                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                color: '#fff', fontSize: 12, fontWeight: 700, flexShrink: 0,
-              }}>{(user?.display_name || user?.username || 'U')[0].toUpperCase()}</span>
-            )}
+            {/* T33-C1：复用 UserAvatar（img onError 回退首字圆；R2 无头像账号
+                默认首字圆口径收敛到 Avatars.tsx 单一实现点） */}
+            <UserAvatar avatar={user?.avatar} name={user?.display_name || user?.username} size={22} />
             {/* 移动端只留头像（2026-11-08 顶栏压缩） */}
             {!isMobile && (user?.display_name || user?.username)}
           </Link>

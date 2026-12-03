@@ -457,6 +457,99 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
     noticeTimerRef.current = setTimeout(() => setNotice(''), 2000)
   }
+  // ---- T33-C3 流式节奏层（2026-12-03）----
+  // 根因：全链路已是逐 token 流式，但前端渲染粒度=网络到达粒度（几十 token
+  // 一坨刷出）+ React 合批——「一大段一大段、生成像倒豆子」的观感来源。
+  // 节奏队列把 token 先收进缓冲，rAF 40ms tick 按 ~30 字/秒揭示（首块立即
+  // 揭示保证首字快），视觉像人打字；done/stop/error 有界尾速 flush（积压
+  // ≤120 字直接揭示，否则 ≤3s 内揭示完——loading 结束/排队出队不超 3s）。
+  // revealRef 是每轮流式揭示回调（makeStreamHandlers 里设置，闭包持有该轮
+  // currentSender/朗读条件），揭示同时同步 messagesRef（done 收尾同任务内读得到）。
+  const paceRef = useRef({ buf: '', raf: null as number | null, timer: null as ReturnType<typeof setTimeout> | null, last: 0, revealed: false })
+  const revealRef = useRef<((text: string) => void) | null>(null)
+
+  const paceReset = () => {
+    const p = paceRef.current
+    if (p.raf != null) { cancelAnimationFrame(p.raf); p.raf = null }
+    if (p.timer != null) { clearTimeout(p.timer); p.timer = null }
+    p.buf = ''
+    p.revealed = false
+  }
+
+  const paceTick = () => {
+    const p = paceRef.current
+    p.raf = null
+    const now = performance.now()
+    const elapsed = now - p.last
+    p.last = now
+    if (!p.buf) return
+    // 时间比例 30 字/秒：40ms tick ≈1 字；掉帧/后台节流按实耗自动补块
+    const n = Math.max(1, Math.floor(30 * elapsed / 1000))
+    const chunk = p.buf.slice(0, n)
+    p.buf = p.buf.slice(n)
+    revealRef.current?.(chunk)
+    if (p.buf) p.raf = requestAnimationFrame(paceTick)
+  }
+
+  const paceEnqueue = (delta: string) => {
+    if (!delta) return
+    const p = paceRef.current
+    if (!p.revealed) {
+      // 首块立即揭示（首字快速显示），余量入队按节奏走
+      const n = Math.min(delta.length, 8)
+      revealRef.current?.(delta.slice(0, n))
+      p.revealed = true
+      if (delta.length > n) p.buf += delta.slice(n)
+      p.last = performance.now()
+      if (p.buf && p.raf == null) p.raf = requestAnimationFrame(paceTick)
+      return
+    }
+    p.buf += delta
+    if (p.raf == null) p.raf = requestAnimationFrame(paceTick)
+  }
+
+  // 立即揭示全部积压：stop/error 收尾前、非 token 事件前（保持流序——
+  // 工具开泡/事件挂载必须发生在对应 token 之后）
+  const paceFlushNow = () => {
+    const p = paceRef.current
+    if (p.raf != null) { cancelAnimationFrame(p.raf); p.raf = null }
+    if (p.timer != null) { clearTimeout(p.timer); p.timer = null }
+    if (p.buf) {
+      const rest = p.buf
+      p.buf = ''
+      revealRef.current?.(rest)
+    }
+  }
+
+  // done 收尾前有界尾速 flush：积压 ≤120 字直接揭示后 finalize；大积压提速
+  // 到 ≤3s 揭示完（setTimeout 循环，后台标签页节流也走得到终点）
+  const paceFinish = (finalize: () => void) => {
+    const p = paceRef.current
+    if (p.raf != null) { cancelAnimationFrame(p.raf); p.raf = null }
+    const len = p.buf.length
+    if (!len) { p.revealed = false; finalize(); return }
+    if (len <= 120) {
+      const rest = p.buf
+      p.buf = ''
+      revealRef.current?.(rest)
+      p.revealed = false
+      finalize()
+      return
+    }
+    const perTick = Math.max(2, Math.ceil(len * 40 / 3000))
+    const finishTick = () => {
+      const q = paceRef.current
+      q.timer = null
+      if (!q.buf) { q.revealed = false; finalize(); return }
+      const chunk = q.buf.slice(0, perTick)
+      q.buf = q.buf.slice(perTick)
+      revealRef.current?.(chunk)
+      q.timer = setTimeout(finishTick, 40)
+    }
+    p.timer = setTimeout(finishTick, 40)
+  }
+  // 卸载兜底：清节奏引擎（pending rAF/timer 引用的闭包作废）
+  useEffect(() => () => paceReset(), [])
   // 停止生成：abort → 补「已停止」标记 → 立即落库（abort 后 onDone/onError 不触发）
   const stopStream = () => {
     const s = streamRef.current
@@ -466,6 +559,10 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     try { s.controller.abort() } catch { /* 忽略 */ }
     // 2026-11-26：停止生成同时打断流式同步朗读（边生成边读的在途音频）
     try { streamingRead.stop() } catch { /* 忽略 */ }
+    // T33-C3：停止时立即揭示已收内容（abort 后 onDone/onError 不触发，
+    // 不 flush 会丢掉节奏队列里已到未显的尾段）+ 清节奏引擎供下一轮
+    paceFlushNow()
+    paceReset()
     // 2026-10-19 修复：此前 setMessages 后用 messagesRef 落库——ref 仍是旧快照，
     // stopped 标记从未持久化。先算好数组同时用于渲染与保存。
     const stoppedMsgs = (() => {
@@ -973,6 +1070,9 @@ ${full}
       // 旁路守卫（P1-1）：流式期间会话已切换/停止 → 丢弃迟到事件，防跨会话写入
       const s = streamRef.current
       if (!s || s.sid !== sidRef.current) return
+      // T33-C3 保流序：非 token 事件（工具开泡/事件挂载）前先揭示节奏积压——
+      // 事件语义锚定「最后一条消息」，积压未揭示会把事件挂错气泡
+      if (event.type !== 'token') paceFlushNow()
       if (event.type === 'backend_event') {
         // N3：模型/用户命令切换执行后端 → 分段开关跟随
         const b = event.data?.backend
@@ -1059,16 +1159,8 @@ ${full}
         return
       }
       if (event.type === 'token') {
-        // 时序交叉渲染：首个 token 时把累积思考快照为「最终思考」（回答前展示），
-        // 之后 reasoning 字段复位（下一阶段重新累积）。
-        // 2026-11-06：首个 token 同时结算思考时长（发送 → 首 token 间隔）
-        setMessages((prev) => { const last = [...prev]; const i = last.length - 1; if (i >= 0) { const firstToken = !last[i].content && !last[i].finalReasoning; const reasoningTime = firstToken && last[i].reasoningTime === undefined && thinkingStartRef.current ? Math.max(1, Math.round((Date.now() - thinkingStartRef.current) / 1000)) : undefined; last[i] = { ...last[i], content: last[i].content + event.data, sender: (last[i].sender || currentSender) as any, ...(reasoningTime ? { reasoningTime } : {}), ...(firstToken && last[i].reasoning ? { finalReasoning: last[i].reasoning, reasoning: '' } : {}) } }; return last })
-        // 流式同步朗读（2026-11-26 用户拍板）：主对话云端小元开启自动朗读时
-        // 边生成边读（生成节奏=朗读节奏）；CC/执行窗口/本地模式保持完成后再读
-        if (autoReadRef.current && agentKindRef.current === 'chat' && !noOrchestratorReset
-            && chatBackendRef.current !== 'local' && typeof event.data === 'string') {
-          streamingRead.feed(event.data)
-        }
+        // T33-C3：token 进节奏队列（揭示走 revealRef 回调，见下）
+        paceEnqueue(String(event.data || ''))
       } else if (event.type === 'reasoning') {
         setMessages((prev) => { const last = [...prev]; const i = last.length - 1; if (i >= 0) last[i] = { ...last[i], reasoning: (last[i].reasoning || '') + event.data }; return last })
       } else if (event.type === 'tool_start') {
@@ -1212,6 +1304,37 @@ ${full}
         setLoading(false)
       }
     }
+    // T33-C3 节奏层揭示回调（本轮流式专用）：把一段文本一次性揭示到最后一条
+    // 消息。首块自带原 firstToken 语义（时序交叉渲染：累积思考快照为最终思考/
+    // 思考时长结算/sender 落定），后续块纯追加；messagesRef 同步更新（done
+    // 收尾与揭示同任务执行，等 render 再同步会读到缺尾段的旧快照）。
+    revealRef.current = (text: string) => {
+      const next = (() => {
+        const last = [...messagesRef.current]
+        const i = last.length - 1
+        if (i < 0) return last
+        const firstToken = !last[i].content && !last[i].finalReasoning
+        const reasoningTime = firstToken && last[i].reasoningTime === undefined && thinkingStartRef.current
+          ? Math.max(1, Math.round((Date.now() - thinkingStartRef.current) / 1000)) : undefined
+        last[i] = {
+          ...last[i],
+          content: last[i].content + text,
+          sender: (last[i].sender || currentSender) as any,
+          ...(reasoningTime ? { reasoningTime } : {}),
+          ...(firstToken && last[i].reasoning ? { finalReasoning: last[i].reasoning, reasoning: '' } : {}),
+        }
+        return last
+      })()
+      messagesRef.current = next
+      setMessages(next)
+      // 流式同步朗读（2026-11-26 用户拍板）：主对话云端小元开启自动朗读时
+      // 边生成边读——feed 揭示块而非网络块，视觉与朗读同步；CC/执行窗口/
+      // 本地模式保持完成后再读
+      if (autoReadRef.current && agentKindRef.current === 'chat' && !noOrchestratorReset
+          && chatBackendRef.current !== 'local' && text) {
+        streamingRead.feed(text)
+      }
+    }
     const onError = (msg?: string, ctrl?: AbortController) => {
       const errText = msg || '网络异常，请检查连接'
       // T23-P1：controller 双重校验——旧流的 error 晚到（停止生成后或新流已开）
@@ -1219,6 +1342,9 @@ ${full}
       const s = streamRef.current
       if (!s || (ctrl && s.controller !== ctrl)) return
       streamRef.current = null
+      // T33-C3：断流收尾前揭示节奏积压（已收内容完整落库）
+      paceFlushNow()
+      paceReset()
       // 2026-10-19 修复：与 stopStream 同病——setMessages 后读 messagesRef 是旧
       // 快照，error 文案从未持久化；先算好数组再渲染+保存
       const errMsgs = (() => {
@@ -1418,6 +1544,9 @@ ${full}
   // 修改重发等同「继续对话」，模型仍记得修改前的上下文。
   const sendMessages = (msgs: ChatMessage[], prompt: string, sentImages?: string[], title?: string) => {
     const sid = sidRef.current
+    // T33-C3：新流开跑前清节奏引擎（上轮残留积压/timer 作废；revealRef 由
+    // 本轮 makeStreamHandlers 覆盖）
+    paceReset()
     setLoading(true)
     // 普通消息自动撤销未决审批（桥接侧会 deny pending 后正常处理）
     setPendingApproval(null)
@@ -1458,14 +1587,29 @@ ${full}
         // 把执行位置设为云端后，执行窗口发送不得被云端兜底冒充智能体
         chat_backend: entMode ? 'cloud' : (agentKindRef.current !== 'chat' ? 'local' : chatBackend) },
       onEvent, onError,
-      (ctrl: AbortController) => {
+      (ctrl: AbortController, displayContent?: string) => {
         const s = streamRef.current
         // T23-P1：controller + sid 双重校验——旧流的 done 晚到（停止生成后或
         // 新流已开）不打断新流；只认「仍由本流持有」的收尾
         if (!s || s.controller !== ctrl) return
+        // T33-C3：有界尾速 flush（≤120 字立即、大积压 ≤3s）揭示完再收尾——
+        // 收尾读 messagesRef 才能拿到完整内容；flush 期间用户可能按停止/开新流，
+        // finalize 内重校验守卫让路
+        paceFinish(() => {
+        const s2 = streamRef.current
+        if (!s2 || s2.controller !== ctrl) return
         streamRef.current = null
         // 会话切换守卫兜底：流结束时 sid 已变（异常路径）→ 不写库、不处理
-        if (s.sid !== sid) { setLoading(false); return }
+        if (s2.sid !== sid) { setLoading(false); return }
+        // done.display_content 兜底（T33-C3）：直接命令（算数/时间等）后端无
+        // token 事件——累积内容为空时用 done 带的完整结果补齐（走揭示回调，
+        // 朗读与视觉同源）；正常流式已有内容则不覆盖
+        if (typeof displayContent === 'string' && displayContent.trim()) {
+          const lastMsg = messagesRef.current[messagesRef.current.length - 1]
+          if (lastMsg && lastMsg.role === 'assistant' && !lastMsg.content && !lastMsg.finalReasoning) {
+            revealRef.current?.(displayContent)
+          }
+        }
         setLoading(false)
         setLiveDelegates({})  // T3：流结束清委派实时状态（task_event 未发 done 的兜底）
         // 2026-11-26 流式同步朗读：主对话云端小元边生成边读——流结束读剩余缓冲；
@@ -1520,11 +1664,14 @@ ${full}
         // 此前 drain 在 setLoading(false) 之前执行，新流的 loading 被本函数
         // 末尾的 setLoading(false) 覆盖（生成中可再发消息的竞态根因）
         drainPendingQueue()
+        })  // paceFinish 收尾结束（done 有界尾速 flush 之后）
       },
       false,
       // #28（2026-11-14）：SSE 自动重连——重试前重置占位气泡（新流从头续显，
       // 旧 token/工具卡清掉防重复；落库因消息 id 幂等不受影响）
       () => {
+        // T33-C3：重连从头续显——旧节奏积压作废（revealRef 保留，同流复用）
+        paceReset()
         setMessages((prev) => {
           const next = [...prev]
           const last = next[next.length - 1]

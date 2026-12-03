@@ -845,7 +845,9 @@ export function streamChat(
   },
   onEvent: (event: any) => void,
   onError: (error: string, controller: AbortController) => void,
-  onDone: (controller: AbortController) => void,
+  // T33-C3：done 透传 display_content——直接命令（算数/时间等）无 token 事件，
+  // 前端据此补齐空白气泡
+  onDone: (controller: AbortController, displayContent?: string) => void,
   browserContext: boolean = false,
   onRetry?: () => void,  // #28（2026-11-14）：SSE 自动重连——重试前回调（UI 重置占位气泡）
 ): AbortController {
@@ -919,7 +921,7 @@ export function streamChat(
                 gotDone = true
                 // T23-P1：done 回调带自己的 controller——调用方据此判定
                 // 「是否仍由本流持有」，旧流的 done/error 晚到不打断新流
-                onDone(controller)
+                onDone(controller, event.data?.display_content)
               } else {
                 onEvent(event)
               }

@@ -53,10 +53,16 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
   const lastSendTickRef = useRef(sendTick)
   // 是否贴底（滚动监听实时维护）：贴底才跟随最新消息；上滑阅读时暂停跟随
   const nearBottomRef = useRef(true)
-  // B3 修复（2026-10-26）：防顶屏冻结只钉一次——冻结期间程序化滚动不再触发
-  // 重钉，且冻结态不随「短暂贴底」抖动复位；用户主动下滑 >40px 才恢复跟随
-  const frozenRef = useRef(false)
-  const pinnedTopRef = useRef(0)
+  // T33-C3（2026-12-03）：滚动策略改「贴底跟随 + 用户主动上滑 >40px 才冻结」
+  //（旧「钉顶冻结」：最后一条消息顶部滚出视口即钉住——尾部屏外聚成大段，
+  // 正是「AI 一大段输出」观感的一半来源）。upAccRef 累计用户上滑距离
+  // （scrollTop 减小=上滑；程序化跟随只会增大 scrollTop，不会误判）；
+  // 滚回贴底区（120px 阈值）自动恢复跟随。
+  const upAccRef = useRef(0)
+  const lastScrollTopRef = useRef(0)
+  // 40ms tick 限频：跟随滚动用 rAF 合帧（揭示 25-50 字/秒，逐块滚动抖动）
+  const scrollRafRef = useRef<number | null>(null)
+  const lastScrollAtRef = useRef(0)
   const [showJump, setShowJump] = useState(false)
   // 会话是否「没内容」（2026-10-31 用户拍板：新对话与其他空情况统一显示吉祥物）
   const isEmpty = !messages.some((m) =>
@@ -67,7 +73,7 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
     if (!container) return
     container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' })
     nearBottomRef.current = true
-    frozenRef.current = false
+    upAccRef.current = 0
     setShowJump(false)
   }
 
@@ -75,25 +81,34 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
     const container = chatEndRef.current?.closest('.chat-main') as HTMLElement | null
     if (!container) return
     const onScroll = () => {
-      const near = container.scrollHeight - container.scrollTop - container.clientHeight < 120
-      if (frozenRef.current) {
-        // 冻结期间：程序化钉顶产生的短暂贴底不解除冻结；
-        // 只有用户继续向下滚动超过 40px（追上内容）才恢复跟随
-        if (near && container.scrollTop > pinnedTopRef.current + 40) {
-          frozenRef.current = false
-          nearBottomRef.current = true
-          setShowJump(false)
-        } else {
-          setShowJump(true)
-          return
-        }
+      const st = container.scrollTop
+      const near = container.scrollHeight - st - container.clientHeight < 120
+      if (st < lastScrollTopRef.current) {
+        // 向上滚动（远离底部）：累计用户上滑距离——程序化跟随只会向下，
+        // 键盘/滚动条/触屏上滑都能被覆盖
+        upAccRef.current += lastScrollTopRef.current - st
+      } else {
+        // 向下（回到底部方向）：清上滑累计（不到 40px 的试探不冻结）
+        upAccRef.current = 0
       }
-      nearBottomRef.current = near
-      setShowJump(!near)
+      lastScrollTopRef.current = st
+      if (near) {
+        // 回到贴底区（120px 阈值）：恢复跟随
+        if (!nearBottomRef.current) setShowJump(false)
+        nearBottomRef.current = true
+        upAccRef.current = 0
+      } else if (upAccRef.current > 40) {
+        // 用户主动上滑 >40px 才冻结（贴底阈值外的自然冻结）
+        nearBottomRef.current = false
+      }
+      setShowJump(!nearBottomRef.current)
     }
     container.addEventListener('scroll', onScroll, { passive: true })
     onScroll()
-    return () => container.removeEventListener('scroll', onScroll)
+    return () => {
+      container.removeEventListener('scroll', onScroll)
+      if (scrollRafRef.current != null) cancelAnimationFrame(scrollRafRef.current)
+    }
   }, [])
 
   useEffect(() => {
@@ -108,33 +123,32 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
     const container = el.closest('.chat-main') as HTMLElement | null
     if (!container) { el.scrollIntoView({ behavior: 'auto' }); return }
     if (sessionChanged || justSent) {
+      if (scrollRafRef.current != null) { cancelAnimationFrame(scrollRafRef.current); scrollRafRef.current = null }
       container.scrollTop = container.scrollHeight
+      lastScrollTopRef.current = container.scrollTop
       nearBottomRef.current = true
-      frozenRef.current = false
+      upAccRef.current = 0
       setShowJump(false)
       return
     }
-    // 流式输出：贴底才跟随，直接设 scrollTop（无平滑动画）防逐 token 抖动；
-    // 上滑阅读历史时暂停跟随，点「回到底部」按钮恢复。
-    // 长回答防顶屏（2026-10-25）：回答超过一屏时生成速度超过阅读速度——
-    // 最后一条消息顶部即将滚出视口时，把消息顶部钉在视口顶部并冻结跟随；
-    // B3（2026-10-26）：钉住一次后冻结（frozenRef），不再逐 token 重复校正，
-    // 抖动消除；用户下滑 >40px 或点「回到底部」恢复跟随
-    if (frozenRef.current) return
-    if (nearBottomRef.current) {
-      const lastEl = chatEndRef.current?.previousElementSibling as HTMLElement | null
-      const crect = container.getBoundingClientRect()
-      const lrect = lastEl ? lastEl.getBoundingClientRect() : null
-      if (lrect && lrect.top < crect.top + 8) {
-        container.scrollTop += (lrect.top - crect.top - 8)
-        pinnedTopRef.current = container.scrollTop
-        frozenRef.current = true
-        nearBottomRef.current = false
-        setShowJump(true)
-        return
+    // T33-C3 贴底跟随：贴底才跟随，直接设 scrollTop（无平滑动画）防逐块抖动；
+    // 用户主动上滑 >40px 冻结，滚回贴底区自动恢复，点「回到底部」按钮即时恢复。
+    if (!nearBottomRef.current) return
+    const now = performance.now()
+    if (now - lastScrollAtRef.current < 40) {
+      // 40ms 限频窗口内：合帧到下一个 rAF 一次性滚到最新
+      if (scrollRafRef.current == null) {
+        scrollRafRef.current = requestAnimationFrame(() => {
+          scrollRafRef.current = null
+          container.scrollTop = container.scrollHeight
+          lastScrollTopRef.current = container.scrollTop
+        })
       }
-      container.scrollTop = container.scrollHeight
+      return
     }
+    lastScrollAtRef.current = now
+    container.scrollTop = container.scrollHeight
+    lastScrollTopRef.current = container.scrollTop
   }, [messages, pendingApproval, loading, currentSid, sendTick])
 
   return (

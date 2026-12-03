@@ -629,8 +629,10 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
 
   // T33-C1（2026-12-03）：微信式头像——常规 AI/用户气泡横向行布局（头像+
   // 内容列）；exec 执行窗口/委派任务卡保持原纵向全宽（身份在窗口顶部身份卡/
-  // 卡头，无需头像）
-  const showAvatar = !isExec && !isDelegation
+  // 卡头，无需头像）。T33-C6（2026-12-03 用户验收否决桌面头像）：微信式
+  // 头像只在移动端（≤768）——桌面回归键鼠习惯通用 AI 聊天形态（无头像、
+  // 无边框），手机端保留微信式
+  const showAvatar = !isExec && !isDelegation && isMobile
   return (
     <div className="chat-msg-row"
       onContextMenu={isMobile ? (e) => e.preventDefault() : undefined}
@@ -777,9 +779,11 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
         background: isDelegation ? 'var(--bg-input)' : isExec ? 'var(--bg-secondary)' : isUser ? 'var(--accent)' : 'var(--bg-tertiary)',
         color: (isExec || isDelegation) ? 'var(--text-primary)' : isUser ? '#fff' : 'var(--text-primary)',
         // T33-C1：AI 常规气泡加 1px 边框强化边界（底色与页面底对比弱）；
-        // 左 3px 身份色条由 borderLeft 叠加覆盖
-        border: isDelegation ? '1px solid var(--border)' : (!isUser && !isExec) ? '1px solid var(--border)' : undefined,
-        borderLeft: agent ? `3px solid ${agent.color}`
+        // 左 3px 身份色条由 borderLeft 叠加覆盖。T33-C6：边框/色条只保留
+        // 移动端（桌面靠底色+圆角定边界，回归通用 AI 聊天形态）；exec 执行
+        // 窗口的 Linear 式左色条桌面移动端都保留（窗口设计不动）
+        border: isDelegation || (isMobile && !isUser && !isExec) ? '1px solid var(--border)' : undefined,
+        borderLeft: agent && (isExec || isMobile) ? `3px solid ${agent.color}`
           : isExec && isUser ? '3px solid var(--accent)' : undefined,
         boxShadow: isExec ? 'none' : (isUser
           ? '0 1px 3px rgba(88,157,246,0.2)'

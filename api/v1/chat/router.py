@@ -282,17 +282,17 @@ from api.v1.middleware import get_user_id as _get_user_id
 
 async def _bridge_sse(queue: asyncio.Queue, request_id: str, user_id: int = 0,
                       prefix_events: list = None, session_id: str = "",
-                      suggest: bool = True, user_prompt: str = "",
+                      user_prompt: str = "",
                       user_images: list = ()):
     """Agent 事件队列 → SSE 流（300s 超时按每次事件重置；done/error 终止）
     B1-12：客户端中断（停止生成/关页）→ 通知本地 Agent 终止脚本子进程
     prefix_events：首个 SSE 事件前插入（mode_event / backend_event，N3）
     session_id：C6 输出侧审核（done 前对全文审核，命中先发警告事件）
-    suggest：追问预测（普通/娱乐对话 True；coding 桥接 False 不出现）
-    user_prompt/user_images：本轮用户原话（T30 P0-3 执行窗口指令块）"""
+    user_prompt/user_images：本轮用户原话（T30 P0-3 执行窗口指令块）
+    T33-C4（2026-12-03）：追问预测不再 done 前串行调用（最长 12s 拖住 loading），
+    改由前端 done 后异步拉 GET /chat/followups/{session_id}。"""
     from api.v1.agent.router import cleanup_pending
     full_text = []   # C6：输出全文缓冲
-    had_tools = False
     open_delegates = {}  # T30 通话记录（2026-11-30）：agent → task_id 在飞通话（异常终止 → cancelled）
     journals = {}  # T30 P0-3：agent → 在飞通话执行日志（tool_start 捕获、tool_end flush 执行窗口）
     try:
@@ -315,19 +315,12 @@ async def _bridge_sse(queue: asyncio.Queue, request_id: str, user_id: int = 0,
 
             if event.get("type") == "token" and isinstance(event.get("data"), str):
                 full_text.append(event["data"])
-            if event.get("type") == "tool_start":
-                had_tools = True
 
             if event.get("type") in ("done", "error"):
                 # C6 输出侧审核（2026-10-29）：流结束审核全文，命中 → 警告事件 + 自动工单
                 if event.get("type") == "done" and full_text:
                     if _output_audit(user_id, session_id, "".join(full_text), "bridge"):
                         yield f"data: {_sse({'type': 'compliance_warning', 'data': _AUDIT_WARNING})}\n\n"
-                    # 追问预测（2026-10-31）：普通/娱乐对话且无工具调用的轮次
-                    if suggest and not had_tools:
-                        items = await _followup_suggestions("".join(full_text))
-                        if items:
-                            yield f"data: {_sse({'type': 'suggestions', 'data': {'items': items}})}\n\n"
                 # T30：流异常收尾（done 前还有未收尾委派 → cancelled 任务卡终态
                 # + 执行日志 flush 到执行窗口会话）
                 async for _pe in _task_event_sse(
@@ -900,8 +893,17 @@ async def chat_stream(req: ChatRequest, request: Request):
         mode_event = None
         if not target:
             from yuanai_core.pure.chat_mode_router import route_chat_mode
-            decided = route_chat_mode(req.prompt or "", "entertainment" if ent_mode else "work")
-            if decided != ("entertainment" if ent_mode else "work"):
+            from config.settings import CHAT_MODE_ROUTER_TIMEOUT
+            _cur_mode = "entertainment" if ent_mode else "work"
+            # T33-C4：判定去阻塞——同步 llm.invoke 最长数秒拖住首字，改 to_thread
+            # + 1.5s 超时（超时/异常保持现状；判定是增强不是阻塞）
+            try:
+                decided = await asyncio.wait_for(
+                    asyncio.to_thread(route_chat_mode, req.prompt or "", _cur_mode),
+                    timeout=CHAT_MODE_ROUTER_TIMEOUT)
+            except Exception:
+                decided = _cur_mode
+            if decided != _cur_mode:
                 ent_mode = decided == "entertainment"
                 mode_event = {"type": "mode_event", "data": {"mode": decided}}
         # N3 云端/本地三态（2026-11-06）：auto=现状（优先桥接，离线回退云端）/
@@ -1041,7 +1043,16 @@ async def chat_stream(req: ChatRequest, request: Request):
             # 非 None 才加键——旧 payload 形状保持不变（旧 exe 无感）
             intent_decision = None
             if intent_task is not None:
-                intent_decision = await intent_task
+                # T33-C4：等决策设 0.35s 上限——规则路径早已并行算完零延迟，
+                # 只卡 LLM 兜底慢路径；超时=决策缺失，本地 orchestrator legacy
+                # 规则兜底（日志 intent=skipped）
+                from config.settings import INTENT_AWAIT_TIMEOUT
+                try:
+                    intent_decision = await asyncio.wait_for(intent_task, timeout=INTENT_AWAIT_TIMEOUT)
+                except Exception:
+                    intent_decision = None
+                    logger.info("意图决策等待超时 (req=%s): intent=skipped 本地规则兜底",
+                                agent_request_id[:8])
                 if intent_decision:
                     logger.info("意图决策下发 (req=%s): intent=%s source=%s fallback=%s",
                                 agent_request_id[:8], intent_decision["intent"],
@@ -1070,7 +1081,6 @@ async def chat_stream(req: ChatRequest, request: Request):
                 return StreamingResponse(_bridge_sse(queue, bridged_request_id, user_id,
                                                      [mode_event, backend_event],
                                                      session_id=getattr(req, "session_id", "") or "",
-                                                     suggest=(target != "claude"),  # coding 桥接不出现追问
                                                      user_prompt=req.prompt or "",
                                                      user_images=req.images or []),
                                          media_type="text/event-stream")
@@ -1155,7 +1165,6 @@ async def chat_stream(req: ChatRequest, request: Request):
                 from yuanai_core.pure.tool_gate import gate as _tool_gate
                 from api.v1.chat.approvals import await_decision as _await_decision
                 full_text = []   # C6：输出全文缓冲（流结束审核）
-                had_tools = False
                 async for event in stream_agent_events(
                         llm, input_messages, limited_tools(all_tools),
                         gate_fn=_tool_gate,
@@ -1166,20 +1175,14 @@ async def chat_stream(req: ChatRequest, request: Request):
                         _gate_audit(user_id, event["data"]["gate"], event["data"])
                     if event.get("type") == "token" and isinstance(event.get("data"), str):
                         full_text.append(event["data"])
-                    if event.get("type") == "tool_start":
-                        had_tools = True
                     if event.get("type") == "done":
                         # 本次 token 消耗（2026-11-06）：消息脚注展示——usage_event
                         # 必须抢在 done 之前发（前端 done 后不再处理后续事件）
                         _u = _usage_event(llm, model)
                         if _u:
                             yield f"data: {_sse(_u)}\n\n"
-                        # 追问预测（2026-10-31 用户拍板）：done 之前发——普通/娱乐对话
-                        # 且无工具调用的轮次；前端 done 后不再处理后续事件
-                        if full_text and not had_tools:
-                            items = await _followup_suggestions("".join(full_text))
-                            if items:
-                                yield f"data: {_sse({'type': 'suggestions', 'data': {'items': items}})}\n\n"
+                        # T33-C4：追问预测不再 done 前串行调用（最长 12s 假 loading），
+                        # 改由前端 done 后异步拉 GET /chat/followups/{session_id}
                     for ui in _ui_events(event):
                         yield f"data: {_sse(ui)}\n\n"
                     yield f"data: {_sse(event)}\n\n"
@@ -1311,7 +1314,6 @@ async def claude_stream(req: ChatRequest, request: Request):
             queue = get_pending_queue(bridged_request_id)
             return StreamingResponse(_bridge_sse(queue, bridged_request_id, target_agent_id,
                                                  session_id=getattr(req, "session_id", "") or "",
-                                                 suggest=False,  # claude-stream = coding，不出追问
                                                  user_prompt=req.prompt or "",
                                                  user_images=req.images or []),
                                      media_type="text/event-stream")
@@ -1885,6 +1887,33 @@ async def get_messages(req: MessagesRequest, request: Request):
     except Exception as e:
         logger.error("获取消息失败: %s", e)
         raise HTTPException(status_code=500, detail=_SAFE_ERROR)
+
+
+@router.get("/followups/{session_id}")
+async def get_followups(session_id: str, request: Request):
+    """追问预测后置（T33-C4，2026-12-03）：done 前串行 LLM 调用最长 12s 拖住
+    loading——改为前端 done 后异步拉取本端点，用会话最后一条 AI 回复预测 3 个
+    追问（复用 _followup_suggestions 本体）。旧 SSE suggestions 事件分支保留
+    一个发布周期兼容混合版本。任何异常静默返回空。"""
+    try:
+        db = _get_db()
+        user_id = _get_user_id(request)
+        _verify_session_owner(db, session_id, user_id)
+        messages = db.get_chats(session_id) or []
+        last_text = ""
+        for m in reversed(messages):
+            role = m.get("role") if isinstance(m, dict) else getattr(m, "role", "")
+            if role == "assistant":
+                last_text = str(m.get("content") or "") if isinstance(m, dict) \
+                    else str(getattr(m, "content", "") or "")
+                break
+        items = await _followup_suggestions(last_text)
+        return {"items": items}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("追问预测失败: %s", e)
+        return {"items": []}
 
 
 def _build_ai_chat(session_id: str, msg: dict):

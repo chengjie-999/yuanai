@@ -944,6 +944,19 @@ export function streamChat(
   return controller
 }
 
+// T33-C4（2026-12-03）：追问预测后置——done 后异步拉取挂气泡（旧 SSE
+// suggestions 事件分支保留一个发布周期兼容混合版本）
+export async function fetchFollowups(sid: string): Promise<string[]> {
+  try {
+    const res = await fetch(`${API_BASE}/chat/followups/${sid}`, { headers: authHeaders() })
+    if (!res.ok) return []
+    const data = await res.json()
+    return Array.isArray(data?.items)
+      ? data.items.filter((x: any) => typeof x === 'string').slice(0, 3)
+      : []
+  } catch { return [] }
+}
+
 // ---- Admin ----
 export async function fetchWebsites(): Promise<any[]> {
   try {

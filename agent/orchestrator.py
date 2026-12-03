@@ -14,6 +14,26 @@ from yuanai_core.core.schemas import ChatRequest, AgentEvent, token as ev_token,
 from config.settings import AGENT_MODEL_MAP
 from skills import skill_registry
 
+
+def _chunk_for_stream(text: str, limit: int = 40) -> list:
+    """T33-C4 伪流式切分（2026-12-03）：整段结果按句末标点/换行切块、长句按
+    limit 硬切——逐块 token 下发，前端节奏层据此打字显示（此前整段一坨刷出）"""
+    import re as _re
+    text = text or ""
+    if not text:
+        return []
+    parts = _re.split(r"(?<=[。！？!?；;\n])", text)
+    chunks: list = []
+    for p in parts:
+        if not p:
+            continue
+        while len(p) > limit:
+            chunks.append(p[:limit])
+            p = p[limit:]
+        if p:
+            chunks.append(p)
+    return chunks or [text]
+
 logger = logging.getLogger(__name__)
 
 
@@ -426,7 +446,11 @@ class Orchestrator:
         events, clean = self._extract_tool_output(result, req.session_id, rid)
         for ev in events:
             yield ev
-        yield ev_token(clean, rid)
+        # T33-C4 伪流式：整段结果按句切分逐块 token（前端节奏层据此打字显示；
+        # 小块间隔让无节奏层的终端 TUI/旧 exe 也渐进显示，总延迟可忽略）
+        for chunk in _chunk_for_stream(clean):
+            yield ev_token(chunk, rid)
+            await asyncio.sleep(0.03)
         yield done(clean, "", rid)
 
     async def stream(self, req: ChatRequest) -> AsyncGenerator[AgentEvent, None]:
@@ -474,6 +498,10 @@ class Orchestrator:
                 result = self._handle_direct_command(intent, latest_msg)
                 logger.info("直接命令执行结果: %s", result[:100])
                 _pet_emit(state="idle")
+                # T33-C4 补 token：此前直接命令只有 done.display_content（空白缺陷
+                # 根源之一）；逐块 token 下发与前端兜底双保险
+                for chunk in _chunk_for_stream(result):
+                    yield ev_token(chunk, rid)
                 yield done(result, "", rid)
                 return
             except Exception as e:

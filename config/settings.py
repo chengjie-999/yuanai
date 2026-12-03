@@ -451,6 +451,8 @@ MEMORY_ORGANIZE_AUTO_DELETE_MAX = int(os.getenv("MEMORY_ORGANIZE_AUTO_DELETE_MAX
 # 聊天模式自主路由（2026-10-22）：每轮消息判定娱乐/工作，模型自主切换
 CHAT_MODE_ROUTER_LLM = os.getenv("CHAT_MODE_ROUTER_LLM", "1") == "1"   # 关键词无信号时豆包 lite 兜底判定（0=纯关键词零成本）
 CHAT_MODE_ROUTER_MODEL = os.getenv("CHAT_MODE_ROUTER_MODEL", _DOUBAO_LITE)  # 判定模型（轻量即可）
+# T33-C4（2026-12-03）：判定去阻塞超时——to_thread 并行 + 超时保持现状（判定是增强不是阻塞）
+CHAT_MODE_ROUTER_TIMEOUT = float(os.getenv("CHAT_MODE_ROUTER_TIMEOUT", "1.5"))  # 判定超时秒
 
 # T30 P2-10 云端第一跳意图路由（2026-12-01）：对声明 cloud_intent_v1 feature 的
 # 新 exe，云端在主对话第一跳生成意图决策随 chat_request 下发（规则覆盖 ≥90% 免模型，
@@ -461,6 +463,9 @@ INTENT_ROUTER_LLM = os.getenv("INTENT_ROUTER_LLM", "1") == "1"              # LL
 INTENT_ROUTER_MODEL = os.getenv("INTENT_ROUTER_MODEL", CHAT_MODE_ROUTER_MODEL)  # 兜底判定模型（轻量即可）
 INTENT_ROUTER_LLM_TIMEOUT = float(os.getenv("INTENT_ROUTER_LLM_TIMEOUT", "1.2"))  # ainvoke 超时秒
 INTENT_ROUTER_MAX_CHARS = int(os.getenv("INTENT_ROUTER_MAX_CHARS", "1200"))      # 兜底输入截断
+# T33-C4（2026-12-03）：桥接前等决策上限秒——规则路径早已并行算完零延迟，
+# 只卡 LLM 兜底慢路径；超时=决策缺失，本地 orchestrator legacy 规则兜底
+INTENT_AWAIT_TIMEOUT = float(os.getenv("INTENT_AWAIT_TIMEOUT", "0.35"))
 
 # Agent 音色分配 — 气泡朗读按消息归属 Agent 选音色。
 # 2026-11-14 语音换 DeepSeek（用户拍板）：TTS 音色仅 stella（女）/ tide（男）两档，

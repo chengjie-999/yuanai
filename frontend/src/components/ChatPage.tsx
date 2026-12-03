@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
-import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, API_BASE, getToken, authHeaders, shareSession, shareMessage, shareCodeBlock, fetchUserPrefs, putUserPrefs, agentCalls as fetchAgentCalls } from '../api'
+import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, API_BASE, getToken, authHeaders, shareSession, shareMessage, shareCodeBlock, fetchUserPrefs, putUserPrefs, agentCalls as fetchAgentCalls, fetchFollowups } from '../api'
 import type { ChatMessage } from '../types'
 import { senderFromTool, AGENT_CONFIG, SCRIPT_LABELS } from '../config/agents'
 import { encodeMsg, newMsgId, buildHistoryWithToolContext, copyText } from './chat/helpers'
@@ -1651,6 +1651,19 @@ ${full}
           // 此前未 await，列表查询先于保存提交返回旧 update_time，旧对话日期永不更新
           refreshSessions()
           window.dispatchEvent(new Event('yuan-ctx-refresh'))  // 上下文用量徽标即时刷新
+          // T33-C4：追问预测后置——落库/解码替换完成后再异步拉取挂气泡
+          // （避免与 tailSame 替换竞态；旧后端 SSE suggestions 分支仍兼容，
+          // 同值覆盖无副作用）
+          void fetchFollowups(sid).then((items) => {
+            if (!items.length || sidRef.current !== sid) return
+            setMessages((prev) => {
+              const next = [...prev]
+              for (let i = next.length - 1; i >= 0; i--) {
+                if (next[i].role === 'assistant') { next[i] = { ...next[i], suggestions: items }; break }
+              }
+              return next
+            })
+          })
           // T6-P1 候选区轻提示：/chat/save 后候选 worker 异步生成（数秒内）——
           // 延迟查一次本会话 pending 数，>0 显示小字链接（不打扰，文字最小化规范）
           window.setTimeout(() => {

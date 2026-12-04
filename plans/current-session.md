@@ -692,6 +692,7 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
   （has_local_access 信号单点 + my-code/download-exe 403 + downloads 空清单 + 前端
   fail-open 显隐），管理员零变化；部署后可用普通账号自测「全程不见本地 Agent 字样」
 - GitHub 已同步至 c259552（T37-C8，一次成功）；Gitee 由用户自推（origin 远程）
+- **GitHub 补推挂账（602f673 T39）**：push github develop 失败（SSL_read Connection reset errno 10054），按 2026-12-04 拍板不重试——待下次 push 一并补
 - Gitee 待用户自推（origin 远程）
 - P1-7 Agent View 面板交互（attach 过滤/peek/任务清单）需 Agent 在线才可
   进入执行窗口——本地测试账号无 Agent 绑定，待用户真机自测（CC 窗口 +

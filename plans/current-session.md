@@ -5,6 +5,7 @@
 ## 当前任务
 
 **T37 全部落地（2026-12-04 18:00 统一开工，C1-C8 八 commit + C7 文档收尾）**：① CC 窗口显示+调整本地工作目录（cwd_event/set_cwd，web/手机同渲染）✅ ② CC 写代码需 git 时自行建库（git init 现状已放行，补提示词约定+白名单显式化）③ 小元简洁硬性风格 + 展示速度=人的阅读速度（30→可配默认 8 字/秒）+ **拿全后缓冲重放**（用户拍板）+ 朗读同步（节奏层 v2）④ 项目说明书注入主对话（docs/agents/project-overview.md，问「能干什么」可答）⑤ 知识星球 wiki 化（[[wiki-links]] 渲染+创建提示+自由笔记面板+反向链接面板）✅ ⑥ **T34-B 桌面打磨五项并入 C6** ✅（用户拍板逐项结论：底色加深走主题变量/色点保留/深色走查/exec 保持/停止按钮位）。用户已定：wiki/提示词/说明书形态由 AI 定（回答=两者都要：说明书单事实源 + 提示词约定）。挂账全局规划：本批 → 自动化下线 → T34-A P0 → T31 拍板 → 打包/语音/沉淀层/生产验收。方案 plans/yuan-cc-experience-2026-12.md + chat-ui-align C7 拍板行 + 看板 T37/T34 行。**T38 云边安全加固已登记挂账（2026-12-04 用户问安全问题记入；个人自用阶段不动，商业化前开工）**：方案 plans/cloud-edge-security-2026-12.md + 看板 T38 行。**T39 本地 Agent 能力对普通用户不开放已落地（2026-12-04 用户立项「本地agent相关的就不提供给普通用户了」+「和其他所有待办统一六点后执行」）**：普通用户=纯云端对话（隐藏侧栏本地清单/下载引导/CC 环境面板 + 端点按角色守卫），管理员零变化；方案 plans/local-agent-scope-2026-12.md + 看板 T39 行，18:00 与 T37 同批开工——**同日完成：1 commit 前后端同守（has_local_access 信号单点 + my-code/download-exe 403 + downloads 空清单 + 前端 fail-open 显隐），验证 1417 绿 3 skip + build 绿 + E2E 17 绿 1 skip**。同日立规「对齐行业通用 UI」已固化：方案 UI 立规段（C1=Cursor 式 cwd 条 / C4=TTS 倍速惯例 / C5=Obsidian 惯例 / C6=豆包·ChatGPT·DeepSeek 三基准表；交付前过 UI 六条 + 业界基准对照）+ 长期记忆。**同日追加立项/指令：C8 气泡操作图标收敛（「图标有点多了，保留5个常用的，多余的折叠」：10 图标 → 5 平铺 + ⋯ 三点子面板，双端同构）入本批实施；T40 双端功能一致性（「做界面时两个端尽量一致，只是操作方式略有不同；移动端功能可做简化，要不要做需要评估」）挂账——立规入方案 UI 立规表 + plans/end-consistency-2026-12.md + 看板 T40 行；已核实用户名修改 web 端实际存在（顶栏头像/昵称 → /chat/user 用户页），疑入口不明显。**
+**T41 屏幕监控卡 + T42 自动化重构双立项登记（2026-12-04）**：T41=用户「自动化智能体是不是有一个电脑显示的监控，看看能不能加到本地智能体页面」+「这个界面做的跟会议直播一样，手机访问可全屏横屏」——方案 plans/agent-screen-monitor-2026-12.md（复用 cwd WS 通道 / 双守卫 / 直播全屏视图）+ 看板 T41 行 + 任务 #63；T42=用户「selenium重构吧，我现在已经不用它了，看看如何融合吧」+「那些都是早期我写的，也是本项目最初的样子」——方案 plans/automation-playwright-refactor-2026-12.md（Playwright 底座 + 结构化感知三件套，业界共识实证：连接器 > 可访问性树 > 截图兜底）+ 看板 T42 行 + 任务 #64。均待拍板开工。
 **用户定调（2026-12-03）「PC 就只是终端……本地智能体按此方向前进，先开个好头。接下来就做界面业界对齐和终端智能体了」→ 两条工作线开工：T34-B 桌面打磨 + T35 终端智能体。T35 已拍板（四问四答全按推荐：CC 优先/托盘独立菜单项「Claude Code 环境」/demo 吸收后不再单独发/模型 deepseek-v4-pro[1m]+v4-flash 可改；桌面打磨五项全做；自动化 A 下线保能力位）——P0 面板「Claude Code 环境」页 + P1 托盘菜单合并智能路由 + 图标单击直达终端（托盘左键=default 项 / 桌面「小元AI Agent」图标 --open-terminal 直进终端）已落地；下一步自动化下线 → T34-B 打磨**。
 **T36 桥接交互面完备化已全部落地（2026-12-04 用户指令「先做到云端远程能用本地，
 小元统筹先放放」→ 主线直通道，统筹相关挂账不动）**：用户立项「cc和dsh在web和手机
@@ -60,6 +61,20 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 
 ## 最近改动
 
+- **T42 自动化智能体重构立项登记（2026-12-04，本 commit）**：用户「selenium重构吧，
+  我现在已经不用它了，看看如何融合吧」+「那些都是早期我写的，也是本项目最初的
+  样子」（指 spiderlx）——业界调研实证（连接器 > 可访问性树 > 截图视觉兜底；
+  Playwright MCP 参考实现点击误差 3.2% vs 纯视觉 18.4%；截图=给人看的证据非 AI
+  输入）+ 全链核实（selenium 从未进 requirements；spiderlx 是 vendored 早期自研
+  框架，save_data/urls/safe_fetch/anti.cookie.core 必须保留；selenium 链外部用户
+  仅 xiaoyuan.py 已禁用；playwright 1.58.0 已在 requirements 且 spiderlx 有原型
+  channel="chrome" 反检测全套；browser_manager 是唯一接口层；spec 15 行 selenium
+  hiddenimports 换血点明确）→ 方案 plans/automation-playwright-refactor-2026-12.md
+  四 commit：C1 browser_manager 换芯 Playwright（接口形状保留+删 selenium 全家/
+  审核预置/ui 死代码/cdp_events）/ C2 结构化感知三件套（browser_snapshot/click
+  (ref)/type(ref)/wait_for——ariaSnapshot 优先 CDP AXTree 兜底，截图降级人看证据）
+  / C3 打包（系统 Chrome 零捆绑零镜像）/ C4 测试+真机。拍板点 D1-D4 待用户拍板
+  开工。看板 T42 行 + 任务 #64。零代码改动。
 - **T41 屏幕监控卡立项登记（2026-12-04，本 commit）**：用户「自动化智能体是不是有一个
   电脑显示的监控，看看能不能加到本地智能体页面」+「这个界面做的跟会议直播一样，
   手机访问可全屏横屏」——核实：monitor_tools（take_screenshot/list_monitors，mss）
@@ -655,9 +670,11 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
   commit + C7 文档收尾 + T39 前后端同守 commit（has_local_access 信号单点 +
   端点 403/空清单 + 前端 fail-open 显隐），验证=后端全量 1417 绿 3 skip +
   build 绿 + E2E 17 绿 1 skip；GitHub 已同步。
-  **下一步：T41 屏幕监控卡等拍板开工（D1 手动+可选自动刷新 / D2 显示器下拉 /
-  D3 单次即焚）→ 自动化用户面下线（A 保能力位）→ T34-A P0 → T31 拍板 →
-  打包/语音/沉淀层/生产验收（挂账全局规划建议序）**
+  **下一步：T41 屏幕监控卡（D1 手动+可选自动刷新 / D2 显示器下拉 / D3 单次即焚）
+  与 T42 自动化重构（D1 删除范围全删 / D2 系统 Chrome / D3 cdp_events 删 /
+  D4 audit_tools 随删）均等拍板开工 → 自动化用户面下线（A 保能力位，T42 开工
+  时一并收敛）→ T34-A P0 → T31 拍板 → 打包/语音/沉淀层/生产验收（挂账全局
+  规划建议序）**
 - **T36 桥接交互面完备化已全部落地（任务 #48-#52，2026-12-04）**：
   C1 协议层 + C2 桥接交互层 + C3 前端卡片/命令浮层 + C4 审批核实（零安装
   即启用）+ C5 E2E 15 绿 1 skip + live 审批验证双轮通过（同意→提交落地、

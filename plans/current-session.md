@@ -568,7 +568,7 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 - **T39 本地 Agent 能力对普通用户不开放（2026-12-04 登记，📅 18:00 与 T37 同批开工）**：普通
   用户界面收敛为纯云端对话（侧栏本地清单/下载引导/CC 环境面板隐藏 + 端点角色守卫），
   管理员零变化
-- **GitHub 待补推（32fd3ea，2026-12-04 网络抽风跳过）**：下次提交时 `git push github develop` 一次带上；失败策略已拍板「失败即跳过补推」不重试
+- **GitHub 已补推成功（3ea8df8，2026-12-04）**：32fd3ea（T38）+ 3ea8df8（T39）一次带上，`c5fdd01..3ea8df8` 已上 GitHub
 - Gitee 待用户自推（origin 远程）
 - P1-7 Agent View 面板交互（attach 过滤/peek/任务清单）需 Agent 在线才可
   进入执行窗口——本地测试账号无 Agent 绑定，待用户真机自测（CC 窗口 +

@@ -205,11 +205,24 @@ if __name__ == "__main__":
 # ===================== Agent 用量上传端点（2026-10-22） =====================
 
 def test_agent_usage_upload_endpoint(client, db):
-    """部署 Agent 经 /agent/usage HTTP 上传用量（设备凭据 + 行清洗 + 落库）"""
+    """部署 Agent 经 /agent/usage HTTP 上传用量（设备凭据 + 行清洗 + 落库）。
+
+    2026-12-04 教训修正：断言与清理必须用本测试专属的随机 marker 模型——
+    此前用 "deepseek-flash"/"deepseek-search" 这类真实模型名，live 验证时
+    真 Agent 上传的真实用量行撞进断言（len==9 ≠ 3），且 finally 删除全部
+    source=="agent" 行把真实用量数据一并抹掉（教训 #24）。
+    """
     from db.session import AgentDevice, TokenUsage, User
     import uuid as _uuid
 
-    uid = db.register_user("__usage_agent__", "test123")["id"]
+    tag = _uuid.uuid4().hex[:8]
+    m_flash = f"ua-flash-{tag}"          # 正常行
+    m_search = f"ua-search-{tag}"        # 全 0 行
+    m_long_raw = f"ua-long-{tag}" + "x" * 80   # 超长（端点截断 64）
+    m_long = m_long_raw[:64]
+    markers = [m_flash, m_search, m_long]
+
+    uid = db.register_user("__usage_agent__", "test1234")["id"]
     secret = "ua-secret-" + _uuid.uuid4().hex[:8]
     sess = db.Session()
     try:
@@ -228,33 +241,36 @@ def test_agent_usage_upload_endpoint(client, db):
         assert r.status_code == 401
         # 正常上传（含脏行清洗：非 dict/负数/超长）
         r = client.post("/api/v1/agent/usage", headers=h, json={"rows": [
-            {"user_id": uid, "model": "deepseek-flash", "purpose": "chat",
+            {"user_id": uid, "model": m_flash, "purpose": "chat",
              "prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150,
              "cache_hit_tokens": 80, "source": "agent"},
-            {"user_id": uid, "model": "deepseek-search", "purpose": "search",
+            {"user_id": uid, "model": m_search, "purpose": "search",
              "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
             "not-a-dict",
-            {"user_id": uid, "model": "x" * 100, "prompt_tokens": -5},
+            {"user_id": uid, "model": m_long_raw, "prompt_tokens": -5},
         ]})
         assert r.status_code == 200
         assert r.json()["added"] == 3
         sess = db.Session()
         try:
             rows = (sess.query(TokenUsage)
-                    .filter(TokenUsage.source == "agent",  # 只查本测试上传的行（真实 cloud 行不动）
-                            TokenUsage.model.in_(["deepseek-flash", "deepseek-search", "x" * 64]))
+                    .filter(TokenUsage.source == "agent",  # 只查本测试上传的 marker 行
+                            TokenUsage.model.in_(markers))
                     .all())
             assert len(rows) == 3
-            flash = [x for x in rows if x.model == "deepseek-flash"][0]
+            flash = [x for x in rows if x.model == m_flash][0]
             assert flash.cache_hit_tokens == 80 and flash.source == "agent"
-            long_model = [x for x in rows if len(x.model) == 64][0]
+            long_model = [x for x in rows if x.model == m_long][0]
+            assert len(long_model.model) == 64  # 超长截断
             assert long_model.prompt_tokens == 0  # 负数归零
         finally:
             sess.close()
     finally:
         sess = db.Session()
         try:
-            sess.query(TokenUsage).filter(TokenUsage.source == "agent").delete()
+            # 只删本测试的 marker 行——真实 Agent 上传的用量行不动
+            sess.query(TokenUsage).filter(TokenUsage.source == "agent",
+                                          TokenUsage.model.in_(markers)).delete()
             sess.query(AgentDevice).filter_by(id=dev_id).delete()
             u = sess.query(User).filter_by(id=uid).first()
             if u:

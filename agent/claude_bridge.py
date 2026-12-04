@@ -200,6 +200,10 @@ class ClaudeBridgeHandler:
         if req.decision:
             decision_id = req.decision.get("decision_id", "")
             fut = self._pending_approvals.pop(decision_id, None)
+            logger.info("审批决议到达: %s approve=%s pending=%s → %s",
+                        decision_id[:8], bool(req.decision.get("approve")),
+                        list(self._pending_approvals.keys())[:5],
+                        "配对成功" if fut else "无挂起审批")
             if fut and not fut.done():
                 fut.set_result(bool(req.decision.get("approve")))
             yield ev_done("", "", rid)
@@ -312,11 +316,18 @@ class ClaudeBridgeHandler:
         from agent.claude_loop import APPROVAL_TIMEOUT
         fut = asyncio.get_running_loop().create_future()
         self._pending_approvals[decision_id] = fut
+        logger.info("审批挂起: %s %s（等待云端决议，超时 %ss）",
+                    decision_id[:8], tool_name, APPROVAL_TIMEOUT)
         if self._ws_send:
             self._ws_send(approval_event(decision_id, tool_name, command,
                                          cwd=str(PROJECT_ROOT), request_id=rid))
         try:
-            return await asyncio.wait_for(fut, timeout=APPROVAL_TIMEOUT)
+            result = await asyncio.wait_for(fut, timeout=APPROVAL_TIMEOUT)
+            # 2026-12-04 live 验证修复：fut 的决议值是 bool（stream() 侧
+            # set_result(bool(approve))），而 SDK loop 的 _wait_decision 只认
+            # 字符串 "approve"/"deny"（bool 落入 else None → 全部误判超时 deny，
+            # 同意也变成拒绝且审计标签错记「超时」）——此处源头映射回字符串。
+            return "approve" if result else "deny"
         except asyncio.TimeoutError:
             logger.warning("审批超时（%ss），默认 deny: %s %s", APPROVAL_TIMEOUT,
                            tool_name, command[:80])

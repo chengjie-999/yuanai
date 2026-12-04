@@ -168,10 +168,16 @@ def test_usage_upload_forged_user_id_ignored(client, db):
                                     "prompt_tokens": 10, "completion_tokens": 5,
                                     "source": "agent"}]})
     assert r.status_code == 200 and r.json()["added"] == 1
-    with db.session() as sess:
-        rows = sess.query(TokenUsage).filter_by(model=marker).all()
-        assert len(rows) == 1
-        assert rows[0].user_id == owner  # 伪造的 victim id 被忽略
+    try:
+        with db.session() as sess:
+            rows = sess.query(TokenUsage).filter_by(model=marker).all()
+            assert len(rows) == 1
+            assert rows[0].user_id == owner  # 伪造的 victim id 被忽略
+    finally:
+        # 自清理（教训 #24：写库测试必须删自己建的行）
+        with db.session() as sess:
+            sess.query(TokenUsage).filter_by(model=marker).delete()
+            sess.commit()
 
 
 # ==================== ③ 知识库图片越权 ====================

@@ -111,3 +111,48 @@ def test_bridge_system_prompt_contains_question_convention():
     from agent.claude_loop import bridge_system_prompt
     from agent.bridge_interaction import question_convention_prompt
     assert question_convention_prompt() in bridge_system_prompt()
+
+
+def test_decision_branch_resolves_pending_future(tmp_path):
+    """T36-C5 live 审批验证回归（2026-12-04）：stream() 决议分支按
+    decision_id 取出挂起 Future 并 set_result(bool)——决议链路云端配对段。
+    真 bug 教训：该段从无集成测试，bool 透传错配藏在 _wait_decision_future。"""
+    async def scenario():
+        h = _make_handler(tmp_path)
+        fut = asyncio.get_running_loop().create_future()
+        h._pending_approvals["didabcdef12"] = fut
+        req = ChatRequest(request_id="rd1", session_id="s1", user_id=1,
+                          messages=[], decision={"decision_id": "didabcdef12",
+                                                 "approve": True})
+        out = await _collect(h.stream(req))
+        assert out[0].type == "done"
+        assert fut.result() is True  # 决议 bool 已写入等待方
+
+    asyncio.run(scenario())
+
+
+def test_wait_decision_future_maps_bool_to_string(tmp_path):
+    """T36-C5 live 审批验证修复（2026-12-04）：_wait_decision_future 必须把
+    决议 Future 的 bool 映射回 "approve"/"deny" 字符串——SDK loop 的
+    _wait_decision 只认字符串（True not in ("approve","deny") → None →
+    同意也全部误判「超时 deny」）。live 验证实测抓到的真 bug。"""
+    async def scenario():
+        h = _make_handler(tmp_path)
+        sent = []
+        h._ws_send = sent.append
+        # approve 路径：决议侧写 True → 返回 "approve"
+        task = asyncio.create_task(
+            h._wait_decision_future("did11111111", "Bash", "git commit -m v2", "r9"))
+        await asyncio.sleep(0.05)
+        h._pending_approvals.pop("did11111111").set_result(True)
+        assert await asyncio.wait_for(task, timeout=5) == "approve"
+        # deny 路径：决议侧写 False → 返回 "deny"
+        task2 = asyncio.create_task(
+            h._wait_decision_future("did22222222", "Bash", "git commit -m v3", "r9"))
+        await asyncio.sleep(0.05)
+        h._pending_approvals.pop("did22222222").set_result(False)
+        assert await asyncio.wait_for(task2, timeout=5) == "deny"
+        # approval 事件确已外发（前端卡片数据源）
+        assert any(getattr(e, "type", "") == "approval" for e in sent)
+
+    asyncio.run(scenario())

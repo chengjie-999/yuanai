@@ -12,7 +12,9 @@
 TodoWrite→todo 事件+前端任务清单卡、询问用户=SDK 重试审批 +【提问】标记问题卡
 不依赖 SDK）；拍板两问两答：范围=本批 CC + dsh 复用协议（dsh 桥接本体随 T31）。
 C1 协议层（18c906a）+ C2 桥接交互层（684f106）+ C3 前端卡片与命令浮层已
-落地；C4 SDK 镜像重试进行中。
+落地；C4 审批启用核实已定（审批流依赖 `anthropic` 已装锁定，非
+claude-agent-sdk——P0 自建 loop 零引用，本机凭证+合规端点齐 auto 模式
+即启用零安装）；C5 文档+回归进行中。
 方案 plans/bridge-interaction-2026-12.md + 看板 T36 行 + 任务 #48-#52。
 **T33 聊天框 UI 对齐业界（2026-12-03 用户立项，六 commit）+ T34 双调研设计**：
 用户定调「网页端适应键鼠/手机端适应触屏；微信聊天框语音（单击打字/长按
@@ -58,6 +60,17 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 
 ## 最近改动
 
+- **T36-C4 审批启用核实（2026-12-04，零代码改动纯结论回填）**：curl 实测
+  清华镜像 403 拒绝、阿里云有包（win_amd64 wheel 至 0.2.99 vs PyPI 官方
+  0.2.189）；关键核实——审批流不依赖 claude-agent-sdk（P0 自建 loop
+  `claude_loop.run_sdk_loop` 用 `anthropic` SDK，venv 1.15.0 已装 +
+  requirements 锁定，全仓库 claude-agent-sdk 零引用）；本机实测
+  endpoint_compliant()=True + 凭证在 → auto 模式（main/tray 构造处
+  sdk_mode 缺省 None）审批即启用，零安装零阻塞。审批链测试
+  test_claude_loop 14 项全绿（review 同意/拒绝/超时 deny fail-closed）。
+  结论回填方案 §拍板记录 + 看板 T36 行改开工状态；live 审批验收
+  （真 DeepSeek API）留谷时段。**顺带 C5 文档落地**：docs/features.md
+  CC 委派工具段补 T36 交互面能力（斜杠命令/任务登记/询问用户三缺口全链）
 - **T36-C3 前端任务清单卡/提问卡 + / 命令浮层（2026-12-04）**：新建
   TodoListCard（只读观测：pending/in_progress 旋转/completed 删除线 + 计数
   + 正在执行 + 50 条滚动 + todo-in 动画）/ QuestionCard（问题 + 回复继续
@@ -455,10 +468,11 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 ## 下一步
 
 - **T36 桥接交互面完备化已开工（任务 #48-#52，2026-12-04 用户指令开工）**：
-  C1 协议层 + C2 桥接交互层 + C3 前端卡片/命令浮层已落地；**下一批 C4
-  claude-agent-sdk 国内镜像重试（curl 先验清华/阿里云）+ 审批启用（装不上
-  维持黑名单+提问兜底）；C5 文档+回归+E2E（todo 卡/问题卡回传/命令展开，
-  谷时段跑）**；dsh 桥接本体随 T31 拍板开工时复用本批协议与组件
+  C1 协议层 + C2 桥接交互层 + C3 前端卡片/命令浮层 + C4 审批核实（零安装
+  即启用）已落地；**下一批 C5 收尾=全量回归（1378 绿）+ E2E 新增（todo
+  卡渲染/问题卡回传继续/命令展开 mock bridge 流，谷时段 00:30 定时跑）
+  + live 审批验证（git commit 类命令 → 手机弹审批卡同意/拒绝）**；
+  dsh 桥接本体随 T31 拍板开工时复用本批协议与组件
 - **T33 聊天框 UI 对齐业界已全部落地（六 commit）**：待用户部署（纯后端+
   前端，无迁移）+ 真机验收——手机触屏：按住说话三档（发送/转文字进输入框
   编辑/取消）、没说话松开=取消、虚拟键盘回车发送、气泡头像+边框不铺满；

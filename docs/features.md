@@ -259,6 +259,7 @@
   3. **进程级白名单收敛**：`build_allowed_tools()` 默认不含裸 Bash，只留 `Bash(git status/diff/log、pytest、py_compile:*)` 前缀白名单；`CLAUDE_BRIDGE_ENABLE_BASH=0` 纯只读、`CLAUDE_BRIDGE_BASH_UNRESTRICTED=1` 逃生舱
 - 提示词硬约束（黑名单命令清单）+ 审计日志 `data/logs/claude_audit.log` + cwd 锁仓库根 + `--max-budget-usd 10`
 - `agent/bridge_policy.py` 命令分类（allow/deny/review）与 `scripts/hooks/claude_guard.py` 保留，供后续 SDK 桥接（can_use_tool 审批流）复用
+- **T36 桥接交互面完备化（2026-12-04，方案 plans/bridge-interaction-2026-12.md，用户立项「web/手机发挥本地全部能力」）**——web/手机 = 本地终端完整操控面：①**斜杠命令**（headless 不解析，桥接层展开）——prompt 以 `/` 开头查项目+用户级 `.claude/commands/*.md`（frontmatter+`$ARGUMENTS`/`$1..$9` 替换），未知命令 error_event 人话清单；输入框 `/` 前缀弹提示浮层（SlashCommandMenu，内置 /help /clear + 本机命令经新 WS 通道：云端 `list_commands`→本机 `command_list` 事件→`query_agent_commands` 60s 缓存→`GET /agent/commands` 端点→前端 60s 缓存，路径不出网只发 name/description）②**任务登记**——桥接解析 TodoWrite tool_use → `todo_event`（每次携带完整清单）→ 前端 TodoListCard（状态图标/计数/正在执行/50 条滚动，事件零后端改造穿透中继链）③**询问用户**——SDK 审批流（`claude_loop.run_sdk_loop` 自建 anthropic loop，review 级命令 → approval 事件 → 手机审批卡 → decision 回传，超时默认 deny fail-closed；auto 模式=有凭证+合规端点即启用，无凭证降级 CLI 无审批）+ 【提问】标记约定（桥接系统提示，headless 兜底提问 → `question_event` → 前端 QuestionCard，回复经 resume 续聊继续原任务）。协议与组件按 dsh 可复用形状设计（dsh 桥接本体随 T31）
 
 ### 工具分配（Token 优化）
 

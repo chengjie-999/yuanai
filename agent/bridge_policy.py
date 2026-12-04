@@ -138,6 +138,9 @@ _BASE_TOOLS = "Read,Glob,Grep,Write,Edit,TodoWrite"  # TodoWrite = CC 制定/跟
 # 且黑名单（外联/提权/破坏性命令）仍在提示词与钩子层拦截；
 # 覆盖日常开发闭环：查看/编辑/测试/运行/提交（提交不推送）
 _DEFAULT_BASH_ALLOW = [
+    # T37 C2（2026-12-04）：git init 显式化——非 git 仓库先自建库再提交
+    # （桥接系统提示有同款约定；init 本地建库无外联风险，无需审批）
+    "Bash(git init:*)",
     "Bash(git status:*)",
     "Bash(git diff:*)",
     "Bash(git log:*)",

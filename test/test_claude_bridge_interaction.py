@@ -114,6 +114,15 @@ def test_bridge_system_prompt_contains_question_convention():
     assert question_convention_prompt() in bridge_system_prompt()
 
 
+def test_bridge_system_prompt_contains_git_init_convention():
+    """T37 C2（2026-12-04）：git 自建库约定进共享桥接系统提示——
+    非 git 仓库先 git init 再提交（init 无需审批，commit 需云端审批）"""
+    from agent.claude_loop import bridge_system_prompt
+    prompt = bridge_system_prompt()
+    assert "不是 git 仓库时先 git init 自行建库" in prompt
+    assert "git init 无需审批" in prompt
+
+
 def test_decision_branch_resolves_pending_future(tmp_path):
     """T36-C5 live 审批验证回归（2026-12-04）：stream() 决议分支按
     decision_id 取出挂起 Future 并 set_result(bool)——决议链路云端配对段。

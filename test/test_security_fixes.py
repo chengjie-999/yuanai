@@ -141,6 +141,17 @@ def test_guard_ready_and_allowed_tools():
     # 默认不含裸 Bash：token 列表里不允许单独出现 "Bash"
     assert "Bash" not in tools.split(",")
     assert "Bash(git status:*)" in tools
+    # T37 C2（2026-12-04）：git init 入白名单显式化（自建库约定配套）
+    assert "Bash(git init:*)" in tools
+
+
+def test_classify_git_init_is_allow():
+    """T37 C2（2026-12-04）：git init 允许（本地建库无外联），git commit 走审批"""
+    from agent.bridge_policy import classify
+    assert classify("Bash", {"command": "git init"}) == "allow"
+    assert classify("Bash", {"command": "git init myrepo"}) == "allow"
+    assert classify("Bash", {"command": "git commit -m \"v1\""}) == "review"
+    assert classify("Bash", {"command": "git push"}) == "deny"
 
 
 def test_guard_ready_missing_settings(tmp_path, monkeypatch):

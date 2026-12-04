@@ -37,10 +37,11 @@
 - 测试：test_ws_client_cwd 6 项 + test_agent_cwd_api 11 项（401/403/离线人话/缓存/超时/拒绝不写缓存）+ cc_workspace 系统目录用例 + bridge 7 处断言随 cwd 事件更新；全量 1386 绿 + E2E 15 绿 + build 绿
 - 实施中发现并修复真 bug：C1 编辑时误把 T36 的 `query_agent_commands` 函数整体替换成 `_cwd_ws_call`（全量回归抓出）——已还原，commands 测试复绿
 
-### C2 git 自建库约定
+### C2 git 自建库约定 ✅ 已落地（2026-12-04）
 
-- 桥接系统提示（`bridge_system_prompt`）加约定：「写代码/改文件前检查目录是否为 git 仓库；不是则先 `git init` 自行建库（git init 无需审批），再正常提交（git commit 需云端审批）」
-- bridge_policy 补 `git init` 到 `_DEFAULT_BASH_ALLOW` 白名单（显式化，防未来收紧误伤）；回归测试：classify("git init") == allow + 提示词含约定断言
+- 桥接系统提示（`bridge_system_prompt`）加约定：「写代码/改文件前检查目录是否为 git 仓库；不是则先 `git init` 自行建库（git init 无需审批），再正常提交（git commit 需云端审批）」——BRIDGE_SYSTEM_PROMPT 静态段追加【git 自建库约定】条
+- bridge_policy 补 `Bash(git init:*)` 到 `_DEFAULT_BASH_ALLOW` 白名单（显式化，防未来收紧误伤）
+- 回归测试：classify("git init" / "git init myrepo") == allow + git commit 仍 review + git push 仍 deny（test_security_fixes 新增）；提示词含约定断言（test_claude_bridge_interaction 新增）；全量 1388 绿
 
 ### C3 小元简洁 + 项目全局认知（身份卡 + 项目说明书注入）
 

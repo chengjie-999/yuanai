@@ -60,6 +60,11 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 
 ## 最近改动
 
+- **T37-C2 git 自建库约定（2026-12-04，本 commit）**：BRIDGE_SYSTEM_PROMPT 静态段
+  追加【git 自建库约定】（写代码前检查是否 git 仓库，不是则 git init 自建——
+  无需审批，commit 仍需云端审批）；bridge_policy `_DEFAULT_BASH_ALLOW` 补
+  `Bash(git init:*)` 显式化（防未来收紧误伤）。回归：classify git init=allow /
+  commit=review / push=deny + 提示词含约定断言；全量 1388 绿。
 - **T37-C1 CC 窗口工作目录显示+调整（2026-12-04，本 commit）**：cwd 全链路
   ——bridge stream 开头恒 yield cwd_event（cwd+is_git+branch，rev-parse 取分支
   5s 容错）→ 云端 _bridge_sse 直通 SSE（不在拦截名单天然直通）→ 前端 'cwd'
@@ -583,7 +588,7 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 - **T39 本地 Agent 能力对普通用户不开放（2026-12-04 登记，📅 18:00 与 T37 同批开工）**：普通
   用户界面收敛为纯云端对话（侧栏本地清单/下载引导/CC 环境面板隐藏 + 端点角色守卫），
   管理员零变化
-- **GitHub 已补推成功（3ea8df8，2026-12-04）**：32fd3ea（T38）+ 3ea8df8（T39）一次带上，`c5fdd01..3ea8df8` 已上 GitHub
+- **GitHub 待补推：70ada35（T37-C1）一次失败即跳过（SSL reset errno 10054），登记挂账不重试**（下次收尾随新 commit 一并试推）；83a754a 之前已全部上 GitHub
 - Gitee 待用户自推（origin 远程）
 - P1-7 Agent View 面板交互（attach 过滤/peek/任务清单）需 Agent 在线才可
   进入执行窗口——本地测试账号无 Agent 绑定，待用户真机自测（CC 窗口 +

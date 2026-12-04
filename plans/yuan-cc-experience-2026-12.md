@@ -29,11 +29,13 @@
 
 ## 实施（7 commit）
 
-### C1 CC 窗口工作目录显示 + 调整（web/手机）
+### C1 CC 窗口工作目录显示 + 调整（web/手机）✅ 已落地（2026-12-04）
 
-- **cwd 状态事件**：bridge 在 hello/会话开始（及每次变更）经 WS 上报 `cwd_event`（当前 PROJECT_ROOT + 是否为 git 仓库 + 分支）；云端 SSE 转发（对齐 todo/question 事件通路）
-- **调整通道**：新 WS 消息 `set_cwd`（云端 → bridge）：校验目录存在 → 写 `cc_config.json` → bridge 动态重载 PROJECT_ROOT（模块级改为每次请求前 resolve，或子进程重启策略——**实现时选动态重载**：改 resolve_project_dir 调用点，会话文件/审计日志路径随动）；前端 CC 窗口顶部 cwd 条（路径显示 + 修改按钮 → 输入框，web/手机同渲染）
-- 安全：目录白名单校验（仅允许用户家目录/常见盘符，拒绝系统目录）；变更后下一条消息起生效，窗口内提示
+- **cwd 状态事件**：bridge 每轮 stream 开头 yield `cwd_event`（cwd + is_git + branch，git rev-parse 取分支 5s 超时容错降级空串）——比「hello/会话开始」更鲜（每轮都报当前目录，切换后下一条消息即新目录）；云端 `_bridge_sse` 直通 SSE（'cwd' 不在 _exec_event_route 拦截名单，data 无 name 键天然直通主对话）；前端 SSE 'cwd' 分支更新 cwd 条
+- **调整通道**：新 WS 消息 `set_cwd`（云端 → bridge）→ `set_project_dir`（validate_target 校验）→ 写 `cc_config.json` 持久化 → cwd_response 回传新快照；云端 REST `GET/POST /agent/cwd`（pending 队列机制与 list_commands 同构，60s 云端缓存 + 30s 前端缓存，`_require_bound_agent` 401/403 守卫）；前端桌面=Cursor 式细条（路径 ellipsis + git 分支徽章 + 切换按钮 → 行内编辑 Enter/Esc）；手机=身份卡行内图标 + 悬浮提示 + Modal 弹层（业界惯例：移动端不常驻路径条）
+- 安全：validate_target 拒绝系统目录（「盘符根下首段」判定——首段 in windows/program files/program files (x86)/programdata；第一版 startswith 有盘符前缀 bug，测试驱动修复）+ 盘符根/用户主目录/不存在沿用既有拒绝；变更后下一条消息起生效
+- 测试：test_ws_client_cwd 6 项 + test_agent_cwd_api 11 项（401/403/离线人话/缓存/超时/拒绝不写缓存）+ cc_workspace 系统目录用例 + bridge 7 处断言随 cwd 事件更新；全量 1386 绿 + E2E 15 绿 + build 绿
+- 实施中发现并修复真 bug：C1 编辑时误把 T36 的 `query_agent_commands` 函数整体替换成 `_cwd_ws_call`（全量回归抓出）——已还原，commands 测试复绿
 
 ### C2 git 自建库约定
 

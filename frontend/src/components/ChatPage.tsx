@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
-import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, API_BASE, getToken, authHeaders, shareSession, shareMessage, shareCodeBlock, fetchUserPrefs, putUserPrefs, agentCalls as fetchAgentCalls, fetchFollowups } from '../api'
+import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, API_BASE, getToken, authHeaders, shareSession, shareMessage, shareCodeBlock, fetchUserPrefs, putUserPrefs, agentCalls as fetchAgentCalls, fetchFollowups, fetchAgentCwd, setAgentCwd, type AgentCwdInfo } from '../api'
 import type { ChatMessage } from '../types'
 import { senderFromTool, AGENT_CONFIG, SCRIPT_LABELS } from '../config/agents'
 import { encodeMsg, newMsgId, buildHistoryWithToolContext, copyText } from './chat/helpers'
@@ -16,7 +16,7 @@ import { useAutoRead, setAutoReadValue, wasAutoReadTouched } from '../hooks/useA
 import { useStreamingRead } from '../hooks/useStreamingRead'
 import { useAnswerTone, playAnswerTone } from '../hooks/useAnswerTone'
 import { useTheme } from '../contexts/ThemeContext'
-import { ChevronLeftIcon, ChevronRightIcon, ArrowLeftIcon, LinkIcon, SparklesIcon, ClipboardIcon, BookIcon } from './icons'
+import { ChevronLeftIcon, ChevronRightIcon, ArrowLeftIcon, LinkIcon, SparklesIcon, ClipboardIcon, BookIcon, FolderIcon, EditIcon, CheckIcon, XIcon, LoaderIcon } from './icons'
 
 // 子页面懒加载（对话内浮窗/浮层宿主，统一入口形态 2026-10-17）
 const PlanPageLazy = lazy(() => import('../pages/PlanPage'))
@@ -298,6 +298,31 @@ export default function ChatPage({ user }: { user?: any }) {
   // 「后台执行中」指示条按智能体分组展示
   const ccBusy = claudeOnline && ccActivity?.age_s != null && ccActivity.age_s < 60
     && /工具调用|思考中|等待审批/.test(ccActivity?.latest?.message || '')
+  // T37 C1（2026-12-04）：CC 工作目录（cwd 条）——进入 CC 窗口拉取（30s 前端
+  // 缓存），SSE cwd 事件每轮会话刷新；切换编辑态（桌面行内 / 手机弹层共用）
+  const [ccCwd, setCcCwd] = useState<AgentCwdInfo | null>(null)
+  const [cwdEditing, setCwdEditing] = useState(false)
+  const [cwdInput, setCwdInput] = useState('')
+  const [cwdBusy, setCwdBusy] = useState(false)
+  useEffect(() => {
+    if (agentKind !== 'claude') return
+    let alive = true
+    fetchAgentCwd().then((info) => { if (alive) setCcCwd(info) })
+    return () => { alive = false }
+  }, [agentKind])
+  const handleCwdSet = async () => {
+    const path = cwdInput.trim()
+    if (!path) return
+    setCwdBusy(true)
+    try {
+      const info = await setAgentCwd(path)
+      setCcCwd(info)
+      if (info.ok) setCwdEditing(false)
+      else setCwdInput(info.detail || '切换失败')
+    } finally {
+      setCwdBusy(false)
+    }
+  }
   useEffect(() => {
     const poll = async () => {
       try {
@@ -1318,6 +1343,13 @@ ${full}
         })()
         messagesRef.current = nextQ
         setMessages(nextQ)
+      } else if (event.type === 'cwd') {
+        // T37 C1（2026-12-04）：bridge 每轮会话开头上报当前工作目录——
+        // cwd 条实时刷新（切换目录后下一条消息即带新值）
+        const d = event.data
+        if (d && typeof d.cwd === 'string') {
+          setCcCwd({ ok: true, cwd: d.cwd, is_git: !!d.is_git, branch: d.branch || '', detail: '' })
+        }
       } else if (event.type === 'truncated') {
         // U4 继续生成（2026-10-25）：回答撞 max_tokens 被截断——标记气泡显示「继续生成」
         setMessages((prev) => {
@@ -2189,6 +2221,22 @@ ${full}
                   ? `最近活动 · ${ccActivity.latest.time}`
                   : '独立上下文 · 执行过程不占用主对话'}
               </span>
+              {/* T37 C1（2026-12-04）：手机端工作目录入口（桌面端细条在身份卡下方；
+                  手机窄屏不常驻路径条——折叠为窗口头图标+悬浮提示，点击弹层切换） */}
+              {agentKind === 'claude' && isMobile && (
+                <button onClick={() => { setCwdInput(ccCwd?.ok ? ccCwd.cwd : ''); setCwdEditing(true) }}
+                  className="yuan-tip" data-tip={`工作目录：${ccCwd?.ok ? ccCwd.cwd : (ccCwd?.detail || '未知')}`}
+                  aria-label="工作目录"
+                  style={{
+                    flexShrink: 0, cursor: 'pointer', fontSize: 11.5,
+                    display: 'inline-flex', alignItems: 'center', gap: 4,
+                    padding: '2px 9px', borderRadius: 999, lineHeight: 1.6,
+                    border: '1px solid var(--border)', color: 'var(--text-secondary)',
+                    background: 'var(--bg-input)', whiteSpace: 'nowrap',
+                  }}>
+                  <FolderIcon size={11} />
+                </button>
+              )}
               {/* T30 P1-9（2026-12-01）：工作记忆入口——网页记忆页锚定本 agent 分组（P1-7 挂账补挂） */}
               <a href={`/chat/memory?agent=${agentKind}`} className="yuan-tip" data-tip="工作记忆——本智能体的主题笔记（可编辑）"
                 aria-label="工作记忆"
@@ -2216,6 +2264,76 @@ ${full}
                 <ClipboardIcon size={11} /> 任务 {agentCalls.length}
               </button>
             </div>
+            {/* T37 C1（2026-12-04）：CC 工作目录条（Cursor 式细条：路径+分支徽章+
+                切换入口，行内编辑；手机端不显示此条——入口折叠在身份卡行图标） */}
+            {agentKind === 'claude' && !isMobile && (
+              <div style={{
+                margin: '6px 16px 0', padding: '4px 10px', borderRadius: 8,
+                background: 'var(--bg-primary)', border: '1px solid var(--border)',
+                display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5,
+                color: 'var(--text-secondary)', flexShrink: 0, minHeight: 24,
+              }}>
+                <FolderIcon size={12} style={{ flexShrink: 0, color: AGENT_CONFIG.claude.color }} />
+                {cwdEditing ? (
+                  <>
+                    <input value={cwdInput}
+                      onChange={(e) => setCwdInput(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') handleCwdSet(); if (e.key === 'Escape') setCwdEditing(false) }}
+                      placeholder="输入工作目录绝对路径"
+                      autoFocus
+                      style={{
+                        flex: 1, minWidth: 0, background: 'var(--bg-input)',
+                        border: '1px solid var(--border)', borderRadius: 6,
+                        padding: '3px 8px', fontSize: 11.5, color: 'var(--text-primary)',
+                        outline: 'none',
+                      }} />
+                    <button onClick={handleCwdSet} disabled={cwdBusy} className="yuan-tip"
+                      data-tip="确认切换（下一条消息起生效）" aria-label="确认切换目录"
+                      style={{ flexShrink: 0, cursor: 'pointer', background: 'none', border: 'none', color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', padding: 2 }}>
+                      {cwdBusy ? <LoaderIcon size={12} /> : <CheckIcon size={13} />}
+                    </button>
+                    <button onClick={() => setCwdEditing(false)} className="yuan-tip" data-tip="取消"
+                      aria-label="取消"
+                      style={{ flexShrink: 0, cursor: 'pointer', background: 'none', border: 'none', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', padding: 2 }}>
+                      <XIcon size={13} />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span className="yuan-tip" data-tip={ccCwd?.ok ? ccCwd.cwd : (ccCwd?.detail || '未知目录')}
+                      style={{
+                        flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap', fontFamily: 'ui-monospace, Consolas, monospace',
+                        color: ccCwd?.ok ? 'var(--text-primary)' : 'var(--text-muted)',
+                      }}>
+                      {ccCwd?.ok ? ccCwd.cwd : (ccCwd?.detail || '未知目录')}
+                    </span>
+                    {ccCwd?.ok && ccCwd.is_git && (
+                      <span className="yuan-tip" data-tip="当前 git 分支"
+                        style={{
+                          flexShrink: 0, fontSize: 10.5, color: 'var(--text-muted)',
+                          background: 'var(--bg-input)', borderRadius: 999, padding: '0 8px',
+                          border: '1px solid var(--border)', whiteSpace: 'nowrap',
+                        }}>
+                        {ccCwd.branch || 'git'}
+                      </span>
+                    )}
+                    <button onClick={() => { setCwdInput(ccCwd?.ok ? ccCwd.cwd : ''); setCwdEditing(true) }}
+                      className="yuan-tip" data-tip="切换工作目录（下一条消息起生效）"
+                      aria-label="切换工作目录"
+                      style={{
+                        flexShrink: 0, cursor: 'pointer', fontSize: 11,
+                        display: 'inline-flex', alignItems: 'center', gap: 4,
+                        padding: '2px 8px', borderRadius: 999, lineHeight: 1.6,
+                        border: '1px solid var(--border)', color: 'var(--text-secondary)',
+                        background: 'var(--bg-input)', whiteSpace: 'nowrap',
+                      }}>
+                      <EditIcon size={10} /> 切换
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
             {/* attach 通话过滤横幅：正在查看某次通话——返回完整时间线 */}
             {filterTaskId && (
               <div style={{
@@ -2288,6 +2406,43 @@ ${full}
                 ))
               )}
             </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* T37 C1（2026-12-04）：手机端切换工作目录弹层（身份卡行目录图标触发；
+          桌面端为 cwd 条行内编辑，不弹此窗） */}
+      {cwdEditing && isMobile && (
+        <Modal open title="切换工作目录" onClose={() => setCwdEditing(false)}>
+          <div style={{ minWidth: 280, maxWidth: '76vw' }}>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>当前目录</div>
+            <div style={{
+              fontSize: 12, color: 'var(--text-secondary)', fontFamily: 'ui-monospace, Consolas, monospace',
+              background: 'var(--bg-input)', borderRadius: 6, padding: '6px 10px',
+              marginBottom: 12, wordBreak: 'break-all',
+            }}>
+              {ccCwd?.ok ? ccCwd.cwd : (ccCwd?.detail || '未知目录')}
+            </div>
+            <input value={cwdInput}
+              onChange={(e) => setCwdInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') handleCwdSet() }}
+              placeholder="输入新目录绝对路径"
+              style={{
+                width: '100%', boxSizing: 'border-box', background: 'var(--bg-input)',
+                border: '1px solid var(--border)', borderRadius: 6, padding: '8px 10px',
+                fontSize: 13, color: 'var(--text-primary)', outline: 'none', marginBottom: 6,
+              }} />
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 12 }}>
+              切换后下一条消息起生效；系统目录/主目录/盘符根不可用
+            </div>
+            <button onClick={handleCwdSet} disabled={cwdBusy}
+              style={{
+                width: '100%', background: 'var(--accent)', color: '#fff', border: 'none',
+                borderRadius: 6, padding: '9px 0', cursor: 'pointer', fontSize: 13.5,
+                fontWeight: 600, opacity: cwdBusy ? 0.6 : 1,
+              }}>
+              {cwdBusy ? '切换中…' : '确认切换'}
+            </button>
           </div>
         </Modal>
       )}

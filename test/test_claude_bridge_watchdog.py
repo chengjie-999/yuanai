@@ -48,8 +48,9 @@ def test_lock_busy_message_has_elapsed(monkeypatch):
         await lock.acquire()
         h._lock_since[key] = time.monotonic() - 45
         out = await _collect(h.stream(_req()))
-        assert len(out) == 1 and out[0].type == "error"
-        m = re.search(r"(\d+)s", out[0].data)
+        # T37 C1：stream 开头恒先报 cwd 事件，业务事件随后
+        assert len(out) == 2 and out[0].type == "cwd" and out[1].type == "error"
+        m = re.search(r"(\d+)s", out[1].data)
         assert m and 40 <= int(m.group(1)) <= 49  # 提示带已运行时长
         assert key in h._locks  # 未超时：不复位锁
         lock.release()
@@ -79,8 +80,9 @@ def test_lock_watchdog_kills_and_resets(monkeypatch):
 
         out = await _collect(h.stream(_req(rid="r2")))
         await asyncio.sleep(0)             # 等取消送达
-        assert len(out) == 1 and out[0].type == "error"
-        assert "已终止" in out[0].data  # 人话报错
+        # T37 C1：先 cwd 后 error（业务事件断言取 events[1]）
+        assert len(out) == 2 and out[0].type == "cwd" and out[1].type == "error"
+        assert "已终止" in out[1].data  # 人话报错
         assert state["killed"] is True     # 子进程被强杀
         assert task.cancelled()            # 活动任务被取消
         assert key not in h._locks         # 锁已复位（下个请求新建锁）
@@ -152,7 +154,8 @@ def test_stale_holder_cleanup_identity_guard(monkeypatch):
         # B 触发看门狗：杀 A（取消任务）+ 复位锁
         monkeypatch.setattr(cb, "LOCK_TIMEOUT", -1)
         out_b = await _collect(h.stream(_req(rid="rb")))
-        assert out_b and "已终止" in out_b[0].data
+        # T37 C1：先 cwd 后 error——业务断言取末事件
+        assert out_b and "已终止" in out_b[-1].data
 
         # C 抢先登记新簿记（A 的取消收尾尚未送达）
         monkeypatch.setattr(cb, "LOCK_TIMEOUT", 600)

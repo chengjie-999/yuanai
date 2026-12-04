@@ -133,6 +133,14 @@ def validate_target(path: str) -> str:
         raise ValueError(f"不能把盘符根目录当作工作仓库: {p}")
     if os.path.normcase(p) == os.path.normcase(_norm(os.path.expanduser("~"))):
         raise ValueError(f"不能把用户主目录当作工作仓库: {p}")
+    # T37 C1（2026-12-04）：拒绝系统目录（Windows 系统盘/公共程序目录）——
+    # 远程可触达的切换通道（web/手机 cwd 条）必须在本机侧拦一道，不依赖云端。
+    # 判定口径=「盘符根下首段」是系统段（含其任意子目录）——用户目录下的
+    # 同名文件夹（如 C:\Users\xx\windows 项目）不受影响
+    _drive, _tail = os.path.splitdrive(os.path.normcase(p))
+    _first = _tail.lstrip("\\/").split("\\", 1)[0] if _tail.strip("\\/") else ""
+    if _first in ("windows", "program files", "program files (x86)", "programdata"):
+        raise ValueError(f"不能把系统目录当作工作仓库: {p}")
     return p
 
 

@@ -37,6 +37,9 @@ HEARTBEAT_INTERVAL = 30
 # 60s 缓存避免每次键入都问本机
 _commands_cache: Dict[str, tuple] = {}
 
+# T37 C1（2026-12-04）工作目录缓存：agent_id → (epoch, snapshot)——CC 窗口
+# cwd 条数据源（经 WS get_cwd 查询；set_cwd 成功后失效重建）
+_cwd_cache: Dict[str, tuple] = {}
 
 async def query_agent_commands(agent_id: str, timeout: float = 5.0) -> list:
     """问本机 Agent 要斜杠命令清单（离线/超时返回 []，前端兜底显示内置命令）"""
@@ -60,6 +63,54 @@ async def query_agent_commands(agent_id: str, timeout: float = 5.0) -> list:
         return commands
     finally:
         cleanup_pending(rid)
+
+
+_CWD_OFFLINE = {"ok": False, "cwd": "", "is_git": False, "branch": "", "detail": "本机 Agent 离线"}
+
+
+async def _cwd_ws_call(agent_id: str, msg: dict, timeout: float = 5.0) -> dict:
+    """工作目录 WS 查询/切换公共通道（get_cwd / set_cwd 共用 pending 队列机制；
+    离线/超时/异常一律返回 ok=False + 人话 detail，前端降级「未知目录」）"""
+    ws = _get_connected(agent_id)
+    if not ws:
+        return dict(_CWD_OFFLINE)
+    rid = f"cwd-{secrets.token_hex(8)}"
+    q = get_pending_queue(rid)
+    _pending_owner[rid] = agent_id
+    try:
+        await ws.send_json(dict(msg, request_id=rid))
+        try:
+            event = await asyncio.wait_for(q.get(), timeout=timeout)
+        except asyncio.TimeoutError:
+            return {"ok": False, "cwd": "", "is_git": False, "branch": "",
+                    "detail": "本机 Agent 响应超时"}
+        data = (event.get("data") or {}) if isinstance(event, dict) else {}
+        if not isinstance(data, dict) or not data.get("cwd"):
+            return {"ok": bool(data.get("ok")), "cwd": "", "is_git": False,
+                    "branch": "", "detail": data.get("detail") or "本机返回异常"}
+        return data
+    finally:
+        cleanup_pending(rid)
+
+
+async def query_agent_cwd(agent_id: str, timeout: float = 5.0) -> dict:
+    """问本机 Agent 当前工作目录（60s 缓存；离线返回 ok=False 供前端降级）"""
+    cached = _cwd_cache.get(agent_id)
+    if cached and time.time() - cached[0] < 60:
+        return cached[1]
+    snap = await _cwd_ws_call(agent_id, {"type": "get_cwd"}, timeout)
+    _cwd_cache[agent_id] = (time.time(), snap)
+    return snap
+
+
+async def set_agent_cwd(agent_id: str, path: str, timeout: float = 8.0) -> dict:
+    """让本机 Agent 切换工作目录（本机侧 validate_target 校验 + 写 cc_config；
+    成功后清缓存——下一条消息起生效）"""
+    snap = await _cwd_ws_call(agent_id, {"type": "set_cwd", "path": str(path or "")},
+                              timeout)
+    if snap.get("ok"):
+        _cwd_cache[agent_id] = (time.time(), snap)
+    return snap
 
 
 def _get_agent_status(request: Request, include_activities: bool = False) -> list[dict]:
@@ -179,6 +230,43 @@ async def agent_commands(request: Request):
         return {"commands": []}
     commands = await query_agent_commands(str(agent_id))
     return {"commands": commands}
+
+
+def _require_bound_agent(request: Request) -> str:
+    """T37 C1（2026-12-04）：登录 + 设备绑定校验（/agent/cwd 共用）——
+    返回绑定 agent_id；无绑定/未登录抛 401/403（普通用户无设备=看不到本地能力，
+    呼应 T39 端点角色守卫）"""
+    from api.v1.auth.utils import verify_token
+    from api.v1.middleware import _extract_token
+
+    token = _extract_token(request)
+    payload = verify_token(token) if token else None
+    if not payload:
+        raise HTTPException(status_code=401, detail="未登录")
+    agent_id = _get_bound_agent_id(int(payload["user_id"]))
+    if not agent_id:
+        raise HTTPException(status_code=403, detail="当前账号未绑定本地智能体")
+    return str(agent_id)
+
+
+@router.get("/cwd")
+async def agent_cwd_get(request: Request):
+    """T37 C1（2026-12-04）：CC 工作目录查询（前端 cwd 条进入窗口时拉取；
+    离线/超时返回 ok=False + 人话 detail，前端显示「未知目录」）"""
+    agent_id = _require_bound_agent(request)
+    return await query_agent_cwd(agent_id)
+
+
+class SetCwdRequest(BaseModel):
+    path: str
+
+
+@router.post("/cwd")
+async def agent_cwd_set(request: Request, req: SetCwdRequest):
+    """T37 C1：CC 工作目录切换（本机 validate_target 校验系统目录/盘符根/
+    主目录；成功后下一条消息起生效）。前端拿到 ok=False 显示 detail 人话。"""
+    agent_id = _require_bound_agent(request)
+    return await set_agent_cwd(agent_id, req.path)
 
 
 class AgentRegisterRequest(BaseModel):

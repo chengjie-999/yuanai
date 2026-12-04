@@ -1190,3 +1190,43 @@ export async function fetchSlashCommands(): Promise<SlashCommandEntry[]> {
   _slashCommandsCache = { ts: Date.now(), data: result }
   return result
 }
+
+// ---- T37 C1（2026-12-04）CC 工作目录（cwd 条）----
+// 云端经 WS 问本机 bridge（后端 60s 缓存）；离线/超时 ok=false + detail 人话。
+// 查询有 30s 前端缓存；设置成功强制刷新（下一条消息起生效）
+export interface AgentCwdInfo { ok: boolean; cwd: string; is_git: boolean; branch: string; detail: string }
+let _cwdCache: { ts: number; data: AgentCwdInfo } | null = null
+export async function fetchAgentCwd(force = false): Promise<AgentCwdInfo> {
+  if (!force && _cwdCache && Date.now() - _cwdCache.ts < 30000) {
+    return _cwdCache.data
+  }
+  let result: AgentCwdInfo = { ok: false, cwd: '', is_git: false, branch: '', detail: '未知目录' }
+  try {
+    const res = await fetch(`${API_BASE}/agent/cwd`, { headers: authHeaders() })
+    if (res.ok) {
+      const data = await safeJson(res)
+      if (data && typeof data === 'object') result = { ok: !!data.ok, cwd: data.cwd || '', is_git: !!data.is_git, branch: data.branch || '', detail: data.detail || '' }
+    } else if (res.status === 403) {
+      result = { ok: false, cwd: '', is_git: false, branch: '', detail: '当前账号未绑定本地智能体' }
+    }
+  } catch { /* 离线/超时 → 兜底 */ }
+  _cwdCache = { ts: Date.now(), data: result }
+  return result
+}
+
+export async function setAgentCwd(path: string): Promise<AgentCwdInfo> {
+  let result: AgentCwdInfo = { ok: false, cwd: '', is_git: false, branch: '', detail: '切换失败，请重试' }
+  try {
+    const res = await fetch(`${API_BASE}/agent/cwd`, {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path }),
+    })
+    const data = await safeJson(res)
+    if (data && typeof data === 'object') {
+      result = { ok: !!data.ok, cwd: data.cwd || '', is_git: !!data.is_git, branch: data.branch || '', detail: data.detail || (data.ok ? '' : '切换失败') }
+    }
+  } catch { /* 离线/超时 → 兜底 */ }
+  if (result.ok) _cwdCache = { ts: Date.now(), data: result }
+  return result
+}

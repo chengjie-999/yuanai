@@ -82,6 +82,16 @@ class AgentWSClient:
         ——本机 .claude/commands 只有本机知道，云端经 list_commands 查询）"""
         self._on_list_commands = handler
 
+    def on_cwd_query(self, handler: Callable[[], dict]):
+        """注册工作目录查询回调（T37 C1 2026-12-04：CC 窗口 cwd 条数据源——
+        返回 {"cwd","is_git","branch"}；云端经 get_cwd 查询）"""
+        self._on_cwd_query = handler
+
+    def on_cwd_set(self, handler: Callable[[str], dict]):
+        """注册工作目录切换回调（T37 C1：云端 set_cwd → 本机写 cc_config；
+        返回 {"ok","cwd","detail"}；handler 抛 ValueError → 回 ok=False）"""
+        self._on_cwd_set = handler
+
     def on_auth_rejected(self, handler: Callable[[str], None]):
         """注册凭据被拒回调（T3 注销兜底：账号注销/设备解绑/冻结 → 握手 401/403）
         ——云端凭据永久失效，盲重连无意义：通知托盘引导重新注册并停止连接循环"""
@@ -186,6 +196,9 @@ class AgentWSClient:
                     elif msg_type == "list_commands":
                         # T36（2026-12-04）：斜杠命令清单查询
                         await self._handle_list_commands(msg)
+                    elif msg_type in ("get_cwd", "set_cwd"):
+                        # T37 C1（2026-12-04）：CC 工作目录查询/切换——回 cwd_response
+                        await self._handle_cwd(msg)
                     else:
                         logger.debug("未知消息类型: %s", msg_type)
 
@@ -232,6 +245,49 @@ class AgentWSClient:
                     "type": "command_list",
                     "request_id": rid,
                     "data": {"commands": commands or []},
+                }, ensure_ascii=False))
+            except Exception:
+                pass
+
+    async def _handle_cwd(self, msg: dict):
+        """T37 C1（2026-12-04）：工作目录查询/切换——回 cwd_response 事件
+        （request_id 关联，云端 pending 队列收）。回调未注册/异常 → ok=False
+        + detail 人话（云端降级「本机未启用」），绝不拖垮消息循环。"""
+        rid = msg.get("request_id", "")
+        msg_type = msg.get("type", "")
+        result = {"ok": False, "cwd": "", "is_git": False, "branch": "", "detail": "本机未启用工作目录能力"}
+        try:
+            if msg_type == "get_cwd":
+                handler = getattr(self, "_on_cwd_query", None)
+                if handler:
+                    snap = handler() or {}
+                    result = {"ok": True, "detail": "",
+                              "cwd": snap.get("cwd", ""),
+                              "is_git": bool(snap.get("is_git")),
+                              "branch": str(snap.get("branch", ""))}
+            else:  # set_cwd
+                handler = getattr(self, "_on_cwd_set", None)
+                if handler:
+                    path = str(msg.get("path", ""))
+                    try:
+                        snap = handler(path) or {}
+                        result = {"ok": True, "detail": "",
+                                  "cwd": snap.get("cwd", ""),
+                                  "is_git": bool(snap.get("is_git")),
+                                  "branch": str(snap.get("branch", ""))}
+                    except ValueError as e:
+                        result = {"ok": False, "cwd": "", "is_git": False,
+                                  "branch": "", "detail": str(e)}
+        except Exception as e:
+            logger.warning("cwd 回调异常: %s", e)
+            result = {"ok": False, "cwd": "", "is_git": False,
+                      "branch": "", "detail": f"处理失败：{type(e).__name__}"}
+        if self._ws:
+            try:
+                await self._ws.send(json.dumps({
+                    "type": "cwd_response",
+                    "request_id": rid,
+                    "data": result,
                 }, ensure_ascii=False))
             except Exception:
                 pass

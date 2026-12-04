@@ -48,9 +48,10 @@ def _stub_run_query(monkeypatch, captured):
 def test_stream_unknown_command_returns_human_error(tmp_path):
     h = _make_handler(tmp_path)
     events = asyncio.run(_collect(h.stream(_req("/nope"))))
-    assert len(events) == 1
-    assert events[0].type == "error"
-    assert "未知命令 /nope" in events[0].data and "/help" in events[0].data
+    # T37 C1：stream 开头恒先报 cwd 事件，业务事件随后
+    assert len(events) == 2 and events[0].type == "cwd"
+    assert events[1].type == "error"
+    assert "未知命令 /nope" in events[1].data and "/help" in events[1].data
 
 
 def test_stream_clear_resets_session_mapping(tmp_path):
@@ -58,17 +59,17 @@ def test_stream_clear_resets_session_mapping(tmp_path):
     h._sessions.put("s1", "claude-uuid-1")  # 预置旧映射
 
     events = asyncio.run(_collect(h.stream(_req("/clear"))))
-    assert len(events) == 1
-    assert events[0].type == "done"
-    assert "新会话" in events[0].data["display_content"]
+    assert len(events) == 2 and events[0].type == "cwd"
+    assert events[1].type == "done"
+    assert "新会话" in events[1].data["display_content"]
     assert h._sessions.get("s1") is None  # 映射已清
 
 
 def test_stream_clear_with_args_is_error(tmp_path):
     h = _make_handler(tmp_path)
     events = asyncio.run(_collect(h.stream(_req("/clear all"))))
-    assert len(events) == 1
-    assert events[0].type == "error" and "不带参数" in events[0].data
+    assert len(events) == 2 and events[0].type == "cwd"
+    assert events[1].type == "error" and "不带参数" in events[1].data
 
 
 def test_stream_expands_project_command(tmp_path, monkeypatch):
@@ -125,7 +126,9 @@ def test_decision_branch_resolves_pending_future(tmp_path):
                           messages=[], decision={"decision_id": "didabcdef12",
                                                  "approve": True})
         out = await _collect(h.stream(req))
-        assert out[0].type == "done"
+        # T37 C1：决议分支同样先报 cwd（前端每轮都有新鲜目录）
+        assert len(out) == 2 and out[0].type == "cwd"
+        assert out[1].type == "done"
         assert fut.result() is True  # 决议 bool 已写入等待方
 
     asyncio.run(scenario())

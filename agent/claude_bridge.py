@@ -39,7 +39,7 @@ from yuanai_core.core.schemas import (
     ChatRequest, AgentEvent,
     token as ev_token, reasoning as ev_reasoning, tool_start as ev_tool_start,
     tool_end as ev_tool_end, done as ev_done, error_event, progress, sender_event,
-    approval_event, todo_event, question_event,
+    approval_event, todo_event, question_event, cwd_event,
 )
 # T36 C2（2026-12-04）：斜杠命令展开 / TodoWrite 清单映射 / 【提问】标记提取
 # ——纯逻辑在 agent/bridge_interaction.py（dsh 桥接复用），此处只做事件发射接线
@@ -65,6 +65,25 @@ from agent.cc_workspace import resolve_project_dir
 def _project_root() -> str:
     """每次 spawn 重新解析：运行期切换工作目录后，下一轮即生效（不必重启）"""
     return resolve_project_dir()
+
+
+def _cwd_snapshot() -> dict:
+    """T37 C1（2026-12-04）：当前工作目录快照（cwd + 是否 git 仓库 + 分支）。
+    git 探测容错：无 .git / git 不可用一律按非仓库处理，绝不拖垮对话流。"""
+    cwd = _project_root()
+    is_git = os.path.isdir(os.path.join(cwd, ".git"))
+    branch = ""
+    if is_git:
+        try:
+            out = subprocess.run(
+                ["git", "-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"],
+                capture_output=True, timeout=5, creationflags=_NO_WINDOW,
+            )
+            if out.returncode == 0:
+                branch = out.stdout.decode("utf-8", errors="replace").strip()
+        except Exception:
+            branch = ""
+    return {"cwd": cwd, "is_git": is_git, "branch": branch}
 
 
 PROJECT_ROOT = resolve_project_dir()
@@ -195,6 +214,12 @@ class ClaudeBridgeHandler:
 
     async def stream(self, req: ChatRequest) -> "asyncio.AsyncGenerator[AgentEvent, None]":
         rid = req.request_id
+
+        # T37 C1（2026-12-04）：每轮会话开始上报当前工作目录（cwd 条数据源；
+        # 切换目录后下一条消息即带新值——前端无需额外刷新通道）
+        snap = _cwd_snapshot()
+        yield cwd_event(snap["cwd"], rid, is_git=snap["is_git"],
+                        branch=snap["branch"], sender="claude")
 
         # 审批决议：只对 SDK 模式有意义（CLI 模式无审批流）
         if req.decision:
@@ -711,6 +736,16 @@ async def main():
     client.on_chat_request(handler.stream)
     # P0 停止联动：云端「停止生成」→ 杀本机挂起委派（与统筹 B1-11 同通道）
     client.on_stop_request(handler.stop)
+    # T37 C1（2026-12-04）：CC 工作目录查询/切换（web/手机 cwd 条）
+    # ——set 走 set_project_dir（validate_target 校验：系统目录/盘符根/主目录
+    # 拒绝），写 cc_config 后下一轮 spawn 生效；get 直接快照
+    def _on_set_cwd(path: str) -> dict:
+        from agent.cc_workspace import set_project_dir
+        set_project_dir(path)  # 不合法抛 ValueError（ws_client 转 ok=False）
+        return _cwd_snapshot()
+
+    client.on_cwd_query(_cwd_snapshot)
+    client.on_cwd_set(_on_set_cwd)
 
     logger.info("=" * 50)
     logger.info("Claude Code 桥接进程启动")

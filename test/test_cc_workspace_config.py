@@ -92,6 +92,26 @@ def test_validate_rejects_drive_root_and_home(data_root):
         cc_workspace.validate_target(os.path.expanduser("~"))
 
 
+def test_validate_rejects_system_dirs(tmp_path):
+    """T37 C1（2026-12-04）：系统目录拒绝（web/手机 cwd 条远程切换通道
+    本机侧拦一道——盘符根下 Windows/Program Files 段及其子目录一律拒）"""
+    from agent import cc_workspace
+    # 机器上真实存在的系统段逐一断言拒绝（单盘符机器上 C: 段全在）
+    rejected = False
+    for drive in ("C", "D"):
+        for sys_name in ("Windows", "Program Files", "Program Files (x86)", "ProgramData"):
+            p = f"{drive}:\\{sys_name}"
+            if os.path.isdir(p):
+                with pytest.raises(ValueError):
+                    cc_workspace.validate_target(p)
+                rejected = True
+    assert rejected, "测试机应有至少一个真实系统目录段（C:\\Windows 等）"
+    # 常规目录不受影响
+    ok = tmp_path / "myproj"
+    ok.mkdir()
+    assert cc_workspace.validate_target(str(ok)) == os.path.abspath(str(ok))
+
+
 def test_corrupt_config_is_ignored(data_root):
     from agent import cc_workspace
     data_root.mkdir(parents=True, exist_ok=True)

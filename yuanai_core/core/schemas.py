@@ -170,6 +170,17 @@ def activity_event(message: str, detail: str = "", request_id: str = "") -> Agen
     return AgentEvent(type="activity", data={"message": message, "detail": detail}, request_id=request_id)
 
 
+def cwd_event(cwd: str, request_id: str = "", is_git: bool = False,
+              branch: str = "", sender: str = "") -> AgentEvent:
+    """T37 C1（2026-12-04）：CC 工作目录事件——bridge 每轮会话开始上报当前
+    PROJECT_ROOT（是否 git 仓库 + 分支），前端 CC 窗口 cwd 条显示。
+    sender 语义同 todo_event（claude 桥接）。"""
+    data = {"cwd": str(cwd), "is_git": bool(is_git), "branch": str(branch)}
+    if sender:
+        data["sender"] = sender
+    return AgentEvent(type="cwd", data=data, request_id=request_id)
+
+
 def vault_sync_event(data: dict, request_id: str = "") -> AgentEvent:
     """vault 同步状态（Obsidian ↔ 知识星球；云端存 _agent_info 供前端徽标轮询）"""
     return AgentEvent(type="vault_sync", data=data, request_id=request_id)

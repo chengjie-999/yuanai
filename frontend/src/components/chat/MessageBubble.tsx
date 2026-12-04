@@ -790,7 +790,9 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
         // 委派任务卡（多窗口 P3，2026-11-13）：主对话不出现 CC/自动化 聊天气泡——
         // 以带边框的卡片呈现（身份+状态+执行摘要+去执行窗口），区别于对话气泡
         // 执行窗口（P2）：扁平块全宽灰底（Linear 式左色条），无气泡圆角/阴影
-        background: isDelegation ? 'var(--bg-input)' : isExec ? 'var(--bg-secondary)' : isUser ? 'var(--accent)' : 'var(--bg-tertiary)',
+        // T37-C6（2026-12-04）：AI 常规气泡改走 --bubble-ai-bg（slate-200 加深一档
+        // 独立变量，深浅两套）——页面底对比更清晰；exec/委派/用户气泡不变
+        background: isDelegation ? 'var(--bg-input)' : isExec ? 'var(--bg-secondary)' : isUser ? 'var(--accent)' : 'var(--bubble-ai-bg)',
         color: (isExec || isDelegation) ? 'var(--text-primary)' : isUser ? '#fff' : 'var(--text-primary)',
         // T33-C1：AI 常规气泡加 1px 边框强化边界（底色与页面底对比弱）；
         // 左 3px 身份色条由 borderLeft 叠加覆盖。T33-C6：边框/色条只保留

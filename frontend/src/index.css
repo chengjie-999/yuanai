@@ -10,6 +10,9 @@
   --bg-secondary: #f1f5f9;
   --bg-tertiary: #e2e8f0;
   --bg-input: #ffffff;
+  /* AI 气泡底（T37-C6 2026-12-04）：原走 --bg-tertiary slate-200 与页面底对比偏弱，
+     加深一档 slate-300 独立成变量统一管理——其他 tertiary 用点不受影响 */
+  --bubble-ai-bg: #cbd5e1;
   --text-primary: #0f172a;
   --text-secondary: #475569;
   --text-muted: #64748b;
@@ -51,6 +54,9 @@
   --bg-secondary: #101a2c;
   --bg-tertiary: #16233a;
   --bg-input: #1b2942;
+  /* AI 气泡底（T37-C6）：深色下比 tertiary 略提亮一档（页面底更深的惯例=抬升面），
+     保证气泡边界在深色背景上依然可辨 */
+  --bubble-ai-bg: #1c2d4a;
   --text-primary: #e2e8f0;
   --text-secondary: #94a3b8;
   --text-muted: #64748b;

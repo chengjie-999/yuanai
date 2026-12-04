@@ -994,8 +994,10 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
               </div>
             )}
             {/* T36（2026-12-04）CC 任务清单卡：TodoWrite 每轮整组替换，只读
-                观测（勾选/进行中由 CC 自己推进）；执行窗口不渲染（时间线形态） */}
-            {!isUser && !isExec && (msg.todos?.length || 0) > 0 && (
+                观测（勾选/进行中由 CC 自己推进）。2026-12-04 修复：原 !isExec
+                门挡住 CC 独立窗口（exec 形态）——todos 只由 CC 发出，窗口本身
+                恰恰是清单的主战场；与提问卡同门槛（automation 不发 todo 无影响） */}
+            {!isUser && !isDelegation && (msg.todos?.length || 0) > 0 && (
               <TodoListCard todos={msg.todos || []} />
             )}
             {/* 来源网站列表（2026-11-19 用户需求「搜索的网站显示在下面」，

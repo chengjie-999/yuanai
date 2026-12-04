@@ -1280,11 +1280,15 @@ ${full}
         setPendingApproval({ decision_id: event.data.decision_id, tool_name: event.data.tool_name, command: event.data.command, claude: event.data.source !== 'cloud' })
       } else if (event.type === 'todo') {
         // T36（2026-12-04）：CC TodoWrite 每次携带完整新清单——整组替换挂
-        // 当前气泡（TodoWrite 通常在 token 之前，挂空占位泡/当前生成中气泡）
+        // 当前气泡（TodoWrite 通常在 token 之前，挂空占位泡/当前生成中气泡）。
+        // 2026-12-04 修复：同块事件批次内 messagesRef 与 state 需同步写——
+        // 此前只 setMessages(updater) 不写 ref，随后 done 收尾从陈旧 ref
+        // 重建数组把 todos 抹掉（E2E 假桥接秒回事件全在同一 chunk 必现）
         const todos = Array.isArray(event.data?.todos) ? event.data.todos.slice(0, 51) : []
         if (!todos.length) return
         const ns = event.data?.sender || currentSender
-        setMessages((prev) => {
+        const nextTodos = (() => {
+          const prev = [...messagesRef.current]
           const last = prev[prev.length - 1]
           if (last && last.role === 'assistant' && !last.content && !(last.toolCalls?.length)) {
             return [...prev.slice(0, -1), { ...last, sender: (last.sender || ns) as any, todos }]
@@ -1293,14 +1297,17 @@ ${full}
             return [...prev.slice(0, -1), { ...last, todos }]
           }
           return [...prev, { role: 'assistant' as const, content: '', sender: ns as any, todos, toolCalls: [] }]
-        })
+        })()
+        messagesRef.current = nextTodos
+        setMessages(nextTodos)
       } else if (event.type === 'question') {
         // T36（2026-12-04）：本机终端 Agent 提问（done 前发出）——挂当前
         // 气泡问题卡；回复走普通消息通道（后端 resume 续聊带回答继续）
+        // （ref 同步写理由同 todo 分支）
         const q = typeof event.data?.question === 'string' ? event.data.question.trim() : ''
         if (!q) return
-        setMessages((prev) => {
-          const last = [...prev]
+        const nextQ = (() => {
+          const last = [...messagesRef.current]
           const i = last.length - 1
           if (i >= 0 && last[i].role === 'assistant') {
             last[i] = { ...last[i], questions: [...(last[i].questions || []), q].slice(0, 5) }
@@ -1308,7 +1315,9 @@ ${full}
             last.push({ role: 'assistant' as const, content: '', sender: currentSender as any, questions: [q], toolCalls: [] })
           }
           return last
-        })
+        })()
+        messagesRef.current = nextQ
+        setMessages(nextQ)
       } else if (event.type === 'truncated') {
         // U4 继续生成（2026-10-25）：回答撞 max_tokens 被截断——标记气泡显示「继续生成」
         setMessages((prev) => {

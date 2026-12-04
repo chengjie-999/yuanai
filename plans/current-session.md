@@ -14,7 +14,9 @@ TodoWrite→todo 事件+前端任务清单卡、询问用户=SDK 重试审批 +�
 C1 协议层（18c906a）+ C2 桥接交互层（684f106）+ C3 前端卡片与命令浮层已
 落地；C4 审批启用核实已定（审批流依赖 `anthropic` 已装锁定，非
 claude-agent-sdk——P0 自建 loop 零引用，本机凭证+合规端点齐 auto 模式
-即启用零安装）；C5 文档+回归进行中。
+即启用零安装）；C5 回归收尾中——E2E 三用例（todo 卡/问题卡续聊/斜杠命令
+展开，真协议假桥接）已绿 + 全量 1379 绿 + build 绿，剩 live 审批验证
+（午休 12:07 定时）。
 方案 plans/bridge-interaction-2026-12.md + 看板 T36 行 + 任务 #48-#52。
 **T33 聊天框 UI 对齐业界（2026-12-03 用户立项，六 commit）+ T34 双调研设计**：
 用户定调「网页端适应键鼠/手机端适应触屏；微信聊天框语音（单击打字/长按
@@ -60,6 +62,21 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 
 ## 最近改动
 
+- **T36-C5 E2E 三用例落地 + 两个前端真 bug 修复（2026-12-04，本 commit）**：
+  新增 test_cc_window_todo_card / test_cc_window_question_card_reply_continues
+  / test_cc_window_slash_menu_and_expand——真协议假桥接（_FakeBridgeAgent 用
+  真 AgentWSClient 连云端 WS，脚本化回 sender/token/todo/question/done 事件，
+  E2E 设备行绑定 admin，零 LLM 零 API 消耗）+ _drain_text 按内容匹配 drain
+  共享队列（防三测试串扰）+ _switch_to_cc_window 先顶栏回主对话（防前置用例
+  把共享页带到后台路由）。**调试揪出两个真 bug**（浏览器 SSE 探针实证事件
+  全达浏览器但卡不渲染）：① MessageBubble TodoListCard 原 `!isExec` 门挡住
+  CC 独立窗口（ChatView agentKind≠chat 全 exec 形态）——todos 只由 CC 发出，
+  窗口本身恰恰是清单主战场，改与提问卡同门槛 `!isDelegation`；② 同块事件
+  批次内 messagesRef 与 state 失同步——todo/question 分支只 setMessages
+  (updater) 不写 ref，done 收尾从陈旧 ref 重建数组把卡片抹掉（假桥接秒回
+  事件全在同一 SSE chunk 必现），两分支改「从 ref 算新数组 → 同步写 ref +
+  直值 setMessages」。全量 pytest 1379 passed 3 skipped（-m "not slow"）+
+  E2E 13 绿（2 slow 留谷时段）+ 前端 build 绿
 - **T36-C4 审批启用核实（2026-12-04，零代码改动纯结论回填）**：curl 实测
   清华镜像 403 拒绝、阿里云有包（win_amd64 wheel 至 0.2.99 vs PyPI 官方
   0.2.189）；关键核实——审批流不依赖 claude-agent-sdk（P0 自建 loop
@@ -469,10 +486,11 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 
 - **T36 桥接交互面完备化已开工（任务 #48-#52，2026-12-04 用户指令开工）**：
   C1 协议层 + C2 桥接交互层 + C3 前端卡片/命令浮层 + C4 审批核实（零安装
-  即启用）已落地；**下一批 C5 收尾=全量回归（1378 绿）+ E2E 新增（todo
-  卡渲染/问题卡回传继续/命令展开 mock bridge 流，谷时段 00:30 定时跑）
-  + live 审批验证（git commit 类命令 → 手机弹审批卡同意/拒绝）**；
-  dsh 桥接本体随 T31 拍板开工时复用本批协议与组件
+  即启用）+ C5 E2E 三用例（真协议假桥接，零 API 消耗）已落地，全量回归
+  1379 绿 + build 绿；**剩 C5 最后一环=live 审批验证（午休 12:07 定时：
+  完整 E2E 含 2 slow + 真 DeepSeek git commit 类命令 → 手机弹审批卡
+  同意/拒绝）**；完成后方案/看板收尾。dsh 桥接本体随 T31 拍板开工时
+  复用本批协议与组件
 - **T33 聊天框 UI 对齐业界已全部落地（六 commit）**：待用户部署（纯后端+
   前端，无迁移）+ 真机验收——手机触屏：按住说话三档（发送/转文字进输入框
   编辑/取消）、没说话松开=取消、虚拟键盘回车发送、气泡头像+边框不铺满；

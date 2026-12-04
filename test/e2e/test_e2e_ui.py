@@ -23,6 +23,10 @@
    全局限流 429，ChatPage 崩 ErrorBoundary。
 """
 import os
+import queue
+import secrets
+import threading
+import time
 
 import pytest
 
@@ -285,6 +289,228 @@ def test_direct_command_reply_not_blank(user_page):
     last_bubble = page.locator(".chat-msg-row").last.locator(".chat-msg-bubble").first
     content = last_bubble.inner_text().strip()
     assert content and content.strip() != "1+1 等于几"  # 有内容且不是用户气泡（允许引用问题）
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# T36-C5（2026-12-04）CC 桥接交互面：todo 卡 / 问题卡回传 / 斜杠命令浮层。
+# 「mock bridge 流」：假桥接 Agent 用真实 AgentWSClient（生产 hello/pong/
+# 事件序列化 + 后端 SSE + 前端渲染全走真路径），只把对话处理换成脚本化
+# 回复——零 DeepSeek API 消耗，谷时段跑批不烧钱。
+# ═══════════════════════════════════════════════════════════════════════════
+
+BACKEND = os.getenv("E2E_API", "http://localhost:8000")
+E2E_DEVICE_CODE = "E2EBRG36C5"  # 固定安装码：设备行幂等复用（跑多次不堆积）
+
+
+class _FakeBridgeAgent:
+    """脚本化 CC 桥接：真 WS 协议 + 假大脑。received 队列供测试断言
+    「用户回复确实经 claude-stream 续聊到达本机」这一传输层事实。"""
+
+    def __init__(self, device_id: int, secret: str):
+        from agent.ws_client import AgentWSClient
+
+        self.received = queue.Queue()  # 每请求一条 {"text": 末条用户消息, "rid": ...}
+        # ws_client 的 server_url 是 ws:// 形态（真机 identity 同口径，
+        # ws_client 内部拼 /api/v1/agent/ws/agent/{id}）
+        ws_url = BACKEND.replace("http://", "ws://").replace("https://", "wss://")
+        self.client = AgentWSClient(
+            server_url=ws_url, agent_id=str(device_id),
+            agent_name="E2E-CC假桥接", capabilities=["claude_code"],
+            agent_token=secret, on_chat_request=self._handle)
+        self._loop = None
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self):
+        import asyncio
+        self._loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(self._loop)
+        self._loop.run_until_complete(self.client.connect())
+
+    def start(self):
+        self._thread.start()
+        for _ in range(100):  # 最多 10s：hello 已发、云端可见
+            if self.client.status == "online":
+                return
+            time.sleep(0.1)
+        raise RuntimeError("假桥接 Agent 未能上线（检查本地后端 8000 与设备行）")
+
+    def stop(self):
+        import asyncio
+
+        self.client._running = False
+
+        def _close():
+            async def _c():
+                try:
+                    await self.client._ws.close()
+                except Exception:
+                    pass
+            asyncio.create_task(_c())
+
+        if self.client._ws is not None and self._loop is not None:
+            self._loop.call_soon_threadsafe(_close)
+        self._thread.join(timeout=5)
+
+    async def _handle(self, req):
+        """脚本化回复（真协议事件序列）。斜杠命令走真展开代码（不含 LLM）。"""
+        from agent.bridge_interaction import expand_slash_command
+        from agent.cc_workspace import resolve_project_dir
+        from yuanai_core.core.schemas import (
+            done, error_event, question_event, sender_event, todo_event, token,
+        )
+
+        rid = req.request_id
+        last = ""
+        if req.messages:
+            m = req.messages[-1]
+            if isinstance(m, dict):
+                c = m.get("content", "")
+                if isinstance(c, list):
+                    c = "".join(p.get("text", "") for p in c
+                                if isinstance(p, dict) and p.get("type") == "text")
+                last = (c or "").strip()
+        self.received.put({"text": last, "rid": rid})
+        yield sender_event("claude", rid)
+        if last.startswith("E2E-TODO"):
+            yield token("收到任务，我先登记清单。", rid)
+            yield todo_event([
+                {"content": "扫描数据文件", "status": "completed"},
+                {"content": "清洗与去重", "status": "in_progress", "activeForm": "正在清洗与去重"},
+                {"content": "生成分析报告", "status": "pending"},
+            ], rid, sender="claude")
+            yield token("清单已登记，开始执行。", rid)
+            yield done("", "", rid)
+        elif last.startswith("E2E-ASK"):
+            yield token("动手前有个信息要确认。", rid)
+            yield question_event("请问要用蓝色还是绿色的主题？", rid, sender="claude")
+            yield done("", "", rid)
+        elif last.startswith("/"):
+            expanded, err = expand_slash_command(last, resolve_project_dir())
+            if expanded is not None:
+                yield token(expanded, rid)
+                yield done(expanded, "", rid)
+            else:
+                yield error_event(err or "未知命令", rid)
+        else:
+            yield token(f"已收到回答：{last}", rid)
+            yield done("", "", rid)
+
+
+@pytest.fixture(scope="module")
+def fake_cc_bridge():
+    """为 E2E 管理员创建绑定设备 + 拉起假桥接 Agent WS。
+    claude-stream 白名单口径：admin 角色天然放行（测试账号不进白名单 env，
+    不加白名单配置零环境改动）。"""
+    from db.session import AgentDevice, get_db
+
+    db = get_db()
+    admin = db.get_user_by_username(ADMIN_USER)
+    assert admin is not None, f"E2E 管理员 {ADMIN_USER} 不存在（前置：本地后端+库就绪）"
+    uid = int(getattr(admin, "id", 0))
+    secret = secrets.token_hex(32)
+    with db.session() as sess:
+        dev = sess.query(AgentDevice).filter_by(install_code=E2E_DEVICE_CODE).first()
+        if dev is None:
+            dev = AgentDevice(install_code=E2E_DEVICE_CODE)
+            sess.add(dev)
+        dev.agent_secret = secret
+        dev.user_id = uid
+        dev.enabled = 1
+        sess.commit()
+        device_id = dev.id
+    agent = _FakeBridgeAgent(device_id, secret)
+    agent.start()
+    yield agent
+    agent.stop()
+
+
+def _switch_to_cc_window(page):
+    # 前置用例可能把共享页面带到后台/工作台等路由——CC 按钮只在主对话，
+    # 先经顶栏回主对话（SPA 导航，不整页刷新防限流）
+    cc_btn = page.locator('button[aria-label="切换到Claude Code 独立窗口"]').first
+    try:
+        cc_btn.wait_for(state="visible", timeout=2500)
+    except Exception:
+        page.locator('a[href="/chat"]').first.click()
+        page.wait_for_selector("textarea", state="visible", timeout=15000)
+        cc_btn.wait_for(state="visible", timeout=15000)
+    cc_btn.click()
+    page.wait_for_selector("textarea", state="visible", timeout=15000)
+    return page.locator("textarea").first
+
+
+def _drain_text(agent, pred, timeout=10):
+    """按内容匹配 drain 共享队列：三个测试共用一个 module 级 received 队列，
+    按序 pop 会拿到别的测试的条目（串扰）——跳过不匹配项直到命中目标。"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            item = agent.received.get(timeout=max(0.1, deadline - time.monotonic()))
+        except queue.Empty:
+            break
+        if pred(item["text"]):
+            return item
+    raise AssertionError("队列中没有匹配的请求文本")
+
+
+def test_cc_window_todo_card(fake_cc_bridge, admin_page):
+    """T13 任务清单卡（T36-C1/C2/C3 全链）：CC 窗口发任务 → 假桥接回
+    sender+token+todo 事件 → 前端渲染任务清单卡（3 项、计数 1/3、
+    正在执行任务名显示）。"""
+    page = admin_page
+    ta = _switch_to_cc_window(page)
+    ta.click()
+    ta.fill("E2E-TODO 帮我处理昨天的销售数据")
+    page.keyboard.press("Enter")
+    page.wait_for_selector("text=任务清单", timeout=30000)
+    assert _drain_text(fake_cc_bridge, lambda t: t.startswith("E2E-TODO"))["text"].startswith("E2E-TODO")
+    items = page.locator(".todo-item")
+    assert items.count() == 3
+    texts = [items.nth(i).inner_text() for i in range(3)]
+    assert texts[0].startswith("扫描数据文件")
+    assert texts[1].startswith("清洗与去重")
+    assert texts[2].startswith("生成分析报告")
+    header = page.locator("text=任务清单").first.locator("xpath=..").inner_text()
+    assert "1/3" in header and "正在清洗与去重" in header  # 计数 + 进行中任务
+
+
+def test_cc_window_question_card_reply_continues(fake_cc_bridge, admin_page):
+    """T14 问题卡 + 回复续聊（T36-C2 【提问】约定链）：CC 发任务 → 假桥接
+    回 question 事件 → 前端问题卡；用户回复 → 经 claude-stream 续聊再次
+    到达本机（假桥 received 队列实证传输层）→ 假桥确认收到。"""
+    page = admin_page
+    ta = _switch_to_cc_window(page)
+    ta.click()
+    ta.fill("E2E-ASK 帮我做一份周报")
+    page.keyboard.press("Enter")
+    page.wait_for_selector("text=请问要用蓝色还是绿色的主题？", timeout=30000)
+    assert page.locator("text=在输入框回复即可继续任务").count() >= 1
+    assert _drain_text(fake_cc_bridge, lambda t: t.startswith("E2E-ASK"))["text"].startswith("E2E-ASK")
+    ta.click()
+    ta.fill("蓝色")
+    page.keyboard.press("Enter")
+    page.wait_for_selector("text=已收到回答", timeout=30000)
+    got = _drain_text(fake_cc_bridge, lambda t: t == "蓝色")
+    assert got["text"] == "蓝色"
+
+
+def test_cc_window_slash_menu_and_expand(fake_cc_bridge, admin_page):
+    """T15 斜杠命令浮层 + 展开（T36-C2/C3）：CC 窗口输入 / 弹出命令浮层
+    （内置 /help /clear，本机命令清单空=假桥未注册回调）；点选 /help 填入
+    输入框；发送 → 假桥接用真 expand_slash_command 代码回命令清单文案。"""
+    page = admin_page
+    ta = _switch_to_cc_window(page)
+    ta.click()
+    ta.fill("/")
+    menu_help = page.locator('button:has-text("/help")').first
+    menu_help.wait_for(state="visible", timeout=10000)
+    assert page.locator('button:has-text("/clear")').count() >= 1
+    menu_help.click()
+    assert ta.input_value().strip() == "/help"
+    page.keyboard.press("Enter")
+    page.wait_for_selector("text=可用斜杠命令", timeout=30000)
+    page.wait_for_selector("text=/clear —— 开启新会话", timeout=15000)
+    assert _drain_text(fake_cc_bridge, lambda t: t.startswith("/help"))["text"].startswith("/help")
 
 
 if __name__ == "__main__":

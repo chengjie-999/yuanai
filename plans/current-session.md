@@ -60,6 +60,14 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 
 ## 最近改动
 
+- **T41 屏幕监控卡立项登记（2026-12-04，本 commit）**：用户「自动化智能体是不是有一个
+  电脑显示的监控，看看能不能加到本地智能体页面」+「这个界面做的跟会议直播一样，
+  手机访问可全屏横屏」——核实：monitor_tools（take_screenshot/list_monitors，mss）
+  即「截图监控」能力，现状仅自动化 LLM 经 monitor 意图组可调、无用户 UI；设计复用
+  T37-C1 cwd 的 WS 请求-响应通道零新基建（本机 take_screenshot 消息 → 云端
+  POST /agent/screenshot 双守卫 → AgentPage 屏幕监控卡 + 全屏直播式视图手机横屏）；
+  拍板点 D1-D3 待用户拍板开工。方案 plans/agent-screen-monitor-2026-12.md +
+  看板 T41 行 + 任务 #63。零代码改动。
 - **T39 本地 Agent 能力对普通用户不开放（2026-12-04，本 commit）**：前后端同守
   权限收敛——后端判定单点 `_user_has_local_access(user_id, username, role)`
   （admin / CC 桥接白名单 / enabled 设备行含管理员签发待装码 → True），三处用户
@@ -647,7 +655,8 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
   commit + C7 文档收尾 + T39 前后端同守 commit（has_local_access 信号单点 +
   端点 403/空清单 + 前端 fail-open 显隐），验证=后端全量 1417 绿 3 skip +
   build 绿 + E2E 17 绿 1 skip；GitHub 已同步。
-  **下一步：自动化用户面下线（A 保能力位）→ T34-A P0 → T31 拍板 →
+  **下一步：T41 屏幕监控卡等拍板开工（D1 手动+可选自动刷新 / D2 显示器下拉 /
+  D3 单次即焚）→ 自动化用户面下线（A 保能力位）→ T34-A P0 → T31 拍板 →
   打包/语音/沉淀层/生产验收（挂账全局规划建议序）**
 - **T36 桥接交互面完备化已全部落地（任务 #48-#52，2026-12-04）**：
   C1 协议层 + C2 桥接交互层 + C3 前端卡片/命令浮层 + C4 审批核实（零安装

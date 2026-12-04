@@ -1278,6 +1278,13 @@ class AgentTray:
                 self._client.on_chat_request(route)
                 # B1-12 停止联动：云端 stop 事件 → 终止该请求的脚本子进程
                 self._client.on_stop_request(lambda rid: orchestrator.cancel_request(rid))
+                # T36（2026-12-04）：斜杠命令清单（同 main.py 口径，路径不出网）
+                from agent.bridge_interaction import command_entries
+                from agent.cc_workspace import resolve_project_dir
+                self._client.on_list_commands(lambda: [
+                    {"name": c["name"], "description": c["description"]}
+                    for c in command_entries(resolve_project_dir())
+                ])
                 # T3 注销兜底：凭据被拒（注销/解绑/冻结）→ 通知 + 引导重新注册
                 self._client.on_auth_rejected(self._on_auth_rejected)
                 orchestrator._on_activity = lambda ev: self._set_status("working") or (

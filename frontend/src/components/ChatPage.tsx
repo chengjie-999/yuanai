@@ -1278,6 +1278,37 @@ ${full}
         // source=cloud → 云端直连审批（决议回 /chat/stream）；否则 Claude 桥接审批
         // （决议回 /chat/claude-stream，沿用既有链路）
         setPendingApproval({ decision_id: event.data.decision_id, tool_name: event.data.tool_name, command: event.data.command, claude: event.data.source !== 'cloud' })
+      } else if (event.type === 'todo') {
+        // T36（2026-12-04）：CC TodoWrite 每次携带完整新清单——整组替换挂
+        // 当前气泡（TodoWrite 通常在 token 之前，挂空占位泡/当前生成中气泡）
+        const todos = Array.isArray(event.data?.todos) ? event.data.todos.slice(0, 51) : []
+        if (!todos.length) return
+        const ns = event.data?.sender || currentSender
+        setMessages((prev) => {
+          const last = prev[prev.length - 1]
+          if (last && last.role === 'assistant' && !last.content && !(last.toolCalls?.length)) {
+            return [...prev.slice(0, -1), { ...last, sender: (last.sender || ns) as any, todos }]
+          }
+          if (last && last.role === 'assistant' && !last.content) {
+            return [...prev.slice(0, -1), { ...last, todos }]
+          }
+          return [...prev, { role: 'assistant' as const, content: '', sender: ns as any, todos, toolCalls: [] }]
+        })
+      } else if (event.type === 'question') {
+        // T36（2026-12-04）：本机终端 Agent 提问（done 前发出）——挂当前
+        // 气泡问题卡；回复走普通消息通道（后端 resume 续聊带回答继续）
+        const q = typeof event.data?.question === 'string' ? event.data.question.trim() : ''
+        if (!q) return
+        setMessages((prev) => {
+          const last = [...prev]
+          const i = last.length - 1
+          if (i >= 0 && last[i].role === 'assistant') {
+            last[i] = { ...last[i], questions: [...(last[i].questions || []), q].slice(0, 5) }
+          } else {
+            last.push({ role: 'assistant' as const, content: '', sender: currentSender as any, questions: [q], toolCalls: [] })
+          }
+          return last
+        })
       } else if (event.type === 'truncated') {
         // U4 继续生成（2026-10-25）：回答撞 max_tokens 被截断——标记气泡显示「继续生成」
         setMessages((prev) => {

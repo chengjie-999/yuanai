@@ -1168,3 +1168,25 @@ export async function agentCalls(agent: string): Promise<any[]> {
     return Array.isArray(data?.calls) ? data.calls : []
   } catch { return [] }
 }
+
+// ---- T36（2026-12-04）本机斜杠命令清单（输入框 / 浮层）----
+// 本机 .claude/commands 只有本机知道：云端经 WS 问本机 Agent（后端 60s 缓存）。
+// 离线/超时返回 []——前端兜底显示内置 /help /clear。前端 60s 缓存双保险
+// （浮层每次键入不重复问）
+export interface SlashCommandEntry { name: string; description: string }
+let _slashCommandsCache: { ts: number; data: SlashCommandEntry[] } | null = null
+export async function fetchSlashCommands(): Promise<SlashCommandEntry[]> {
+  if (_slashCommandsCache && Date.now() - _slashCommandsCache.ts < 60000) {
+    return _slashCommandsCache.data
+  }
+  let result: SlashCommandEntry[] = []
+  try {
+    const res = await fetch(`${API_BASE}/agent/commands`, { headers: authHeaders() })
+    if (res.ok) {
+      const data = await safeJson(res)
+      result = Array.isArray(data?.commands) ? data.commands : []
+    }
+  } catch { /* 离线/超时 → [] 兜底 */ }
+  _slashCommandsCache = { ts: Date.now(), data: result }
+  return result
+}

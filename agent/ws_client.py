@@ -77,6 +77,11 @@ class AgentWSClient:
         """注册工作台请求回调（T26 2026-11-23：op + payload → dict 响应）"""
         self._on_workspace_request = handler
 
+    def on_list_commands(self, handler: Callable[[], list]):
+        """注册斜杠命令清单回调（T36 2026-12-04：web/手机输入框 / 浮层数据源
+        ——本机 .claude/commands 只有本机知道，云端经 list_commands 查询）"""
+        self._on_list_commands = handler
+
     def on_auth_rejected(self, handler: Callable[[str], None]):
         """注册凭据被拒回调（T3 注销兜底：账号注销/设备解绑/冻结 → 握手 401/403）
         ——云端凭据永久失效，盲重连无意义：通知托盘引导重新注册并停止连接循环"""
@@ -178,6 +183,9 @@ class AgentWSClient:
                                 }))
                             except Exception:
                                 pass
+                    elif msg_type == "list_commands":
+                        # T36（2026-12-04）：斜杠命令清单查询
+                        await self._handle_list_commands(msg)
                     else:
                         logger.debug("未知消息类型: %s", msg_type)
 
@@ -207,6 +215,26 @@ class AgentWSClient:
                     logger.info("将在 %ds 后重连...", backoff)
                     await asyncio.sleep(backoff)
                     backoff = min(backoff * 2, RECONNECT_MAX)
+
+    async def _handle_list_commands(self, msg: dict):
+        """T36（2026-12-04）：斜杠命令清单——回 command_list 事件
+        （request_id 关联，云端 pending 队列收）；回调异常降级空清单"""
+        rid = msg.get("request_id", "")
+        handler = getattr(self, "_on_list_commands", None)
+        commands = []
+        try:
+            commands = handler() if handler else []
+        except Exception as e:
+            logger.warning("list_commands 回调异常: %s", e)
+        if self._ws:
+            try:
+                await self._ws.send(json.dumps({
+                    "type": "command_list",
+                    "request_id": rid,
+                    "data": {"commands": commands or []},
+                }, ensure_ascii=False))
+            except Exception:
+                pass
 
     async def _handle_chat_request(self, msg: dict):
         """处理云端发来的对话请求，将 Agent 事件逐个回传"""

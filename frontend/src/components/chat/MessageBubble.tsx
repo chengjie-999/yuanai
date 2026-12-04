@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { ChatMessage, ToolCall } from '../../types'
 import ToolCallCard from '../ToolCallCard'
@@ -19,6 +19,9 @@ import SourcesBlock from './SourcesBlock'
 import { InlineHtmlFrame, MermaidBlock, SvgBlock, buildInlineHtmlSrcDoc } from './DiagramBlocks'
 // 消息头像（T33-C1，2026-12-03）：AI 左 + 用户右（微信式）
 import { AgentAvatar, UserAvatar } from './Avatars'
+// T36（2026-12-04）桥接交互面：CC 任务清单卡 + 本机终端 Agent 提问卡
+import TodoListCard from './TodoListCard'
+import QuestionCard from './QuestionCard'
 
 /* 统一下载（2026-11-14 收敛）：downloadBlob/downloadTs/svgToPngBlob 在 helpers.tsx
    单一实现点——HTML/SVG/PNG/聊天记录同款 Blob + a[download] 链路 */
@@ -55,6 +58,11 @@ function HtmlFrame({ url, title }: { url: string; title: string }) {
 // 跨挂载的已朗读 tick（模块级单例）：MessageBubble 卸载重挂后不重读
 const _lastReadTick: { current: number } = { current: 0 }
 
+// T36（2026-12-04）：问题卡与正文分离——CC 约定输出的【提问】行已由后端
+// 提取渲染成 QuestionCard，正文渲染/复制/朗读都剥掉标记行避免重复
+const stripQuestionMarkers = (content: string): string =>
+  content.replace(/【提问】[^\n]*\n?/g, '').trimEnd()
+
 const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLast, loading, liked, disliked, editing, user, setExpandedImage, onEditStart, onEditConfirm, onEditCancel, onFeedback, onReport, onRegenerate, onContinue, onFollowup, autoRead, autoReadTick, onOpenPanel, onSwitchWindow, ccActivity, variant, onShareMessage, onShareCodeBlock }: {
   msg: ChatMessage; index: number; isLast: boolean; loading: boolean
   liked?: boolean; disliked?: boolean; editing?: boolean
@@ -85,6 +93,12 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   onShareCodeBlock?: (msgId: string, fenceIndex: number) => void
 }) {
   const isUser = msg.role === 'user'
+  // T36（2026-12-04）：有问题卡时正文剥【提问】行（渲染/复制/朗读共用干净文本）
+  const cleanContent = useMemo(
+    () => ((msg.questions?.length || 0) > 0 ? stripQuestionMarkers(msg.content) : msg.content),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [msg.content, msg.questions?.length],
+  )
   const sender = !isUser ? (msg.sender || 'orchestrator') : null
   const agent = sender ? AGENT_CONFIG[sender] : null
   const isExec = variant === 'exec'
@@ -203,7 +217,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   const copyContent = async () => {
     // C5 AI 标识（2026-10-29）：复制内容附显式标识（《标识办法》第 4 条
     // 下载/复制/导出须含标识）——用户消息原样，AI 消息追加声明
-    const text = isUser ? msg.content : `${msg.content}
+    const text = isUser ? msg.content : `${cleanContent}
 
 （以上内容由 AI 生成）`
     try { await navigator.clipboard.writeText(text) }
@@ -941,9 +955,9 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
                 性能成本），完成后按段切分——```html 围栏与完整 HTML 文档进沙箱
                 iframe 渲染，其余照旧 Markdown */}
             {(loading && isLast) ? (
-              <MarkdownContent content={msg.content} onImageExpand={setExpandedImage} />
+              <MarkdownContent content={cleanContent} onImageExpand={setExpandedImage} />
             ) : (
-              splitSpecialBlocks(msg.content).map((seg, si) => (
+              splitSpecialBlocks(cleanContent).map((seg, si) => (
                 seg.type === 'html' ? (
                   <InlineHtmlFrame key={si} html={seg.value} onShare={blockShare} />
                 ) : seg.type === 'mermaid' ? (
@@ -969,6 +983,20 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
             {/* 流式打字光标（通用 AI 对话方案，2026-10-25）：生成中文本末尾闪烁 */}
             {loading && isLast && !!msg.content && !msg.error && (
               <span className="stream-cursor" aria-hidden="true" />
+            )}
+            {/* T36（2026-12-04）本机终端 Agent 提问卡：CC 约定输出【提问】行
+                已从正文剥离，问题卡紧跟回答展示；回复走普通消息通道续聊 */}
+            {!isUser && !isDelegation && (msg.questions?.length || 0) > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {(msg.questions || []).map((q, qi) => (
+                  <QuestionCard key={qi} question={q} />
+                ))}
+              </div>
+            )}
+            {/* T36（2026-12-04）CC 任务清单卡：TodoWrite 每轮整组替换，只读
+                观测（勾选/进行中由 CC 自己推进）；执行窗口不渲染（时间线形态） */}
+            {!isUser && !isExec && (msg.todos?.length || 0) > 0 && (
+              <TodoListCard todos={msg.todos || []} />
             )}
             {/* 来源网站列表（2026-11-19 用户需求「搜索的网站显示在下面」，
                 借鉴豆包/Perplexity 成熟形态）：search_web 工具调用的结果

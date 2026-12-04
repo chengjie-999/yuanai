@@ -175,6 +175,13 @@ input, textarea, select {
   to { transform: rotate(360deg); }
 }
 
+/* T36 任务清单项淡入（TodoWrite 每轮整组替换，新增任务可感知） */
+@keyframes todo-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.todo-item { animation: todo-in 0.22s ease-out both; }
+
 /* 右侧抽屉滑入（共享 Modal mode=right；原 MemoryCard 组件内联 style 收敛至此） */
 @keyframes slide-in-right {
   from { transform: translateX(100%); }

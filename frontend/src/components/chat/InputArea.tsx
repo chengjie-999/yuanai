@@ -3,13 +3,20 @@ import { downloadChat } from './helpers'
 import type { ChatMessage } from '../../types'
 import type { SessionInfo } from './helpers'
 import { compressImage } from './imageUtils'
-import { uploadDataset } from '../../api'
+import { uploadDataset, fetchSlashCommands, type SlashCommandEntry } from '../../api'
 import { PaperclipIcon, XIcon } from '../icons'
 import TaskSettingsPopover from './TaskSettingsPopover'
 import { useKeyboardScrollIntoView } from '../../hooks/useKeyboardScrollIntoView'
 import { useTouchDevice } from '../../hooks/useTouchDevice'
 import HoldToTalkOverlay from './HoldToTalkOverlay'
 import { useHoldToTalk, type HoldToTalkBridge } from './useHoldToTalk'
+import SlashCommandMenu from './SlashCommandMenu'
+
+// T36（2026-12-04）：内置斜杠命令（桥接层固定实现，本机清单经云端 WS 补充）
+const BUILTIN_SLASH_COMMANDS: SlashCommandEntry[] = [
+  { name: 'help', description: '查看全部可用命令' },
+  { name: 'clear', description: '开启新会话，清空本机上下文' },
+]
 
 export default function InputArea({ input, setInput, loading, handleSend, images, setImages, currentSid, sessions, messages, agentKind, onStartVoiceCall, entMode, toggleEntMode, onStop, notice, voiceBridge }: {
   input: string; setInput: (v: string | ((p: string) => string)) => void; loading: boolean; handleSend: (textOverride?: string) => void
@@ -25,6 +32,32 @@ export default function InputArea({ input, setInput, loading, handleSend, images
 }) {
   const fileRef = useRef<HTMLInputElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
+  // T36-C3（2026-12-04）斜杠命令浮层：claude 窗口输入 / 开头（命令名输入中，
+  // 无空格）→ 显示可用命令；点选/回车填入。本机清单经云端 WS 查询
+  const [slashCmds, setSlashCmds] = useState<SlashCommandEntry[]>([])
+  const [slashIdx, setSlashIdx] = useState(0)
+  const slashQuery = agentKind === 'claude' ? (input.trim().match(/^\/([A-Za-z0-9_-]*)$/) || [])[1] : undefined
+  const slashActive = slashQuery !== undefined
+  useEffect(() => {
+    setSlashIdx(0)
+    if (!slashActive) return
+    let alive = true
+    fetchSlashCommands().then((list) => {
+      if (!alive) return
+      // 内置优先 + 本机清单去重（本机同名命令遮蔽内置实现不了——桥接层
+      // 项目命令优先，前端仅提示层，去重即可）
+      const names = new Set(BUILTIN_SLASH_COMMANDS.map((c) => c.name))
+      setSlashCmds([...BUILTIN_SLASH_COMMANDS, ...list.filter((c) => !names.has(c.name))])
+    })
+    return () => { alive = false }
+  }, [slashActive])
+  // 浮层打开时的键盘选择（CC 终端补全习惯）：↑↓ 移动 / Enter 选定 / Esc 关闭
+  const slashFiltered = slashActive ? slashCmds.filter((c) => c.name.startsWith(slashQuery as string) && c.name !== (slashQuery as string)) : []
+  const pickSlash = (name: string) => {
+    setInput('/' + name + ' ')
+    setSlashIdx(0)
+    taRef.current?.focus()
+  }
   // T5 任务设置弹层（2026-11-18）：齿轮锚点（桌面锚定定位）+ 开关
   const gearRef = useRef<HTMLButtonElement>(null)
   const [taskSettingsOpen, setTaskSettingsOpen] = useState(false)
@@ -109,12 +142,22 @@ export default function InputArea({ input, setInput, loading, handleSend, images
   return (
     <div className="chat-input-area" style={{ padding: '12px 24px 20px', borderTop: '1px solid var(--border)' }}>
       <div className="chat-input-inner" style={{ maxWidth: 720, margin: '0 auto', width: '100%', boxShadow: '0 4px 24px var(--shadow-sm)' }}>
-        <div style={{ border: '1px solid var(--border)', borderRadius: 14, background: 'var(--bg-input)', transition: 'box-shadow 0.2s' }}
+        <div style={{ border: '1px solid var(--border)', borderRadius: 14, background: 'var(--bg-input)', transition: 'box-shadow 0.2s', position: 'relative' }}
           onMouseEnter={(e) => e.currentTarget.style.boxShadow = '0 2px 16px var(--shadow-sm)'}
           onMouseLeave={(e) => e.currentTarget.style.boxShadow = 'none'}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => { e.preventDefault(); handleFiles(Array.from(e.dataTransfer.files || [])) }}
         >
+          {/* T36（2026-12-04）斜杠命令浮层：输入框上方弹出，点选填入 */}
+          {slashActive && (
+            <SlashCommandMenu
+              filter={slashQuery as string}
+              commands={slashCmds}
+              activeIndex={slashIdx % Math.max(slashFiltered.length, 1)}
+              onPick={pickSlash}
+              onHover={setSlashIdx}
+            />
+          )}
           {uploading && (
             <div style={{ fontSize: 12, color: 'var(--accent)', padding: '8px 12px 0', display: 'flex', alignItems: 'center', gap: 4 }}>
               <span style={{ display: 'inline-block', width: 12, height: 12, border: '2px solid var(--accent)', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
@@ -192,6 +235,17 @@ export default function InputArea({ input, setInput, loading, handleSend, images
               <>
             <textarea ref={taRef} value={input} onChange={(e) => { setInput(e.target.value); const t = e.target; t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 200) + 'px'; t.style.overflowY = t.scrollHeight > 200 ? 'auto' : 'hidden' }}
               onKeyDown={(e) => {
+                // T36-C3 浮层键盘选择（CC 终端补全习惯）：打开时 ↑↓ 移动 /
+                // Enter 选定 / Esc 清空关闭——不发消息
+                if (slashActive && slashFiltered.length > 0) {
+                  if (e.key === 'ArrowDown') { e.preventDefault(); setSlashIdx((i) => (i + 1) % slashFiltered.length); return }
+                  if (e.key === 'ArrowUp') { e.preventDefault(); setSlashIdx((i) => (i - 1 + slashFiltered.length) % slashFiltered.length); return }
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    if ((e.nativeEvent as KeyboardEvent).isComposing) return
+                    e.preventDefault(); pickSlash(slashFiltered[slashIdx % slashFiltered.length].name); return
+                  }
+                  if (e.key === 'Escape') { e.preventDefault(); setInput(''); return }
+                }
                 // T16 批次 2（2026-11-18）：生成中 Enter = 排队自动发送
                 // （handleSend 内部排队）；「停止」按钮保留显式停止。
                 // T33-C2：IME 组合态回车放行（中文输入法选词回车不误发送）

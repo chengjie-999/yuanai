@@ -11,7 +11,8 @@
 询问用户问题」。三缺口方案（斜杠命令=桥接层展开 .claude/commands、任务登记=
 TodoWrite→todo 事件+前端任务清单卡、询问用户=SDK 重试审批 +【提问】标记问题卡
 不依赖 SDK）；拍板两问两答：范围=本批 CC + dsh 复用协议（dsh 桥接本体随 T31）。
-C1 协议层（18c906a）+ C2 桥接交互层已落地；C3 前端卡片进行中。
+C1 协议层（18c906a）+ C2 桥接交互层（684f106）+ C3 前端卡片与命令浮层已
+落地；C4 SDK 镜像重试进行中。
 方案 plans/bridge-interaction-2026-12.md + 看板 T36 行 + 任务 #48-#52。
 **T33 聊天框 UI 对齐业界（2026-12-03 用户立项，六 commit）+ T34 双调研设计**：
 用户定调「网页端适应键鼠/手机端适应触屏；微信聊天框语音（单击打字/长按
@@ -57,6 +58,19 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 
 ## 最近改动
 
+- **T36-C3 前端任务清单卡/提问卡 + / 命令浮层（2026-12-04）**：新建
+  TodoListCard（只读观测：pending/in_progress 旋转/completed 删除线 + 计数
+  + 正在执行 + 50 条滚动 + todo-in 动画）/ QuestionCard（问题 + 回复继续
+  提示）/ SlashCommandMenu（claude 窗口输入 / 弹出，点选/回车填入、↑↓
+  移动、Esc 关闭）；ChatMessage 加 todos/questions 字段；ChatPage todo
+  整组替换挂当前气泡 + question 挂当前气泡（上限 5）；MessageBubble 渲染
+  两卡 + 正文/复制剥【提问】行（问题卡单列防重复）。命令浮层数据源=内置
+  /help /clear + 本机 .claude/commands 经新增 WS 通道查询（本机命令只有
+  本机知道）：ws_client list_commands→command_list（异常降级空清单）→
+  云端 query_agent_commands 60s 缓存 + GET /agent/commands（登录鉴权，
+  绑定设备，离线/超时空清单）→ fetchSlashCommands 前端 60s 缓存。
+  测试 11 项新（ws_client 4 + 端点 7）+ 全量 1378 passed 3 skipped +
+  前端 build 绿 + 端点冒烟 200
 - **T36-C2 桥接交互层（2026-12-04）**：新建 agent/bridge_interaction.py 纯逻辑
   模块（零依赖，dsh 桥接复用同一套）——斜杠命令展开（项目 .claude/commands 优先
   +用户级兜底+同名遮蔽、$ARGUMENTS/$1..$9 替换、frontmatter 剥离、命令名白名单
@@ -441,10 +455,10 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 ## 下一步
 
 - **T36 桥接交互面完备化已开工（任务 #48-#52，2026-12-04 用户指令开工）**：
-  C1 协议层 + C2 桥接交互层已落地；**下一批 C3 前端 TodoListCard/QuestionCard
-  + / 命令提示浮层**（本地写码，web/手机同渲染）；C4 SDK 国内镜像重试（curl
-  先验）+ 审批启用；C5 文档+回归+E2E（谷时段）；dsh 桥接本体随 T31 拍板开工
-  时复用本批协议与组件
+  C1 协议层 + C2 桥接交互层 + C3 前端卡片/命令浮层已落地；**下一批 C4
+  claude-agent-sdk 国内镜像重试（curl 先验清华/阿里云）+ 审批启用（装不上
+  维持黑名单+提问兜底）；C5 文档+回归+E2E（todo 卡/问题卡回传/命令展开，
+  谷时段跑）**；dsh 桥接本体随 T31 拍板开工时复用本批协议与组件
 - **T33 聊天框 UI 对齐业界已全部落地（六 commit）**：待用户部署（纯后端+
   前端，无迁移）+ 真机验收——手机触屏：按住说话三档（发送/转文字进输入框
   编辑/取消）、没说话松开=取消、虚拟键盘回车发送、气泡头像+边框不铺满；

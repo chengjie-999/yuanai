@@ -24,6 +24,10 @@ export interface ChatMessage {
   truncated?: boolean // 回答被 max_tokens 截断（U4 继续生成；META 短键 tr）
   complianceWarning?: boolean // C6 输出侧审核命中（2026-10-29）：气泡挂警告条，人工复核中
   suggestions?: string[]      // 追问预测（2026-10-31）：AI 预测用户接下来可能问的问题（可点发送）
+  // T36（2026-12-04）桥接交互面：CC 任务清单（todo 事件整组替换，只读观测）
+  // + 本机终端 Agent 提问（question 事件；回复走普通消息通道 resume 续聊）
+  todos?: TodoItem[]
+  questions?: string[]
   // 多窗口 #16（2026-11-13）：委派任务卡摘要消息（META 短键 w/wk）——
   // 指向执行窗口会话，「去执行窗口」精确定位
   windowSession?: string
@@ -46,6 +50,13 @@ export interface ToolCall {
   // 工具参数（展示「它执行了什么」）：后端 tool_start 事件直接发 dict，
   // 旧链路/部分路径发 JSON 串——两种形态都兼容（2026-10-21 修复对象渲染崩溃）
   args?: string | Record<string, unknown>
+}
+
+// T36（2026-12-04）：CC 任务清单项——与后端 todo_event 同口径（dsh 复用）
+export interface TodoItem {
+  content: string
+  status: 'pending' | 'in_progress' | 'completed'
+  activeForm?: string
 }
 
 

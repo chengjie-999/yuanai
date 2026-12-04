@@ -32,6 +32,35 @@ _pending_owner: Dict[str, str] = {}
 
 HEARTBEAT_INTERVAL = 30
 
+# T36（2026-12-04）斜杠命令清单缓存：agent_id → (epoch, commands)——web/手机
+# 输入框 / 浮层数据源；本机命令只有本机知道，经 WS list_commands 查询，
+# 60s 缓存避免每次键入都问本机
+_commands_cache: Dict[str, tuple] = {}
+
+
+async def query_agent_commands(agent_id: str, timeout: float = 5.0) -> list:
+    """问本机 Agent 要斜杠命令清单（离线/超时返回 []，前端兜底显示内置命令）"""
+    cached = _commands_cache.get(agent_id)
+    if cached and time.time() - cached[0] < 60:
+        return cached[1]
+    ws = _get_connected(agent_id)
+    if not ws:
+        return []
+    rid = f"cmd-{secrets.token_hex(8)}"
+    q = get_pending_queue(rid)
+    _pending_owner[rid] = agent_id
+    try:
+        await ws.send_json({"type": "list_commands", "request_id": rid})
+        try:
+            event = await asyncio.wait_for(q.get(), timeout=timeout)
+        except asyncio.TimeoutError:
+            return []
+        commands = (event.get("data") or {}).get("commands") or []
+        _commands_cache[agent_id] = (time.time(), commands)
+        return commands
+    finally:
+        cleanup_pending(rid)
+
 
 def _get_agent_status(request: Request, include_activities: bool = False) -> list[dict]:
     """返回 Agent 状态列表（admin 看全部，普通用户只看自己的）"""
@@ -132,6 +161,24 @@ def _merged_activities(agent_id: str) -> list:
 @router.get("/status")
 async def agent_status(request: Request):
     return _get_agent_status(request)
+
+
+@router.get("/commands")
+async def agent_commands(request: Request):
+    """T36（2026-12-04）：本机斜杠命令清单（web/手机输入框 / 浮层）——
+    查询当前用户绑定的本地 Agent；离线/超时返回 []，前端兜底内置命令"""
+    from api.v1.auth.utils import verify_token
+    from api.v1.middleware import _extract_token
+
+    token = _extract_token(request)
+    payload = verify_token(token) if token else None
+    if not payload:
+        raise HTTPException(status_code=401, detail="未登录")
+    agent_id = _get_bound_agent_id(int(payload["user_id"]))
+    if not agent_id:
+        return {"commands": []}
+    commands = await query_agent_commands(str(agent_id))
+    return {"commands": commands}
 
 
 class AgentRegisterRequest(BaseModel):

@@ -342,6 +342,14 @@ async def run_agent(*, server_url: str, agent_id: str, agent_token: str,
     # T26（2026-11-23）：工作台文件浏览器——本机三区数据 WS 入口
     from agent.workspace import handle_workspace_request
     client.on_workspace_request(handle_workspace_request)
+    # T36（2026-12-04）：斜杠命令清单——web/手机输入框 / 浮层数据源
+    # （只外发 name/description，本机路径不出网）
+    from agent.bridge_interaction import command_entries
+    from agent.cc_workspace import resolve_project_dir
+    client.on_list_commands(lambda: [
+        {"name": c["name"], "description": c["description"]}
+        for c in command_entries(resolve_project_dir())
+    ])
 
     # 把 orchestrator 的活动事件通过 WebSocket 实时上报
     orchestrator._on_activity = lambda ev: client.send_activity(ev)

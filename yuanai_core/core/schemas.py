@@ -145,6 +145,26 @@ def approval_event(decision_id: str, tool_name: str, command: str, cwd: str = ""
     )
 
 
+def todo_event(todos: list, request_id: str = "", sender: str = "") -> AgentEvent:
+    """T36（2026-12-04）任务清单事件：CC TodoWrite 每次携带完整新清单，
+    前端整组替换渲染任务清单卡（web/手机同渲染）。sender = 归属 Agent
+    （claude 桥接；形状按 dsh 桥接可复用设计——dsh 适配层归一化后同构发射）。
+    todos 元素：{"content", "status"(pending|in_progress|completed), "activeForm"}"""
+    data = {"todos": list(todos)}
+    if sender:
+        data["sender"] = sender
+    return AgentEvent(type="todo", data=data, request_id=request_id)
+
+
+def question_event(question: str, request_id: str = "", sender: str = "") -> AgentEvent:
+    """T36（2026-12-04）提问事件：本机终端 Agent 需要用户提供信息/拍板时，
+    前端渲染问题卡，用户回复经 resume 续聊带回答案。sender 语义同 todo_event。"""
+    data = {"question": str(question)}
+    if sender:
+        data["sender"] = sender
+    return AgentEvent(type="question", data=data, request_id=request_id)
+
+
 def activity_event(message: str, detail: str = "", request_id: str = "") -> AgentEvent:
     """Agent 当前活动状态（实时显示在管理面板）"""
     return AgentEvent(type="activity", data={"message": message, "detail": detail}, request_id=request_id)

@@ -17,10 +17,13 @@ import MarkdownContent, { CodeBlock } from '../MarkdownContent'
 /* markdown + 图表/HTML 分段渲染统一口径（T32，2026-12-02）：splitSpecialBlocks
    切分后各段交给对应渲染器。MessageBubble 自行展开（需逐段挂分享菜单），
    候选区/星球笔记/编辑器预览共用本组件（无分享需求） */
-export function DiagramMdContent({ content, indent, onImageExpand }: {
+export function DiagramMdContent({ content, indent, onImageExpand, wikiTitles, onWikiLink, onWikiCreate }: {
   content: string
   indent?: boolean
   onImageExpand?: (src: string) => void
+  wikiTitles?: Set<string>
+  onWikiLink?: (name: string) => void
+  onWikiCreate?: (name: string) => void
 }) {
   return (
     <>
@@ -29,7 +32,8 @@ export function DiagramMdContent({ content, indent, onImageExpand }: {
         : seg.type === 'mermaid' ? <MermaidBlock key={si} code={seg.value} />
         : seg.type === 'svg' ? <SvgBlock key={si} code={seg.value} />
         : seg.type === 'code' ? <CodeBlock key={si} lang={seg.lang || 'code'} text={seg.text || ''} />
-        : <MarkdownContent key={si} content={seg.value} indent={indent} onImageExpand={onImageExpand} />)}
+        : <MarkdownContent key={si} content={seg.value} indent={indent} onImageExpand={onImageExpand}
+            wikiTitles={wikiTitles} onWikiLink={onWikiLink} onWikiCreate={onWikiCreate} />)}
     </>
   )
 }

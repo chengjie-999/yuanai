@@ -61,10 +61,14 @@
 - **边到边保留**：切 stream 模式=原 T33-C3 逻辑零改动（rAF 30 字/秒 + 首块 ≤8 字立即 + 有界尾速）
 - 测试：后端全量 1393 绿；build 绿；E2E 16 绿 1 skip——新增 test_pace_replay_shows_content_after_done（假桥接 E2E-PACE 回显唯一时间标记：断言 done 前 0.8s 文本不在页面、done 后 15s 内出现；发消息前等停止按钮 detached 防 T16 排队污染）
 
-### C5 wiki 化（网页端知识星球）
+### C5 wiki 化（网页端知识星球）✅ 已落地（2026-12-04）
 
-- **wiki-links 渲染**：`DiagramMdContent`（星球笔记/候选区共用渲染层）加 `[[笔记名]]` 识别 → 站内链接（同名笔记深链跳转，无匹配渲染为普通文本+「创建」提示）；Obsidian vault 天然兼容（vault 里已是 wiki 形态）
-- **反向链接面板**：笔记视图底部「N 条笔记链接到本文」（Milvus/星球笔记表 backlink 查询，大融合愿景原则①落地）
+- **渲染层**：`MarkdownContent.tsx` 加 wiki 三件套——`_WIKI_RE` 匹配 `[[笔记名]]`/`[[笔记名|别名]]`；`wikiTransform`（fence 掩码 ` F{n} ` 与 splitTables 同款 NUL 标记 → 替换为 `[别名||名](wiki:encodeURIComponent(名))` → 还原掩码）；`WikiLinkChip`（已存在=accent 虚线下划线按钮+LinkIcon+「打开笔记「X」」tip；不存在=普通文本+「创建」胶囊）；`WikiInline` 处理表格单元格。**回调存在才启用**（聊天气泡不传回调=纯文本零影响）
+- **解析链路**：`PlanetPage` 挂载时 `listNotes()` 全量拉标题集（`wikiTitles` memo）——跳转/创建判定全客户端解析，无需逐击接口；`handleWikiLink`（同名命中→`jumpNote` 分流：导图笔记切导图/自由笔记开面板）；`handleWikiCreate`（收件箱建同名自由笔记→刷新→自动打开）
+- **反向链接面板**：`NotePane` 从 PlanetReader 抽出（阅读器与自由笔记面板共用）——笔记底部「反向链接 · N 条笔记引用本文」（0 条给引导文案）；后端 `GET /notes/{nid}/backlinks`（db `backlink_notes`：`%[[esc]]%` LIKE 转义 `\%_`、`id != nid` 排除自身、`user_id` 越权隔离）
+- **自由笔记面板**：PlanetPage 右栏 `note ? (返回+标题+「自由笔记」标识+NotePane) : ...` 分支；PlanetTree 星球层级列出自由笔记行（「自由」小标，样式对齐导图笔记行）——wiki「创建」产物树中可见
+- **路由序约束**：`GET /notes/lookup` 必须声明在 `GET /notes/{nid}` 之前（FastAPI 按声明序匹配，否则 "lookup" 解析成 int 422）
+- 测试：后端 `test_wiki_lookup_and_backlinks`（同名取最新/缺失 None/越权隔离/反向命中/自身排除/LIKE 通配转义）；全量 1394 绿；build 绿；E2E 16 绿
 
 ### C6 桌面 UI 打磨五项（T34-B 并入，2026-12-04 用户拍板「待办的ui打磨也对齐一下」）
 

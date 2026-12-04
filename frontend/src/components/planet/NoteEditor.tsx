@@ -3,10 +3,13 @@ import { DiagramMdContent } from '../chat/DiagramBlocks'
 import ZoomableImage from '../chat/ZoomableImage'
 
 /* 笔记编辑器：textarea 直接编辑 + 预览切换（项目无 markdown 编辑器，textarea 足够） */
-export default function NoteEditor({ initial, onSave, onCancel }: {
+export default function NoteEditor({ initial, onSave, onCancel, wikiTitles, onWikiLink, onWikiCreate }: {
   initial: string
   onSave: (content: string) => Promise<void>
   onCancel: () => void
+  wikiTitles?: Set<string>
+  onWikiLink?: (name: string) => void
+  onWikiCreate?: (name: string) => void
 }) {
   const [content, setContent] = useState(initial)
   const [preview, setPreview] = useState(false)
@@ -28,8 +31,10 @@ export default function NoteEditor({ initial, onSave, onCancel }: {
       </div>
       {preview ? (
         <div style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '14px 18px', background: 'var(--bg-primary)' }}>
-          {/* T32（2026-12-02）：分段渲染——笔记内 mermaid/svg/html 图块与消息同口径直渲 */}
-          <DiagramMdContent content={content} indent onImageExpand={setZoomSrc} />
+          {/* T32（2026-12-02）：分段渲染——笔记内 mermaid/svg/html 图块与消息同口径直渲；
+              T37-C5：预览同样识别 [[wiki 链接]] */}
+          <DiagramMdContent content={content} indent onImageExpand={setZoomSrc}
+            wikiTitles={wikiTitles} onWikiLink={onWikiLink} onWikiCreate={onWikiCreate} />
         </div>
       ) : (
         <textarea value={content} onChange={(e) => setContent(e.target.value)} autoFocus

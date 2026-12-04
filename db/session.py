@@ -2549,6 +2549,35 @@ class AgentDatabase:
         finally:
             sess.close()
 
+    def find_note_by_title(self, user_id: int, title: str) -> dict:
+        """按标题精确查找本人笔记（T37-C5 wiki 链接解析；同名多篇取最新）"""
+        sess = self.Session()
+        try:
+            r = (sess.query(PlanetNote).filter_by(user_id=user_id, title=title)
+                 .order_by(PlanetNote.id.desc()).first())
+            if not r:
+                return None
+            return {"id": r.id, "planet_id": r.planet_id, "map_id": r.map_id, "title": r.title}
+        finally:
+            sess.close()
+
+    def backlink_notes(self, user_id: int, nid: int, title: str) -> list:
+        """反向链接（T37-C5）：正文含 [[标题]] 的本人其他笔记（不含自身；
+        %/_ 转义防 LIKE 通配误配）"""
+        sess = self.Session()
+        try:
+            esc = title.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pat = f"%[[{esc}]]%"
+            rows = (sess.query(PlanetNote)
+                    .filter(PlanetNote.user_id == user_id,
+                            PlanetNote.id != nid,
+                            PlanetNote.content.like(pat, escape="\\"))
+                    .order_by(PlanetNote.id.desc()).all())
+            return [{"id": r.id, "planet_id": r.planet_id, "map_id": r.map_id,
+                     "title": r.title} for r in rows]
+        finally:
+            sess.close()
+
     def update_note(self, nid: int, user_id: int, content: str = None, title: str = None,
                     summary: str = None, source: str = None) -> bool:
         from yuanai_core.pure.vault_note import note_body_hash

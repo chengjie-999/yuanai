@@ -17,7 +17,12 @@ type Cand = {
   create_time: string
 }
 
-export default function CandidatePanel({ onChanged }: { onChanged?: () => void }) {
+export default function CandidatePanel({ onChanged, wikiTitles, onWikiLink, onWikiCreate }: {
+  onChanged?: () => void
+  wikiTitles?: Set<string>
+  onWikiLink?: (name: string) => void
+  onWikiCreate?: (name: string) => void
+}) {
   const [tab, setTab] = useState<'pending' | 'done'>('pending')
   const [pending, setPending] = useState<Cand[]>([])
   const [done, setDone] = useState<Cand[]>([])
@@ -97,7 +102,8 @@ export default function CandidatePanel({ onChanged }: { onChanged?: () => void }
         overflow: expandedIds.has(c.id) ? 'visible' : 'hidden' }}>
         {/* T32（2026-12-02）：分段渲染——markdown 排版 + mermaid/svg 图表直渲，
             md 符号不再裸露（此前纯文本渲染是「全是符号」的根因） */}
-        <SummaryContent summary={c.summary} />
+        <SummaryContent summary={c.summary} wikiTitles={wikiTitles}
+          onWikiLink={onWikiLink} onWikiCreate={onWikiCreate} />
       </div>
       {c.summary && c.summary.length > 80 && (
         <button onClick={() => toggleExpand(c.id)}
@@ -195,7 +201,14 @@ function Empty({ text }: { text: string }) {
 }
 
 /* 候选正文分段渲染（T32，2026-12-02）：DiagramMdContent 统一口径——markdown
-   排版 + mermaid/svg 图表直渲 + html 沙箱渲染，md 符号不再裸露 */
-function SummaryContent({ summary }: { summary: string }) {
-  return <DiagramMdContent content={summary} />
+   排版 + mermaid/svg 图表直渲 + html 沙箱渲染，md 符号不再裸露；
+   T37-C5：候选里的 [[wiki 链接]] 同样可跳转 */
+function SummaryContent({ summary, wikiTitles, onWikiLink, onWikiCreate }: {
+  summary: string
+  wikiTitles?: Set<string>
+  onWikiLink?: (name: string) => void
+  onWikiCreate?: (name: string) => void
+}) {
+  return <DiagramMdContent content={summary} wikiTitles={wikiTitles}
+    onWikiLink={onWikiLink} onWikiCreate={onWikiCreate} />
 }

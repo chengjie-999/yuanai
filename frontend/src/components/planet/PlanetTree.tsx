@@ -117,6 +117,8 @@ export default function PlanetTree({ planets, selectedPid, selectedMid, selected
             {planets.map((p) => {
               const open = openPlanets.has(p.id)
               const maps = mapsCache[p.id] || []
+              // T37-C5：自由笔记（不挂导图；wiki「创建」产物落收件箱/星球下）在星球层级列出
+              const freeNotes = (notesCache[p.id] || []).filter((n) => !n.map_id)
               return (
                 <div key={p.id}>
                   <div style={{
@@ -194,6 +196,21 @@ export default function PlanetTree({ planets, selectedPid, selectedMid, selected
                           </div>
                         )
                       })}
+                      {/* T37-C5：自由笔记行（样式对齐导图笔记行） */}
+                      {freeNotes.map((n) => (
+                        <div key={n.id} style={{
+                          display: 'flex', alignItems: 'center', gap: 6, padding: '5px 8px 5px 26px', borderRadius: 8, cursor: 'pointer',
+                          background: selectedNoteId === n.id ? 'var(--accent-light)' : 'transparent',
+                        }}
+                          onClick={() => onSelectNote(n.id)}
+                          onMouseEnter={(e) => { if (selectedNoteId !== n.id) (e.currentTarget as HTMLElement).style.background = 'var(--hover-bg)' }}
+                          onMouseLeave={(e) => { if (selectedNoteId !== n.id) (e.currentTarget as HTMLElement).style.background = 'transparent' }}
+                        >
+                          <MoonIcon size={12} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                          <span style={{ flex: 1, fontSize: 12.5, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n.title}</span>
+                          <span style={{ fontSize: 10, color: 'var(--text-muted)', flexShrink: 0 }}>自由</span>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>

@@ -215,10 +215,31 @@ def list_notes(request: Request, pid: int = 0, mid: int = 0):
     return {"notes": get_db().list_notes(uid, planet_id=pid or None, map_id=mid or None)}
 
 
+@router.get("/notes/lookup")
+def lookup_note(request: Request, title: str = ""):
+    """wiki 链接解析（T37-C5）：按标题精确查找本人笔记——跳转/创建判定。
+    必须注册在 /notes/{nid} 之前（FastAPI 按声明序匹配）"""
+    uid = _uid(request)
+    t = title.strip()
+    if not t:
+        raise HTTPException(status_code=400, detail="标题不能为空")
+    return {"note": get_db().find_note_by_title(uid, t)}
+
+
 @router.get("/notes/{nid}")
 def get_note(request: Request, nid: int):
     uid = _uid(request)
     return {"note": store.owned_note(nid, uid)}
+
+
+@router.get("/notes/{nid}/backlinks")
+def note_backlinks(request: Request, nid: int):
+    """反向链接（T37-C5，大融合愿景原则①）：正文含 [[本笔记标题]] 的其他笔记"""
+    uid = _uid(request)
+    note = store.owned_note(nid, uid)
+    if not note.get("title"):
+        return {"backlinks": []}
+    return {"backlinks": get_db().backlink_notes(uid, nid, note["title"])}
 
 
 @router.put("/notes/{nid}")

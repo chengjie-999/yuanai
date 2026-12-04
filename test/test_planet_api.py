@@ -72,6 +72,42 @@ def test_note_crud(db, uids, planet):
         db.delete_note(nid, uid)
 
 
+def test_wiki_lookup_and_backlinks(db, uids, planet):
+    """T37-C5：wiki 链接解析——标题精确查找（同名取最新/越权隔离）+ 反向链接
+    （命中/自身排除/LIKE 通配转义/越权隔离）"""
+    uid, other = uids
+    a1 = db.add_note(uid, planet["id"], None, "甲笔记", "v1", source="user")
+    a2 = db.add_note(uid, planet["id"], None, "甲笔记", "正文见 [[乙笔记]] 与 [[甲笔记]]", source="user")
+    b = db.add_note(uid, planet["id"], None, "乙笔记", "正文见 [[甲笔记]]", source="user")
+    c = db.add_note(other, planet["id"], None, "乙笔记", "正文见 [[甲笔记]]", source="user")
+    try:
+        # 精确查找：同名多篇取最新（a2）；缺失返回 None
+        assert db.find_note_by_title(uid, "甲笔记")["id"] == a2
+        assert db.find_note_by_title(uid, "不存在") is None
+        # 越权：other 查不到 uid 的「甲笔记」
+        assert db.find_note_by_title(other, "甲笔记") is None
+        # 反向链接：甲 ← 乙命中；自身排除（a2 自引 [[甲笔记]] 不算）
+        back = db.backlink_notes(uid, a2, "甲笔记")
+        ids = [x["id"] for x in back]
+        assert b in ids and a1 not in ids and a2 not in ids
+        # 越权隔离：other 的「乙笔记」同样引 [[甲笔记]]，不算
+        assert c not in ids
+        # LIKE 通配转义：%/_ 按字面匹配，「100X_干货」不得误配
+        p = db.add_note(uid, planet["id"], None, "100%_干货", "引 [[100%_干货]]", source="user")
+        x = db.add_note(uid, planet["id"], None, "100X_干货", "引 [[100X_干货]]", source="user")
+        try:
+            hits = [y["id"] for y in db.backlink_notes(uid, p, "100%_干货")]
+            assert x not in hits, "LIKE 通配 %/_ 未按字面转义"
+            assert p not in hits, "自身排除失效"
+        finally:
+            db.delete_note(p, uid)
+            db.delete_note(x, uid)
+    finally:
+        for nid in (a1, a2, b):
+            db.delete_note(nid, uid)
+        db.delete_note(c, other)
+
+
 def test_import_pipeline_best_fidelity(db, uids, planet):
     """同名 html+md 只导一张（html 保真度高），emmx 单独导入为 text-only"""
     from api.v1.planet import store

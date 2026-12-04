@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import Tooltip from '../components/common/Tooltip'
 import { Link } from 'react-router-dom'
 import {
   listPlanets, createPlanet, deletePlanet, getMap, getNote, deleteMap,
-  convertMap, saveNote,
+  convertMap, saveNote, listNotes, createNote,
 } from '../api/planet'
 import PlanetTree from '../components/planet/PlanetTree'
-import PlanetReader from '../components/planet/PlanetReader'
+import PlanetReader, { NotePane } from '../components/planet/PlanetReader'
 import ImportDialog from '../components/planet/ImportDialog'
 import Starfield from '../components/planet/Starfield'
 import CandidatePanel from '../components/planet/CandidatePanel'
@@ -68,6 +68,14 @@ export default function PlanetPage({ onClose, hideBack }: { onClose?: () => void
 
   useEffect(() => { refreshPlanets() }, [refreshPlanets])
 
+  // T37-C5 wiki 链接：全部笔记标题集（跳转解析 + 无匹配「创建」提示判定）
+  const [allNotes, setAllNotes] = useState<any[]>([])
+  const refreshAllNotes = useCallback(async () => {
+    try { setAllNotes(await listNotes()) } catch { /* 忽略 */ }
+  }, [])
+  useEffect(() => { refreshAllNotes() }, [refreshAllNotes])
+  const wikiTitles = useMemo(() => new Set(allNotes.map((n) => n.title)), [allNotes])
+
   // 任务完成时刷新列表与当前导图
   const job = usePlanetJob(jobId, async (j: any) => {
     if (j.job_type === 'import' || j.job_type === 'convert') {
@@ -98,8 +106,36 @@ export default function PlanetPage({ onClose, hideBack }: { onClose?: () => void
   }
 
   const handleSelectNote = async (nid: number) => {
+    // T37-C5：自由笔记（无导图）→ 自由笔记面板；导图笔记 → 切对应导图
+    const row = allNotes.find((x) => x.id === nid)
+    if (row && !row.map_id) { jumpNote(row); return }
     await loadNote(nid)
     if (isMobile) setTreeOpen(false)
+  }
+
+  /* T37-C5：wiki 跳转——导图笔记切导图（笔记随导图加载），自由笔记开面板 */
+  const jumpNote = (row: { id: number; map_id: number | null; planet_id?: number }) => {
+    if (row.map_id) { void handleSelectMap(row.map_id); return }
+    setSelectedPid(row.planet_id ?? null)
+    setMap(null)
+    void loadNote(row.id)
+    if (isMobile) setTreeOpen(false)
+  }
+
+  const handleWikiLink = (name: string) => {
+    const n = allNotes.find((x) => x.title === name)
+    if (n) jumpNote(n)
+  }
+
+  /* T37-C5：wiki 无匹配「创建」——在收件箱建同名自由笔记并打开 */
+  const handleWikiCreate = async (name: string) => {
+    try {
+      await createNote(0, '', name)
+      setNotice(`已在「收件箱」创建笔记「${name}」`)
+      await Promise.all([refreshPlanets(), refreshAllNotes()])
+      const created = (await listNotes()).find((x: any) => x.title === name)
+      if (created) jumpNote(created)
+    } catch (e: any) { setNotice(e.message || '创建失败') }
   }
 
   const handleCreatePlanet = async () => {
@@ -246,11 +282,42 @@ export default function PlanetPage({ onClose, hideBack }: { onClose?: () => void
               onConvert={handleConvert}
               onSaveNote={handleSaveNote}
               onNoteChanged={() => { if (note) loadNote(note.id) }}
+              wikiTitles={wikiTitles}
+              onWikiLink={handleWikiLink}
+              onWikiCreate={handleWikiCreate}
+              onJumpNote={jumpNote}
             />
+          ) : note ? (
+            /* T37-C5：自由笔记面板（wiki 创建 / 树点击的无导图笔记） */
+            <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingBottom: 10, borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
+                <button onClick={() => setNote(null)} aria-label="关闭笔记"
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, color: 'var(--text-secondary)', display: 'flex', lineHeight: 1 }}>
+                  <ArrowLeftIcon size={14} />
+                </button>
+                <h2 style={{ fontSize: 16, fontWeight: 700, color: 'var(--text-primary)', margin: 0, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {note.title}
+                </h2>
+                <span style={{ fontSize: 11, color: 'var(--text-muted)', flexShrink: 0 }}>自由笔记</span>
+              </div>
+              <div style={{ flex: 1, overflow: 'auto', minHeight: 0, paddingTop: 12 }}>
+                <NotePane note={note}
+                  wikiTitles={wikiTitles}
+                  onWikiLink={handleWikiLink}
+                  onWikiCreate={handleWikiCreate}
+                  onSaveNote={handleSaveNote}
+                  onNoteChanged={() => { if (note) loadNote(note.id) }}
+                  onJumpNote={jumpNote} />
+              </div>
+            </div>
           ) : (
             <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 14, overflowY: 'auto' }}>
-              {/* 对话沉淀候选区（T6-P1）：AI 提议、人确认——写回提案制入口 */}
-              <CandidatePanel onChanged={refreshPlanets} />
+              {/* 对话沉淀候选区（T6-P1）：AI 提议、人确认——写回提案制入口；
+                  T37-C5：候选里的 [[wiki 链接]] 同样可跳转 */}
+              <CandidatePanel onChanged={refreshPlanets}
+                wikiTitles={wikiTitles}
+                onWikiLink={handleWikiLink}
+                onWikiCreate={handleWikiCreate} />
               <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, color: 'var(--text-muted)', padding: '20px 0' }}>
                 <GalaxyIcon size={46} style={{ opacity: 0.45, color: 'var(--accent)' }} />
                 <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)' }}>知识星球</div>

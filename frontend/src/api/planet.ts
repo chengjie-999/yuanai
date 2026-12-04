@@ -49,6 +49,14 @@ export function listNotes(pid?: number, mid?: number) {
   return req(`/planet/notes?${q}`).then((d: any) => d.notes || [])
 }
 export function getNote(nid: number) { return req(`/planet/notes/${nid}`).then((d: any) => d.note) }
+/* T37-C5 wiki 链接：按标题精确查找本人笔记（跳转/创建判定） */
+export function lookupNote(title: string) {
+  return req(`/planet/notes/lookup?title=${encodeURIComponent(title)}`).then((d: any) => d.note)
+}
+/* T37-C5 反向链接：正文含 [[本笔记标题]] 的其他笔记 */
+export function noteBacklinks(nid: number) {
+  return req(`/planet/notes/${nid}/backlinks`).then((d: any) => d.backlinks || [])
+}
 export function saveNote(nid: number, content: string, title = '') {
   return req(`/planet/notes/${nid}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content, title }) })
 }

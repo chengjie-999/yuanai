@@ -80,9 +80,13 @@ except Exception:
 
 
 def bridge_system_prompt() -> str:
-    """桥接系统提示：静态安全约束 + 能力身份卡 + 动态环境自述
+    """桥接系统提示：静态安全约束 + 能力身份卡 + 动态环境自述 + 提问约定
     （终端 CLI 与云端桥接/委派共用，单一事实源）"""
-    return BRIDGE_SYSTEM_PROMPT + (("\n\n" + _CC_DOC) if _CC_DOC else "") + env_hint()
+    # T36 C2（2026-12-04）：【提问】输出约定——headless 无交互输入通道，
+    # 需要用户拍板时按约定输出标记行（云端桥接转问题卡；终端同源生效）
+    from agent.bridge_interaction import question_convention_prompt
+    return (BRIDGE_SYSTEM_PROMPT + (("\n\n" + _CC_DOC) if _CC_DOC else "")
+            + env_hint() + question_convention_prompt())
 
 
 def env_hint() -> str:

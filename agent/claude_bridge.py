@@ -39,8 +39,12 @@ from yuanai_core.core.schemas import (
     ChatRequest, AgentEvent,
     token as ev_token, reasoning as ev_reasoning, tool_start as ev_tool_start,
     tool_end as ev_tool_end, done as ev_done, error_event, progress, sender_event,
-    approval_event,
+    approval_event, todo_event, question_event,
 )
+# T36 C2（2026-12-04）：斜杠命令展开 / TodoWrite 清单映射 / 【提问】标记提取
+# ——纯逻辑在 agent/bridge_interaction.py（dsh 桥接复用），此处只做事件发射接线
+from agent.bridge_interaction import (expand_slash_command, is_clear_command,
+                                      parse_todo_write, extract_questions)
 from utils.data_path import root_path
 from agent.bridge_policy import (build_allowed_tools, guard_ready,
                                  register_spawned_proc, unregister_spawned_proc, kill_spawned_tree)
@@ -206,6 +210,19 @@ class ClaudeBridgeHandler:
             yield ev_done("", "", rid)
             return
 
+        # T36 C2（2026-12-04）：斜杠命令桥接层展开（headless 模式不解析斜杠）
+        # + /clear 新会话。在锁/子进程之前处理——坏命令不占会话锁不烧模型
+        if is_clear_command(prompt):
+            self._sessions.clear(req.session_id)
+            yield ev_done("已开启新会话：与本机的上下文已清空，接下来是新话题。", "", rid)
+            return
+        expanded, expand_err = expand_slash_command(prompt, _project_root())
+        if expand_err:
+            yield error_event(expand_err, rid)
+            return
+        if expanded is not None:
+            prompt = expanded
+
         lock_key = req.session_id or "global"
         lock = self._locks.setdefault(lock_key, asyncio.Lock())
         if lock.locked():
@@ -357,6 +374,11 @@ class ClaudeBridgeHandler:
                 yield ev_reasoning(ev["data"], rid)
             elif kind == "tool_start":
                 yield ev_tool_start(ev["data"]["name"], rid, sender="claude", args=ev["data"].get("args"))
+                # T36 C2：TodoWrite → 任务清单事件（前端整组替换渲染）
+                _todos = parse_todo_write(ev["data"].get("name", ""),
+                                          ev["data"].get("args") or {})
+                if _todos:
+                    yield todo_event(_todos, rid, sender="claude")
             elif kind == "tool_end":
                 yield ev_tool_end(ev["data"]["name"], ev["data"]["output"], rid, sender="claude",
                                   args=ev["data"].get("args"))
@@ -378,6 +400,9 @@ class ClaudeBridgeHandler:
         if is_error:
             yield error_event(f"Claude Code 执行失败: {final_result[:500]}", rid)
         else:
+            # T36 C2：done 前发【提问】事件（前端问题卡；原文保留供 resume 续聊）
+            for _q in extract_questions(final_result):
+                yield question_event(_q, rid, sender="claude")
             self._flush_memory_markers(req, final_result)
             yield ev_done(final_result, "", rid)
 
@@ -501,6 +526,10 @@ class ClaudeBridgeHandler:
                             name = b.get("name", "unknown")
                             tool_id_map[b.get("id", "")] = name
                             yield ev_tool_start(name, rid, sender="claude", args=b.get("input"))
+                            # T36 C2：TodoWrite → 任务清单事件（CLI 与 SDK 同构）
+                            _todos = parse_todo_write(name, b.get("input") or {})
+                            if _todos:
+                                yield todo_event(_todos, rid, sender="claude")
                         elif b.get("type") == "text" and not saw_delta:
                             # 无流式增量时降级补发完整文本
                             if b.get("text"):
@@ -563,6 +592,9 @@ class ClaudeBridgeHandler:
                 detail = f"{detail}\n[stderr] {tail}"
             yield error_event(f"Claude Code 执行失败: {detail[:2500]}", rid)
         else:
+            # T36 C2：done 前发【提问】事件（前端问题卡；原文保留供 resume 续聊）
+            for _q in extract_questions(final_result):
+                yield question_event(_q, rid, sender="claude")
             # 解析【记住】标记 → 云端写入用户长期记忆（失败静默，不阻塞回复）
             self._flush_memory_markers(req, final_result)
             yield ev_done(final_result, "", rid)

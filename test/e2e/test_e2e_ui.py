@@ -12,7 +12,7 @@
 看浏览器执行：E2E_HEADLESS=0 pytest test/e2e -m e2e -v（弹出真实窗口）。
 覆盖：登录/顶栏入口/设置持久化/知识星球/后台验收与版本发布/空态推荐/
 重新生成按钮/工作台入口/手机视口基础布局/按住说话浮层生命周期与取消/
-直接命令回答不空白。
+直接命令回答不空白/拿全后重放（done 后内容才出现）。
 
 架构教训（2026-11-28 首跑 9 连败后实测定版）：
 ① 登录按钮文本带字距空格「登  录」，textContent 匹配 '登录' 必失败——按类名 .login-btn 点；
@@ -27,6 +27,7 @@ import queue
 import secrets
 import threading
 import time
+import asyncio
 
 import pytest
 
@@ -384,6 +385,12 @@ class _FakeBridgeAgent:
             yield token("动手前有个信息要确认。", rid)
             yield question_event("请问要用蓝色还是绿色的主题？", rid, sender="claude")
             yield done("", "", rid)
+        elif last.startswith("E2E-PACE"):
+            # 回显唯一标记（会话历史持久化在库里，固定文案会被上一轮残留污染断言）
+            yield token(f"节奏层测试内容{last.split('E2E-PACE')[-1].strip()}", rid)
+            # 拿全前窗口：token 已到前端缓冲但不得上屏（T37-C4 拿全后重放）
+            await asyncio.sleep(2.0)
+            yield done("", "", rid)
         elif last.startswith("/"):
             expanded, err = expand_slash_command(last, resolve_project_dir())
             if expanded is not None:
@@ -511,6 +518,29 @@ def test_cc_window_slash_menu_and_expand(fake_cc_bridge, admin_page):
     page.wait_for_selector("text=可用斜杠命令", timeout=30000)
     page.wait_for_selector("text=/clear —— 开启新会话", timeout=15000)
     assert _drain_text(fake_cc_bridge, lambda t: t.startswith("/help"))["text"].startswith("/help")
+
+
+@pytest.mark.slow
+def test_pace_replay_shows_content_after_done(fake_cc_bridge, admin_page):
+    """T16 节奏层 v2 拿全后重放（T37-C4）：done 前 token 只进缓冲不上屏，
+    done 后按阅读速度揭示——token 已到前端、done 未到期间页面不得出现该文本。"""
+    page = admin_page
+    ta = _switch_to_cc_window(page)
+    # 等上一用例的流完全收尾（replay 揭示完、停止按钮消失）再发——生成中
+    # Enter 会进排队（T16 批次 2），排队 drain 的时序不可控会污染断言窗口
+    page.wait_for_selector('button[aria-label="停止生成"]', state="detached", timeout=120000)
+    # 唯一标记：会话历史持久化在库里，固定文案会被上一轮的残留污染断言
+    marker = f"P{int(time.time()) % 1000000:06d}"
+    resp = f"节奏层测试内容{marker}"
+    ta.click()
+    ta.fill(f"E2E-PACE {marker}")
+    page.keyboard.press("Enter")
+    # 请求到达假桥接（token 已发出，done 2s 后才发）：缓冲期文本不得上屏
+    assert _drain_text(fake_cc_bridge, lambda t: t.startswith("E2E-PACE"))["text"].startswith("E2E-PACE")
+    time.sleep(0.8)
+    assert resp not in page.inner_text("body")
+    # done 后按阅读速度重放揭示（9 字 ≈1.2s 内上屏）
+    page.wait_for_selector(f"text={resp}", timeout=15000)
 
 
 if __name__ == "__main__":

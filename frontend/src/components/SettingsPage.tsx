@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import Select from './common/Select'
-import { getStoredModel, setStoredModel, fetchModels, getStoredEffort, setStoredEffort } from '../api'
+import { getStoredModel, setStoredModel, fetchModels, getStoredEffort, setStoredEffort, getStoredPaceMode, setStoredPaceMode, getStoredPaceSpeed, setStoredPaceSpeed } from '../api'
 import { fetchCustomModels, saveCustomModels, type CustomModelInfo } from '../api'
 import MemoryCard from './MemoryCard'
 import PwaInstallCard from './PwaInstallCard'
@@ -35,6 +35,9 @@ export default function SettingsPage() {
     try { const v = localStorage.getItem('chatBackend'); return v === 'cloud' || v === 'local' ? v : 'auto' } catch { return 'auto' }
   })
   const [effortLocal, setEffortLocal] = useState<'low' | 'medium' | 'high'>(getStoredEffort())
+  // 展示节奏（T37-C4：拿全后重放 + 阅读速度；localStorage 持久化，聊天页挂载时读取）
+  const [paceModeLocal, setPaceModeLocal] = useState<'replay' | 'stream'>(getStoredPaceMode())
+  const [paceSpeedLocal, setPaceSpeedLocal] = useState<number>(getStoredPaceSpeed())
   const [dsList, setDsList] = useState<{ id: number; name: string; row_count: number }[]>([])
   const [dsLoading, setDsLoading] = useState(false)
   const loadDs = () => {
@@ -141,6 +144,46 @@ export default function SettingsPage() {
                 transition: 'left 0.2s',
               }} />
             </button>
+          </div>
+        </div>
+
+        {/* ---- 展示节奏（T37-C4：拿全后重放 + 阅读速度；TTS 惯例 0.5x–2x 默认 1x） ---- */}
+        <div style={C.card}>
+          <div style={C.title}>
+            展示节奏
+            <span style={C.sub}>　AI 回答的展示方式与速度（文字与朗读同速）</span>
+          </div>
+          <div style={C.row}>
+            <div style={{ flex: 1 }}>
+              <div style={C.label}>拿全后重放</div>
+              <div style={C.hint}>默认：全部内容生成后按阅读速度逐字展示，朗读同步；关闭=边生成边展示（打字速度，首字更快）</div>
+            </div>
+            <button onClick={() => { const v = paceModeLocal === 'replay' ? 'stream' : 'replay'; setPaceModeLocal(v); setStoredPaceMode(v) }}
+              role="switch" aria-checked={paceModeLocal === 'replay'}
+              aria-label={paceModeLocal === 'replay' ? '关闭拿全后重放' : '开启拿全后重放'}
+              style={{
+                width: 40, height: 22, borderRadius: 11, border: 'none', cursor: 'pointer',
+                position: 'relative', flexShrink: 0,
+                background: paceModeLocal === 'replay' ? 'var(--accent)' : 'var(--border)',
+                transition: 'background 0.2s',
+              }}>
+              <span style={{
+                position: 'absolute', top: 2, left: paceModeLocal === 'replay' ? 20 : 2,
+                width: 18, height: 18, borderRadius: '50%', background: '#fff',
+                transition: 'left 0.2s',
+              }} />
+            </button>
+          </div>
+          <div style={{ ...C.row, borderBottom: 'none', opacity: paceModeLocal === 'replay' ? 1 : 0.55 }}>
+            <div style={{ flex: 1 }}>
+              <div style={C.label}>展示速度</div>
+              <div style={C.hint}>1x=阅读速度（8 字/秒），0.5x–2x 可调</div>
+            </div>
+            <input type="range" min={0.5} max={2} step={0.1} value={paceSpeedLocal}
+              disabled={paceModeLocal !== 'replay'} aria-label="展示速度"
+              onChange={(e) => { const v = parseFloat(e.target.value); setPaceSpeedLocal(v); setStoredPaceSpeed(v) }}
+              style={{ width: 150, accentColor: 'var(--accent)', cursor: paceModeLocal === 'replay' ? 'pointer' : 'default' }} />
+            <span style={{ width: 44, textAlign: 'right', color: 'var(--text-secondary)', fontSize: 13 }}>{paceSpeedLocal.toFixed(1)}x</span>
           </div>
         </div>
 

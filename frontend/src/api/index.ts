@@ -114,6 +114,29 @@ export function setStoredEffort(effort: 'low' | 'medium' | 'high') {
   localStorage.setItem(EFFORT_KEY, effort)
 }
 
+// ---- 展示节奏（T37-C4，localStorage 持久化） ----
+// 模式：'replay'=拿全后重放（默认，阅读速度 8 字/秒×倍速）| 'stream'=旧边到边 30 字/秒
+// 倍速：0.5x–2x（TTS 产品惯例，1x=阅读速度）
+const PACE_MODE_KEY = 'chatPaceMode'
+const PACE_SPEED_KEY = 'chatPaceSpeed'
+
+export function getStoredPaceMode(): 'replay' | 'stream' {
+  return _safeGet(PACE_MODE_KEY) === 'stream' ? 'stream' : 'replay'
+}
+
+export function setStoredPaceMode(mode: 'replay' | 'stream') {
+  localStorage.setItem(PACE_MODE_KEY, mode)
+}
+
+export function getStoredPaceSpeed(): number {
+  const v = parseFloat(_safeGet(PACE_SPEED_KEY) || '')
+  return v >= 0.5 && v <= 2 ? v : 1
+}
+
+export function setStoredPaceSpeed(x: number) {
+  localStorage.setItem(PACE_SPEED_KEY, String(x))
+}
+
 const USER_KEY = 'currentUser'
 
 export function setStoredUser(user: any) {

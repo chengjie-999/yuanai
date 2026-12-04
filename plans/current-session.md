@@ -60,6 +60,21 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 
 ## 最近改动
 
+- **T37-C4 节奏层 v2（2026-12-04，本 commit）**：阅读速度可配（设置页
+  「展示节奏」卡：模式开关 + 0.5x–2x 滑杆，默认 1x=8 字/秒，localStorage
+  chatPaceMode/chatPaceSpeed）+ **拿全后缓冲重放**（replay 默认模式：done 前
+  token 只进缓冲，done/stop/error 后 setTimeout 40ms tick 按阅读速度逐字揭示
+  ——acc 时间比例累计，慢速帧不足一字挂起攒够再出，后台标签节流也走到终点；
+  首字延迟=完整生成时间，用户拍板接受）+ 保流序条件化 flush（只在委派
+  tool_start/tool_end 换泡前即时揭示，usage/任务卡/建议等挂载类事件不打断重放）
+  + 停止语义（生成中停止=按阅读速度揭示完缓冲再收尾不丢内容；重放中停止=
+  快进立即揭示完走正常收尾不标 stopped）+ 朗读同 tick 同步（停止揭示不喂
+  朗读，保持 2026-11-26 拍板）+ p.closing 双收尾守卫 + 边到边 stream 模式保留
+  （T33-C3 逻辑零改动）。测试：后端全量 1393 绿 + build 绿 + E2E 16 绿 1 skip
+  （新增 test_pace_replay_shows_content_after_done：假桥接 E2E-PACE 回显唯一
+  时间标记，断言 done 前 0.8s 文本不在页面、done 后 15s 内出现；发消息前等
+  停止按钮 detached 防 T16 排队污染——三修：排队等待/历史残留换唯一标记/标记
+  截断改 split 提取）。
 - **T37-C3 小元简洁风格 + 项目说明书注入（2026-12-04，本 commit）**：新建
   docs/agents/project-overview.md（项目是什么/架构一句话/五类能力清单/用户/
   开发状态，正文 649 汉字 ≤800 护栏，随大方向同步更新）；云端三注入点挂载

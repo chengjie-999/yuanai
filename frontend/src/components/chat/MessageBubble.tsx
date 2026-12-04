@@ -9,9 +9,10 @@ import { useTheme } from '../../contexts/ThemeContext'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { voiceTtsStream } from '../../api'
 import { LoadingDots, addToken, toSpeechText, splitSpeechSegments, useSecuredUrl, splitSpecialBlocks, fmtTokens, downloadBlob, downloadTs, svgToPngBlob, injectBrandFooter, downloadImage } from './helpers'
-import { BarChartIcon, BotIcon, ClipboardIcon, PlanetIcon, LinkIcon, CheckIcon, CopyIcon, DownloadIcon, SpeakerIcon, EditIcon } from '../icons'
+import { BarChartIcon, BotIcon, ClipboardIcon, PlanetIcon, LinkIcon, CheckIcon, CopyIcon, DownloadIcon, SpeakerIcon, EditIcon, FlagIcon, MoreHorizontalIcon } from '../icons'
 import { isZoomViewerOpen } from './ZoomableImage'
 import MobileSheetMenu, { type MobileMenuItem } from './MobileSheetMenu'
+import BubbleMoreMenu, { type BubbleMoreItem } from './BubbleMoreMenu'
 import BlockLongPress from './BlockLongPress'
 import SourcesBlock from './SourcesBlock'
 // 图表/HTML/SVG 渲染块（T32，2026-12-02 提取至 DiagramBlocks.tsx——候选区/
@@ -139,6 +140,9 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   // 自由复制（2026-11-25 用户诉求「以前长按可自由复制」）：长按菜单开启后
   // 本气泡文字恢复系统可选中（选词复制），再次长按可关闭恢复防误触
   const [freeSelect, setFreeSelect] = useState(false)
+  // T37-C8（2026-12-04）：桌面「⋯」折叠子面板——锚定按钮 + 开合状态
+  const moreBtnRef = useRef<HTMLButtonElement | null>(null)
+  const [moreOpen, setMoreOpen] = useState(false)
   const longPressTimerRef = useRef<number | null>(null)
   // 长按松手后浏览器会补发一次 click（落在菜单遮罩上）→ 吞掉这一次防「菜单即开即关」
   const suppressBackdropClickRef = useRef(false)
@@ -452,6 +456,40 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
 
   // 气泡内操作行（常显，按钮本体 0.65 → 1 hover 微反馈）；
   // 多窗口 P2：执行窗口裁剪——无朗读/点赞/点踩/举报/重新生成/继续生成，只留复制与修改
+  // T37-C8（2026-12-04 用户指令「图标有点多了，保留5个常用的，多余的折叠」）：
+  // 常用平铺=朗读/复制/点赞/点踩/重新生成；其余（分享/保存图片/修改/举报/
+  // 继续生成）折叠进「⋯」锚定子面板（BubbleMoreMenu）
+  const bubbleMoreItems: BubbleMoreItem[] = []
+  if (showActions) {
+    if (!isExec && !isDelegation && onShareMessage && msg.msg_id) {
+      bubbleMoreItems.push({
+        label: '分享', onClick: () => onShareMessage!(msg.msg_id!),
+        icon: <LinkIcon size={15} />,
+      })
+    }
+    if (hasImages && !isExec && !isDelegation) {
+      bubbleMoreItems.push({
+        label: (msg.images?.length || 0) > 1 ? `保存图片（${msg.images!.length}张）` : '保存图片',
+        onClick: () => { void (msg.images || []).forEach((img, i) => { void downloadImage(addToken(img), `xiaoyuan-image-${i + 1}`) }) },
+        icon: <DownloadIcon size={15} />,
+      })
+    }
+    if (isUser) {
+      bubbleMoreItems.push({ label: '修改', onClick: () => onEditStart(index), disabled: loading, icon: <EditIcon size={15} /> })
+    } else if (!isExec && !isDelegation) {
+      if (onReport) {
+        bubbleMoreItems.push({ label: '举报', onClick: () => onReport(index), disabled: loading, icon: <FlagIcon size={15} /> })
+      }
+      if (msg.truncated && onContinue) {
+        bubbleMoreItems.push({
+          label: '继续生成', onClick: onContinue, disabled: loading,
+          icon: <svg {...iconProps} width={15} height={15}><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /></svg>,
+        })
+      }
+    }
+  }
+  // 常用平铺是否存在（纯图片消息等两者皆无时折叠项直接平铺，免「⋯」两步）
+  const flatExists = hasText || (!isUser && !isExec && !isDelegation)
   const bubbleActions = showActions && !isMobile ? (
     <div className="msg-actions" style={{ display: 'flex', gap: 2, justifyContent: 'flex-end', marginTop: 6, marginBottom: -4 }}>
       {hasText && !isUser && !isExec && !isDelegation && (
@@ -491,98 +529,78 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
         )}
       </button>
       )}
-      {/* 分享（2026-11-29 单条消息公开链接）：旧消息无 msg_id 无入口 */}
-      {!isExec && !isDelegation && onShareMessage && msg.msg_id && (
-        <button onClick={() => onShareMessage!(msg.msg_id!)} className="yuan-tip" data-tip="分享" aria-label="分享"
-          style={iconBtnStyle(isUser)}
-          onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
-          onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
-          <LinkIcon size={13} />
-        </button>
-      )}
-      {/* 保存图片（2026-11-29）：气泡内上传图此前无下载入口（仅 SVG 块有） */}
-      {hasImages && !isExec && !isDelegation && (
-        <button onClick={() => { void (msg.images || []).forEach((img, i) => { void downloadImage(addToken(img), `xiaoyuan-image-${i + 1}`) }) }}
-          className="yuan-tip" data-tip={(msg.images?.length || 0) > 1 ? `保存图片（${msg.images!.length}张）` : '保存图片'} aria-label="保存图片"
-          style={iconBtnStyle(isUser)}
-          onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
-          onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
-          <DownloadIcon size={13} />
-        </button>
-      )}
-      {isUser ? (
-        <button onClick={() => onEditStart(index)} disabled={loading} className="yuan-tip" data-tip="修改" aria-label="修改"
-          style={iconBtnStyle(isUser)}
-          onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
-          onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
-          <svg {...iconProps}><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></svg>
-        </button>
-      ) : (isExec || isDelegation) ? null : (
+      {flatExists ? (
         <>
-        <button onClick={() => onFeedback(msg.msg_id || index, index, 'like')} disabled={loading}
-          className="yuan-tip" data-tip={liked ? '取消点赞' : '点赞'} aria-label={liked ? '取消点赞' : '点赞'}
-          style={iconBtnStyle(false, !!liked)}
-          onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
-          onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
-          <svg {...iconProps} fill={liked ? 'currentColor' : 'none'}>
-            <path d="M7 10v12" />
-            <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2h0a3.13 3.13 0 0 1 3 3.88Z" />
-          </svg>
-        </button>
-        <button onClick={() => onFeedback(msg.msg_id || index, index, 'dislike')} disabled={loading}
-          className="yuan-tip" data-tip={disliked ? '取消点踩' : '点踩（内容不会进入记忆）'} aria-label={disliked ? '取消点踩' : '点踩'}
-          style={{ ...iconBtnStyle(false, !!disliked), color: disliked ? 'var(--danger)' : undefined }}
-          onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
-          onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
-          <svg {...iconProps} fill={disliked ? 'currentColor' : 'none'}>
-            <path d="M17 14V2" />
-            <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z" />
-          </svg>
-        </button>
-        {/* 举报（C7 投诉举报机制，2026-10-29）：落工单由管理员处理 */}
-        {onReport && (
-          <button onClick={() => onReport(index)} disabled={loading}
-            className="yuan-tip" data-tip="举报" aria-label="举报"
-            style={iconBtnStyle(false)}
-            onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
-            onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
-            <svg {...iconProps}>
-              <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
-              <line x1="4" x2="4" y1="22" y2="15" />
-            </svg>
-          </button>
-        )}
-        {/* 重新生成：只替换本条气泡（2026-10-25 起不再截断其后消息） */}
-        {onRegenerate && (
-          <button onClick={() => onRegenerate(index)} disabled={loading}
-            className="yuan-tip" data-tip="重新生成" aria-label="重新生成"
-            style={iconBtnStyle(false)}
-            onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
-            onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
-            <svg {...iconProps}><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" /></svg>
-          </button>
-        )}
-        {/* U4 继续生成：回答被 max_tokens 截断（后端 finish_reason=length 标志） */}
-        {msg.truncated && onContinue && (
-          <button onClick={onContinue} disabled={loading}
-            className="yuan-tip" data-tip="让 AI 接着写完整" aria-label="继续生成"
-            style={{
-              marginLeft: 6, padding: '3px 12px', borderRadius: 999,
-              border: '1px solid var(--accent)', background: 'var(--accent-light)',
-              color: 'var(--accent)', fontSize: 12, fontWeight: 600,
-              cursor: loading ? 'default' : 'pointer', lineHeight: 1.6,
-            }}>
-            继续生成
-          </button>
-        )}
+          {!isUser && !isExec && !isDelegation && (
+            <>
+            <button onClick={() => onFeedback(msg.msg_id || index, index, 'like')} disabled={loading}
+              className="yuan-tip" data-tip={liked ? '取消点赞' : '点赞'} aria-label={liked ? '取消点赞' : '点赞'}
+              style={iconBtnStyle(false, !!liked)}
+              onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
+              onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
+              <svg {...iconProps} fill={liked ? 'currentColor' : 'none'}>
+                <path d="M7 10v12" />
+                <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2h0a3.13 3.13 0 0 1 3 3.88Z" />
+              </svg>
+            </button>
+            <button onClick={() => onFeedback(msg.msg_id || index, index, 'dislike')} disabled={loading}
+              className="yuan-tip" data-tip={disliked ? '取消点踩' : '点踩（内容不会进入记忆）'} aria-label={disliked ? '取消点踩' : '点踩'}
+              style={{ ...iconBtnStyle(false, !!disliked), color: disliked ? 'var(--danger)' : undefined }}
+              onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
+              onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
+              <svg {...iconProps} fill={disliked ? 'currentColor' : 'none'}>
+                <path d="M17 14V2" />
+                <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z" />
+              </svg>
+            </button>
+            {/* 重新生成：只替换本条气泡（2026-10-25 起不再截断其后消息） */}
+            {onRegenerate && (
+              <button onClick={() => onRegenerate(index)} disabled={loading}
+                className="yuan-tip" data-tip="重新生成" aria-label="重新生成"
+                style={iconBtnStyle(false)}
+                onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
+                onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
+                <svg {...iconProps}><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" /></svg>
+              </button>
+            )}
+            </>
+          )}
+          {/* T37-C8 折叠组入口：分享/保存图片/修改/举报/继续生成 在子面板 */}
+          {bubbleMoreItems.length > 0 && (
+            <button ref={moreBtnRef} onClick={() => setMoreOpen((v) => !v)}
+              className="yuan-tip" data-tip="更多操作" aria-label="更多操作"
+              style={iconBtnStyle(isUser)}
+              onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
+              onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
+              <MoreHorizontalIcon size={13} />
+            </button>
+          )}
         </>
+      ) : (
+        // 纯图片消息等无常用平铺入口：折叠项直接平铺（免「⋯」两步）
+        bubbleMoreItems.map((it) => (
+          <button key={it.label} onClick={it.onClick} disabled={it.disabled}
+            className="yuan-tip" data-tip={it.label} aria-label={it.label}
+            style={iconBtnStyle(isUser)}
+            onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
+            onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
+            {it.icon}
+          </button>
+        ))
+      )}
+      {moreOpen && bubbleMoreItems.length > 0 && (
+        <BubbleMoreMenu anchorRef={moreBtnRef} items={bubbleMoreItems} onClose={() => setMoreOpen(false)} />
       )}
     </div>
   ) : null
 
-  // 移动端长按菜单项（与桌面操作行一一对应；执行窗口仅复制）
-  // 2026-11-25 用户拍板：菜单居中 + 图标 + 「自由复制」（恢复系统选词复制）
+  // 移动端长按菜单（T37-C8 收敛，双端同构）：常用平铺=朗读/复制/自由复制/
+  // 点赞/点踩；其余（分享/保存图片/修改/举报/重新生成/继续生成/下载 HTML/
+  // 下载图表 PNG）折叠进「⋯ 更多操作」展开组（MobileSheetMenu moreItems）。
+  // 2026-11-25 用户拍板：菜单居中 + 图标 + 「自由复制」（恢复系统选词复制）；
+  // 自由复制保留在常用区（核心入口不藏二级）
   const mobileMenuItems: MobileMenuItem[] = []
+  const mobileMoreItems: MobileMenuItem[] = []
   if (showActions) {
     if (hasText && !isUser && !isExec && !isDelegation) {
       mobileMenuItems.push({ label: speaking ? '打断朗读' : '朗读', onClick: () => toggleRead(),
@@ -590,34 +608,34 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
     }
     if (hasText) mobileMenuItems.push({ label: '复制', onClick: () => { void copyContent() },
       icon: <CopyIcon size={16} /> })
-    // 分享（2026-11-29 单条消息公开链接）：旧消息无 msg_id 无入口；流式期间
-    // 置灰（消息未落库会 404）
-    if (!isExec && !isDelegation && onShareMessage && msg.msg_id) {
-      mobileMenuItems.push({ label: '分享', onClick: () => onShareMessage!(msg.msg_id!),
-        icon: <LinkIcon size={16} />, disabled: loading })
-    }
-    // 保存图片（2026-11-29）：纯图片消息此前无任何菜单——补下载入口
-    if (hasImages) {
-      mobileMenuItems.push({
-        label: (msg.images?.length || 0) > 1 ? `保存图片（${msg.images!.length}张）` : '保存图片',
-        onClick: () => { void (msg.images || []).forEach((img, i) => { void downloadImage(addToken(img), `xiaoyuan-image-${i + 1}`) }) },
-        icon: <DownloadIcon size={16} />,
-      })
-    }
     if (hasText) mobileMenuItems.push(freeSelect
       ? { label: '关闭自由复制', onClick: () => setFreeSelect(false),
           icon: <CheckIcon size={16} /> }
       : { label: '自由复制', onClick: () => setFreeSelect(true),
           icon: <ClipboardIcon size={16} /> })
     if (isUser) {
-      mobileMenuItems.push({ label: '修改', onClick: () => onEditStart(index), disabled: loading,
+      mobileMoreItems.push({ label: '修改', onClick: () => onEditStart(index), disabled: loading,
         icon: <EditIcon size={16} /> })
     } else if (!isExec && !isDelegation) {
       mobileMenuItems.push({ label: liked ? '取消点赞' : '点赞', onClick: () => onFeedback(msg.msg_id || index, index, 'like'), disabled: loading })
       mobileMenuItems.push({ label: disliked ? '取消点踩' : '点踩', onClick: () => onFeedback(msg.msg_id || index, index, 'dislike'), disabled: loading })
-      if (onReport) mobileMenuItems.push({ label: '举报', onClick: () => onReport(index), disabled: loading })
-      if (onRegenerate) mobileMenuItems.push({ label: '重新生成', onClick: () => onRegenerate(index), disabled: loading })
-      if (msg.truncated && onContinue) mobileMenuItems.push({ label: '继续生成', onClick: onContinue, disabled: loading })
+      if (onReport) mobileMoreItems.push({ label: '举报', onClick: () => onReport(index), disabled: loading })
+      if (onRegenerate) mobileMoreItems.push({ label: '重新生成', onClick: () => onRegenerate(index), disabled: loading })
+      if (msg.truncated && onContinue) mobileMoreItems.push({ label: '继续生成', onClick: onContinue, disabled: loading })
+    }
+    // 分享（2026-11-29 单条消息公开链接）：旧消息无 msg_id 无入口；流式期间
+    // 置灰（消息未落库会 404）
+    if (!isExec && !isDelegation && onShareMessage && msg.msg_id) {
+      mobileMoreItems.push({ label: '分享', onClick: () => onShareMessage!(msg.msg_id!),
+        icon: <LinkIcon size={16} />, disabled: loading })
+    }
+    // 保存图片（2026-11-29）：纯图片消息此前无任何菜单——补下载入口
+    if (hasImages) {
+      mobileMoreItems.push({
+        label: (msg.images?.length || 0) > 1 ? `保存图片（${msg.images!.length}张）` : '保存图片',
+        onClick: () => { void (msg.images || []).forEach((img, i) => { void downloadImage(addToken(img), `xiaoyuan-image-${i + 1}`) }) },
+        icon: <DownloadIcon size={16} />,
+      })
     }
   }
   // 块级小功能（2026-11-17 用户拍板：HTML/SVG 块头部按钮手机端隐藏，下载移入长按菜单）
@@ -626,19 +644,24 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
     const htmlSeg = blockSegs.find((s) => s.type === 'html')
     const svgSeg = blockSegs.find((s) => s.type === 'svg')
     if (htmlSeg) {
-      mobileMenuItems.push({ label: '下载 HTML', icon: <DownloadIcon size={16} />, onClick: () => downloadBlob(
+      mobileMoreItems.push({ label: '下载 HTML', icon: <DownloadIcon size={16} />, onClick: () => downloadBlob(
         `xiaoyuan-html-${downloadTs()}.html`,
         `<!-- 内容由 AI 生成 -->\n${injectBrandFooter(buildInlineHtmlSrcDoc(htmlSeg.value, isDark))}`,
         'text/html') })
     }
     if (svgSeg) {
-      mobileMenuItems.push({ label: '下载图表 PNG', icon: <DownloadIcon size={16} />, onClick: () => {
+      mobileMoreItems.push({ label: '下载图表 PNG', icon: <DownloadIcon size={16} />, onClick: () => {
         void svgToPngBlob(svgSeg.value).then((png) => {
           if (png) downloadBlob(`xiaoyuan-chart-${downloadTs()}.png`, png, 'image/png')
           else window.alert('PNG 转换失败：该图表引用了外部资源，请改下 SVG 格式')
         }).catch(() => {})
       } })
     }
+  }
+  // 常用平铺为空（纯图片消息等）：折叠项直接并入平铺，免「⋯ 更多操作」两步
+  if (!mobileMenuItems.length && mobileMoreItems.length) {
+    mobileMenuItems.push(...mobileMoreItems)
+    mobileMoreItems.length = 0
   }
 
   // T33-C1（2026-12-03）：微信式头像——常规 AI/用户气泡横向行布局（头像+
@@ -650,7 +673,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   return (
     <div className="chat-msg-row"
       onContextMenu={isMobile ? (e) => e.preventDefault() : undefined}
-      onTouchStart={isMobile && mobileMenuItems.length ? (e) => {
+      onTouchStart={isMobile && (mobileMenuItems.length || mobileMoreItems.length) ? (e) => {
         // 长按 500ms 弹菜单（滑动取消；松手即清除计时器）；松手补发的 click
         // 由 suppressBackdropClickRef 吞掉防「即开即关」，700ms 后放行后续点按。
         // T16 批次 2 互斥：命中块区域（data-block-area）不弹消息菜单（块长按
@@ -679,8 +702,8 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
       maxWidth: '100%',
       minWidth: 0,  // 溢出修复：防止行内 flex 链把整页撑出横向滚动
     }}>
-      {menuOpen && mobileMenuItems.length > 0 && (
-        <MobileSheetMenu items={mobileMenuItems} onClose={closeMobileMenu} />
+      {menuOpen && (mobileMenuItems.length > 0 || mobileMoreItems.length > 0) && (
+        <MobileSheetMenu items={mobileMenuItems} moreItems={mobileMoreItems} onClose={closeMobileMenu} />
       )}
       {showAvatar && !isUser && <AgentAvatar sender={msg.sender || 'orchestrator'} size={30} />}
       <div style={{

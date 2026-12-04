@@ -24,6 +24,9 @@ export const TerminalIcon = (p: IconProps) => <Svg {...p}><polyline points="4 17
 /* 目录/菜单（三横线，移动端侧栏开关 P5） */
 export const MenuIcon = (p: IconProps) => <Svg {...p}><line x1="4" x2="20" y1="6" y2="6" /><line x1="4" x2="20" y1="12" y2="12" /><line x1="4" x2="20" y1="18" y2="18" /></Svg>
 
+/* 更多（⋯ 三点横排，气泡操作折叠子面板 T37-C8） */
+export const MoreHorizontalIcon = (p: IconProps) => <Svg {...p}><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></Svg>
+
 /* 复制（终端命令复制按钮） */
 export const CopyIcon = (p: IconProps) => <Svg {...p}><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></Svg>
 

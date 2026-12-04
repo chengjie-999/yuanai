@@ -138,6 +138,70 @@ def test_regenerate_button_exists(user_page):
     user_page.wait_for_selector('button[aria-label="重新生成"]', timeout=120000)
 
 
+def test_c8_bubble_actions_collapse(user_page):
+    """T17 C8（T37-C8 气泡操作收敛，2026-12-04 用户指令「保留5个常用的，
+    多余的折叠」）：桌面=常用 5 平铺（朗读/复制/点赞/点踩/重新生成）+
+    「⋯」折叠子面板（分享等，点外侧关闭）；手机=长按 sheet 5 常用 +
+    「更多操作」展开折叠组（分享/重新生成）。主对话 AI 气泡来自 T6 慢用例
+    及历史会话（持久化库）。"""
+    page = user_page
+    page.locator('a[href="/chat"]').first.click()
+    page.wait_for_selector("textarea", state="visible", timeout=15000)
+    rows = page.locator('.msg-actions:has(button[aria-label="朗读"])')
+    assert rows.count() >= 1, "主对话应有带操作行的 AI 气泡（T6 或历史会话）"
+    last = rows.last
+    # 常用 5 平铺 + 折叠入口在；分享不在平铺
+    for label in ("朗读", "复制", "点赞", "点踩", "重新生成"):
+        assert last.locator(f'button[aria-label="{label}"]').count() == 1
+    assert last.locator('button[aria-label="更多操作"]').count() == 1
+    assert last.locator('button[aria-label="分享"]').count() == 0
+    # 点 ⋯ 弹折叠子面板：分享出现；点外侧遮罩关闭
+    last.locator('button[aria-label="更多操作"]').click()
+    pop = page.locator(".bubble-more-pop")
+    pop.wait_for(state="visible", timeout=5000)
+    assert pop.locator('button:has-text("分享")').count() >= 1
+    page.mouse.click(10, 10)
+    pop.wait_for(state="detached", timeout=5000)
+    # 手机端：长按弹底部 sheet——5 常用平铺 + 「更多操作」展开折叠组。
+    # 先等 T6 遗留的 AI 回复完成：空泡（「正在回复…」首字未到）阶段
+    # showActions=false → 无菜单项 → 行级长按处理器不挂载（空泡无内容可
+    # 操作，符合设计）；长按须落在有内容的完成气泡上。「停止」按钮从流
+    # 开始到结束全程在（空泡阶段也有，比 stream-cursor 可靠）——已流完
+    # 则直接跳过
+    stop = page.locator('button[aria-label="停止生成"]')
+    if stop.count() > 0:
+        stop.wait_for(state='detached', timeout=120000)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(400)  # 等 isMobile 重渲染（桌面操作行隐藏）
+    mb = page.locator(".chat-msg-bubble").last
+    mb.evaluate("""(el) => {
+      const t = new Touch({ identifier: 0, target: el, clientX: 195, clientY: 400 });
+      el.dispatchEvent(new TouchEvent('touchstart',
+        { bubbles: true, touches: [t], changedTouches: [t], targetTouches: [t] }));
+    }""")
+    sheet = page.locator(".voice-sheet")
+    sheet.wait_for(state="visible", timeout=5000)
+    # 长按开菜单后 700ms 内松手补发的 click 会被吞（防「即开即关」）——
+    # 等过抑制窗口再点菜单项，否则 onClose 首击被吞菜单不关
+    page.wait_for_timeout(800)
+    for label in ("朗读", "复制", "自由复制", "点赞", "点踩"):
+        assert sheet.locator(f'button:has-text("{label}")').count() >= 1
+    assert sheet.locator('button:has-text("更多操作")').count() == 1
+    assert sheet.locator('button:has-text("分享")').count() == 0
+    sheet.locator('button:has-text("更多操作")').click()
+    assert sheet.locator('button:has-text("分享")').count() >= 1
+    assert sheet.locator('button:has-text("重新生成")').count() >= 1
+    sheet.locator('button:has-text("取消")').click()
+    sheet.wait_for(state="detached", timeout=5000)
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.wait_for_timeout(300)
+    # 视口收窄时应用自动收起侧栏、恢复桌面宽不复位（ChatPage resize 既有
+    # 行为）——重新展开，否则后续用例点不到侧栏里的窗口切换按钮
+    if page.locator('div[aria-label="展开侧栏"]').count() >= 1:
+        page.locator('div[aria-label="展开侧栏"]').click()
+        page.wait_for_timeout(300)
+
+
 def test_workspace_entry_in_cc_window(user_page):
     """T7 工作台入口：顶栏切 CC 窗口 → 「打开工作台」按钮。
     「打开工作台」只在 CC 窗口空态出现——测试账号有历史 CC 会话时恢复非空

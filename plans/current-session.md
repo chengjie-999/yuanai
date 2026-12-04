@@ -60,6 +60,16 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 
 ## 最近改动
 
+- **T37-C3 小元简洁风格 + 项目说明书注入（2026-12-04，本 commit）**：新建
+  docs/agents/project-overview.md（项目是什么/架构一句话/五类能力清单/用户/
+  开发状态，正文 649 汉字 ≤800 护栏，随大方向同步更新）；云端三注入点挂载
+  ——/stream 主提示（静态段 CAPABILITY_NOTE 之后、动态记忆之前，稳定前缀缓存
+  结构不变）+ /stream 回退 _OFFLINE_SYSTEM_PROMPT 模块级 + claude-stream 回退
+  offline_prompt——用户问「能干什么/项目是什么」直接可答；orchestrator.md +
+  cloud_fallback.md 工作方式加简洁硬性风格（先给结论再展开，要点式，不铺陈
+  背景）；T22 白名单 + llms.txt 加 project-overview（智能体面同步可见）。
+  测试 5 项新（≤800 字护栏/加载器/两卡简洁风格/回退注入/端点无鉴权）；
+  全量 1393 绿 + build 绿。
 - **T37-C2 git 自建库约定（2026-12-04，本 commit）**：BRIDGE_SYSTEM_PROMPT 静态段
   追加【git 自建库约定】（写代码前检查是否 git 仓库，不是则 git init 自建——
   无需审批，commit 仍需云端审批）；bridge_policy `_DEFAULT_BASH_ALLOW` 补

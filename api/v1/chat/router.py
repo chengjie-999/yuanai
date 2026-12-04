@@ -164,6 +164,17 @@ try:
 except Exception:
     pass
 
+# T37 C3（2026-12-04）：项目说明书（docs/agents/project-overview.md，≤800 字
+# 单一事实源，随大方向变化同步更新）——云端主对话系统提示挂载该卡，
+# 用户问「你能干什么/项目是什么」直接可答（/stream 回退同用）
+try:
+    from yuanai_core.agent_docs import agent_doc as _agent_doc
+    _OVERVIEW = _agent_doc("project-overview")
+    if _OVERVIEW:
+        _OFFLINE_SYSTEM_PROMPT += "\n\n" + _OVERVIEW
+except Exception:
+    _OVERVIEW = ""
+
 
 def _save_chat_image(session_id: str, data_url: str) -> str:
     """将 base64 data URL 保存为文件，返回访问 URL。非 base64 原样返回。
@@ -997,6 +1008,10 @@ async def chat_stream(req: ChatRequest, request: Request):
         # 与前端拼装一致（此前只在 ChatPage 拼接、服务端实际不生效）
         from config.settings import CHAT_SYSTEM_PROMPT, CAPABILITY_NOTE
         system_prompt = f"{CHAT_SYSTEM_PROMPT}\n\n{CAPABILITY_NOTE}".strip()
+        # T37 C3（2026-12-04）：项目说明书注入（静态段在 CAPABILITY_NOTE 之后、
+        # 动态记忆之前——保持稳定前缀缓存结构不变）
+        if _OVERVIEW:
+            system_prompt = f"{system_prompt}\n\n{_OVERVIEW}"
         # 注意（2026-10-17）：桥接路径不在此注入自报——本地统筹用自己的
         # orch_model（AGENT_MODEL_MAP）注入，此处用 req.model 会造成两条互斥
         # 的「你实际运行的模型 ID」；自报注入只在云端回退分支做
@@ -1349,6 +1364,9 @@ async def claude_stream(req: ChatRequest, request: Request):
                 offline_prompt += "\n\n" + _CC_DOC
         except Exception:
             pass
+        # T37 C3（2026-12-04）：项目说明书注入（「能干什么/项目是什么」直接可答）
+        if _OVERVIEW:
+            offline_prompt += "\n\n" + _OVERVIEW
         # 模型如实自报（2026-10-17 补齐：claude-stream 回退此前漏注入）
         from yuanai_core.core.lc import resolve_model_id
         from config.settings import self_report_text

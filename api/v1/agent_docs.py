@@ -29,6 +29,7 @@ _PUBLIC_DOCS = {
     "claude": "CLAUDE.md",
     "terminal-guide": "docs/terminal-guide.md",
     "acceptance": "docs/acceptance-checklist.md",  # 部署验收规范（2026-11-28 用户立规，验收清单不敏感公开）
+    "project-overview": "docs/agents/project-overview.md",  # T37 C3（2026-12-04）项目说明书（注入主对话同源）
 }
 _CREDENTIAL_DOCS = {
     "todo": "plans/todo-2026-11.md",

@@ -8,6 +8,7 @@
 - [开发规范与纪律（CLAUDE.md）](/api/v1/agents/claude.md): 项目定位、启动方式、不可妥协纪律与文档指针（细节文档在仓库 docs/：架构/功能/后台纪律/UI 规范/经验教训）
 - [终端指南](/api/v1/agents/terminal-guide.md): 本地终端（yuan / yuancc）使用说明
 - [部署验收规范](/api/v1/agents/acceptance.md): 每批功能交付的验收清单与流程（管理员验收通过才部署）
+- [项目说明书](/api/v1/agents/project-overview.md): 项目是什么、架构一句话、五类能力清单、用户与开发状态（注入主对话系统提示同源）
 
 ## 开发待办（需凭据）
 

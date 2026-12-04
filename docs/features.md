@@ -109,6 +109,14 @@
 - **2026-11-09 打包发布 v20261108 最终版**：此前 19:42 的产物早于角色串线三连修（ea80abd）与托盘菜单修复——重打后双产物已上传生产（exe sha256 d6e5b495… / setup 17e7a8c7…，生产清单核对一致，installer=True，默认 20261108；旧版 20261030-135832 已删，保留 1107/1108）；本机托盘已换新 exe（日志确认已连接云端、selenium 报错消失、菜单「账号：」行 my-profile 实测 200 绑定成功）。两处收尾修复：① 托盘菜单动态刷新——`update_menu()` 只重估勾选态不增删菜单项，发现新版/账号归属变化必须走 `self._icon.menu = self._build_menu()` 整体重建（「立即更新」项此前从未出现）② claude_delegate 补 `import sys`——ea80abd 引入 `getattr(sys, "frozen")` 冻结判定但漏导入，agent/tools 整包 import 即崩 NameError（源码/冻结双模式，回归测试抓出）
 - **桌宠窗口缩放**：UI 滑杆最小 0.5，config-slot-0.json 直写 `scale` 可突破（0.3=65×81，2026-11-08 实测）——见记忆 dsh-pet-config
 
+## 本地能力开放口径（T39，2026-12-04 用户立项「本地 agent 相关的就不提供给普通用户了」）
+
+普通用户=纯云端对话体验，全程不见本地 Agent 概念；管理员（设备绑定）零变化。**判定单点**：`api/v1/auth/router.py` `_user_has_local_access`——admin / CC 桥接白名单用户名 / 存在 enabled 设备行（已绑定或管理员签发待装码）→ True；三处用户载荷注入 `has_local_access`（密码登录/邮箱登录//auth/check）。
+
+- **后端端点守卫（安全层，前端可绕过故端点自己守）**：`/agent/my-code` GET/POST、`/agent/download-exe` → 无权限 403；`/agent/downloads` → 空清单平滑降级；`/agent/status`、`/commands`、`/cwd` 已有设备绑定守卫；`/agent/register` 公开（安装码即凭证）；exe 自动更新走静态 version.json 不受影响
+- **前端收敛（体验层，fail-open：`has_local_access !== false` 旧缓存放行，安全靠后端兜底）**：侧栏本地清单隐藏（ChatPage handleSwitchKind 单一漏斗覆盖侧栏/深链/任务卡/指示条）、chatMode 默认 cloud、AgentPage 仅留用量卡、UserPage 隐藏「本机 Agent」行并新增「用量与充值」直达入口、顶栏 AgentStatus 链接与 /agent 路由同口径
+- **引导流**：管理员后台签发待装码（secret="" 设备行）→ 该用户即获本地能力（has_local_access=True 支撑引导期）——管理员签发是唯一下发路径，自服务取码对普通用户 403
+
 ## 第三批（2026-11-06：N3 三态 / N1 多设备 / V1-4 分享）
 
 - **N3 云端/本地三态（f2a8b79）**：ChatRequest.chat_backend（auto/cloud/local）；cloud 跳过桥接、local 离线 SSE 报错不回退；用户命令 route_chat_backend 关键词判定 → backend_event；模型工具 set_chat_backend（L1）拦截发事件；前端输入区「云端/自动/本机」分段开关（localStorage 持久化）；_bridge_sse prefix_events 列表

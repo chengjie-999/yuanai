@@ -397,7 +397,10 @@ function RelationCard() {
 }
 
 
-export default function AgentPage({ userId }: { userId?: number }) {
+export default function AgentPage({ userId, hasLocalAccess }: { userId?: number; hasLocalAccess?: boolean }) {
+  // T39（2026-12-04）：普通用户（无设备绑定，服务端 has_local_access=false）只留
+  // 「我的用量」——下载/运行状态/关系图/能力矩阵/活动记录全是本地智能体概念，
+  // 对其整体不渲染（顶栏入口同时隐藏，直达 URL 也不见本地字样）
   const [agents, setAgents] = useState<any[]>([])
 
   const load = async () => {
@@ -430,10 +433,12 @@ export default function AgentPage({ userId }: { userId?: number }) {
         {/* 我的用量（2026-10-30 用户拍板：与 Agent 写一起）：应计/已收/显示金额/调用 */}
         <MyUsageCard />
 
-        {/* 下载与安装（2026-10-30 自设置页迁入）：版本列表 + 安装码 + 使用指南 */}
-        <AgentDownloadCard />
+        {/* 下载与安装（2026-10-30 自设置页迁入）：版本列表 + 安装码 + 使用指南；
+            T39（2026-12-04）：仅开放本地能力者可见 */}
+        {hasLocalAccess && <AgentDownloadCard />}
 
-        {/* 运行状态 */}
+        {/* 运行状态（T39：仅开放本地能力者可见） */}
+        {hasLocalAccess && (
         <div style={{ background: 'var(--bg-primary)', borderRadius: 12, border: '1px solid var(--border)', padding: '20px 24px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{
@@ -464,11 +469,14 @@ export default function AgentPage({ userId }: { userId?: number }) {
             </div>
           )}
         </div>
+        )}
 
-        {/* 智能体关系（T30 P1-8）：星型通话制关系图——统筹居中、本地环绕 */}
-        <RelationCard />
+        {/* 智能体关系（T30 P1-8）：星型通话制关系图——统筹居中、本地环绕；
+            T39（2026-12-04）：仅开放本地能力者可见 */}
+        {hasLocalAccess && <RelationCard />}
 
-        {/* 能力矩阵 */}
+        {/* 能力矩阵（T39：仅开放本地能力者可见） */}
+        {hasLocalAccess && (
         <div style={{ background: 'var(--bg-primary)', borderRadius: 12, border: '1px solid var(--border)', overflow: 'hidden' }}>
           <div style={{ padding: '14px 24px', borderBottom: '1px solid var(--border-light)', fontWeight: 600, fontSize: 14, color: 'var(--text-primary)', background: 'var(--bg-secondary)' }}>
             能力矩阵
@@ -493,9 +501,10 @@ export default function AgentPage({ userId }: { userId?: number }) {
             </div>
           ))}
         </div>
+        )}
 
-        {/* 活动记录 */}
-        {myAgents.map((a, i) => {
+        {/* 活动记录（T39：仅开放本地能力者可见） */}
+        {hasLocalAccess && myAgents.map((a, i) => {
           const acts = a.activities || []
           if (acts.length === 0) return null
           return (

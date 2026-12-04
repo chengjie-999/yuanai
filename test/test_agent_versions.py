@@ -114,15 +114,15 @@ class TestAgentVersions:
         assert _upload(client, ah, "bad/name").status_code == 400  # 路径穿越/非法字符
         assert _upload(client, ah, "a" * 40).status_code == 400  # 超长
 
-    def test_user_downloads_endpoint(self, client, auth_headers, admin_jwt, tmp_downloads):
-        if not auth_headers:
-            pytest.skip("需要有效登录凭据")
+    def test_user_downloads_endpoint(self, client, admin_jwt, tmp_downloads):
         # 未登录 → 401
         assert client.get("/api/v1/agent/downloads").status_code == 401
         ah = {"Authorization": f"Bearer {admin_jwt}"}
         _upload(client, ah, "u001")
-        # 登录用户可读清单（含默认标记）
-        resp = client.get("/api/v1/agent/downloads", headers=auth_headers)
+        # admin → 完整清单（含默认标记）；普通用户空清单断言在
+        # test_t39_local_access.py（auth_headers 账号历史测试留了设备行，
+        # 不代表干净普通用户，不在此断言）
+        resp = client.get("/api/v1/agent/downloads", headers=ah)
         assert resp.status_code == 200
         d = resp.json()
         assert d["default_version"] == "u001"

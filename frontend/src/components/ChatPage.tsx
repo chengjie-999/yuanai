@@ -113,6 +113,10 @@ function parseHistory(history: any[]): ChatMessage[] {
 }
 
 export default function ChatPage({ user }: { user?: any }) {
+  // T39（2026-12-04）：本地能力信号（服务端 /auth/check·登录载荷 has_local_access）。
+  // 「!== false」=旧缓存无此键时放行（admin 老缓存不闪失本地 UI），首次软校验
+  // 后收敛；普通用户侧栏本地清单/执行窗口深链/下载引导全部据此隐藏
+  const hasLocalAccess = user?.has_local_access !== false
   const [sessions, setSessions] = useState<SessionInfo[]>([])
   const [currentSid, setCurrentSid] = useState<string>('')
   // 上下文用量徽标（2026-11-06）：当前会话 id 写入模块级 store → 顶栏徽标
@@ -156,7 +160,9 @@ export default function ChatPage({ user }: { user?: any }) {
   const [expandedImage, setExpandedImage] = useState<string | null>(null)
   // 聊天模式（内部自动切换，不再暴露下拉框——微信式群聊由 @指定接管）：
   // local=本地统筹 Agent（默认）→ 本地离线时自动落 cloud；claude 模式已并入 @Claude Code
-  const [chatMode, setChatMode] = useState<'local' | 'cloud' | 'claude'>('local')
+  // T39（2026-12-04）：普通用户无本地能力，初始即 cloud（local 也会被离线兜底切走，
+  // 直接起 cloud 省一次切换）
+  const [chatMode, setChatMode] = useState<'local' | 'cloud' | 'claude'>(hasLocalAccess ? 'local' : 'cloud')
   // 娱乐模式（E1）：work 现状 / entertainment 纯云端陪伴式对话——localStorage 持久化；
   // 开启时强制云端（chat_mode=entertainment 后端跳过 Agent 桥接），@指定与聊天模式不可用
   const [entMode, setEntMode] = useState(() => {
@@ -995,6 +1001,10 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     // sweep 审查修复：娱乐模式不进入执行窗口——切换器/模式菜单在娱乐下隐藏，
     // 进窗后无出口（历史任务卡/指示条 chip 仍可触发），困住用户
     if (entMode && kind !== 'chat') return false
+    // T39（2026-12-04）：本地执行窗口仅开放本地能力者可用——普通用户无本地
+    // Agent，侧栏已无入口，这里兜住深链/任务卡/指示条等一切残留触发路径
+    //（返回 false 时深链回落主对话）
+    if (kind !== 'chat' && !hasLocalAccess) return false
     if (!guardBusySession()) return false
     // 审查修复①：全链序号守卫——快速连点不同智能体时，先发出的 listSessions
     // 迟到不得覆盖新窗口的列表/会话
@@ -2180,7 +2190,7 @@ ${full}
     `}</style>
     <div style={{ height: '100%', display: 'flex', position: 'relative' }}>
       <Sidebar sessions={sessions} currentSid={currentSid} sidebarOpen={sidebarOpen} isMobile={isMobile}
-        agents={windowAgentRows} orchestratorBadge={pendingApprovalCount}
+        agents={hasLocalAccess ? windowAgentRows : []} orchestratorBadge={pendingApprovalCount}
         activeKind={agentKind} onSwitchKind={handleSwitchKind} showSwitcher={!entMode}
         onNewSession={handleNewSession} onSelect={handleSelectSession} onDelete={handleDeleteSession} onRename={handleRenameSession} onDemoteMain={handleDemoteMain} onOpenTrash={openTrash} onShare={handleShareSession} />
 

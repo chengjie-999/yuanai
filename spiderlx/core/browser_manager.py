@@ -189,8 +189,14 @@ class BrowserManager:
             return False
         try:
             if self._browser.page.is_closed():
+                logger.info("页面已关闭，清理浏览器实例")
+                self._force_cleanup()
                 return False
-            return self._browser.browser.is_connected()
+            if not self._browser.browser.is_connected():
+                logger.info("浏览器连接断开，清理实例")
+                self._force_cleanup()
+                return False
+            return True
         except Exception as e:
             logger.warning("浏览器检测失效: %s", e)
             self._force_cleanup()

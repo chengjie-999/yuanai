@@ -76,7 +76,7 @@ def load_agent_tools() -> List[BaseTool]:
 
 def load_automation_tools() -> List[BaseTool]:
     """自动化 Agent 专用工具集：
-    - 全部 38 个 agent/tools/ 专用工具（浏览器、审核、Cookie、截图）
+    - 全部 agent/tools/ 专用工具（浏览器、Cookie、截图监控）
     - 仅加载 memory + knowledge 共享工具（上下文相关）
     - 排除：计算器、天气、数据分析、爬取、文件、统计（与自动化无关）
     """
@@ -103,6 +103,8 @@ automation_tools = load_automation_tools()
 
 # ===================== 自动化 Agent 工具分组 =====================
 # 按关键词匹配加载子集，节省 ~55% token
+# T42 C2（2026-12-05）：audit 组随 audit_tools.py 退役删除；browser 组换芯
+# Playwright 结构化感知三件套（snapshot 拿 ref → click/type 精确操作）。
 
 AUTOMATION_TOOL_GROUPS = {
     "browser": {
@@ -111,38 +113,20 @@ AUTOMATION_TOOL_GROUPS = {
         "get_browser_status", "get_current_url",
         "refresh_page", "load_cookies", "save_cookies",
         "take_browser_screenshot",
+        "browser_snapshot", "browser_click", "browser_type", "browser_wait_for",
         "cookies_to_requests", "cookies_to_header",
-    },
-    "audit": {
-        "get_task_cards", "start_task", "go_home", "save_page_html",
-        "get_question_info", "submit_task",
-        "zoom_question", "restore_question_view",
-        "mark_question_correct", "confirm_rejection",
-        "scroll_canvas", "click_canvas",
-        "load_page_cookies", "save_page_cookies",
-        "get_page_status",
     },
     "monitor": {
         "take_screenshot", "list_monitors",
-    },
-    "knowledge": {
-        "retrieve_annotation_spec", "retrieve_audit_steps",
-        "save_audit_feedback", "get_important_examples",
-        "get_audit_feedback", "get_recent_feedbacks",
-        "analyze_audit_errors",
     },
 }
 
 AUTOMATION_INTENT_KEYWORDS = {
     "browser":   {"打开", "启动", "关闭", "浏览器", "网页", "网站", "刷新",
                   "cookie", "登录", "browser", "launch", "open", "close",
-                  "chrome", "页面", "导航"},
-    "audit":     {"审核", "题目", "任务", "提交", "驳回", "标记", "标注",
-                  "评分", "批改", "audit", "review", "question", "mark",
-                  "submit", "小猿", "众包", "canvas", "画布"},
+                  "chrome", "页面", "导航", "点击", "输入", "填写", "快照",
+                  "感知", "click", "type", "snapshot", "自动化", "操作"},
     "monitor":   {"截图", "屏幕", "显示器", "monitor", "screenshot", "截屏"},
-    "knowledge": {"规范", "步骤", "反馈", "错误分析", "案例", "参考",
-                  "knowledge", "feedback", "spec", "annotation"},
 }
 
 

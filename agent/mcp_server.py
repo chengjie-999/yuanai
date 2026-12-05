@@ -118,7 +118,7 @@ def _identity_hint(what: str) -> str:
 
 
 def _automation_agent():
-    """自动化 react Agent 惰性构造（selenium 等重依赖只在调用时导入）"""
+    """自动化 react Agent 惰性构造（playwright 等重依赖只在调用时导入）"""
     from agent.agents.automation import AutomationAgent
     return AutomationAgent()
 

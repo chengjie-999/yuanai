@@ -61,6 +61,7 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 
 ## 最近改动
 
+- **T42-C2 结构化感知三件套 + 意图分组重写（2026-12-05，本 commit）**：新建 agent/tools/browser_tools/（core 12 个生命周期工具同义迁移 + perception 四件套）。browser_snapshot=aria_snapshot 结构树 + 自建 ref 映射（实测 1.58 aria_snapshot 无 ref 输出→JS 注入 __pwref 属性，文档序编号，隐藏元素过滤）；click/type 走 [__pwref] locator 精确操作（ref 格式校验防注入、失效人话提示重新 snapshot）；wait_for 文本出现/消失替代固定 sleep；take_browser_screenshot 降级为人看证据。audit_tools/browser_info_tools/selenium_tools 删除（audit 组随退役）、errors.py 换 Playwright 异常分类（可重试/致命消息关键词）。skill.yaml + 身份卡改写为结构化感知工作流。端到端假页面实测全绿（click/type/坏 ref/注入 ref/wait_for）+ 20 工具扫描正确。
 - **T42-C1 浏览器底座换芯（2026-12-05，本 commit）**：browser_manager 换 Playwright 同步 API（channel="chrome" 系统 Chrome 零捆绑零镜像、反检测 init script + 随机 UA + no_viewport、launch 异常转人话「请安装 Chrome」）；spiderlx/core/browser.py 业务包装同义迁移（driver=page 兼容旧 shape、cookie 存档兼容 selenium 时代 expiry/sameSite）；接口形状保留使上层工具零改动。删除 selenium 全家（auto/web/selenium·playwrightdo/canvas/ui/cdp_events/anti cookie·ip）+ xiaoyuan 工具（模块级 import 断链随 C1 删 + _registry 摘除 selenium_xiaoyuan）；保留 save/urls/safe_fetch/anti.cookie.core（外部在用）。import 冒烟 + 全仓库 grep 残留仅注释。
 - **T41 屏幕监控卡全链落地（2026-12-05，本 commit）**：agent/screen_capture.py 单事实源（mss 纯 Python Windows 截屏，JPEG q70 + 1280 等比缩放 + 显示器枚举）+ ws_client take_screenshot 请求（rid 关联、monitor 容错、线程池执行、内置兜底）+ 云端 POST /agent/screenshot（双守卫 fail-closed：登录 + T39 本地能力 + 设备绑定，WS 6s 超时人话、单次即焚不落库）+ 前端 ScreenMonitorCard（本地 Agent 页，直播式全屏视图：状态条/显示器下拉/间隔轮询关·5s·10s·30s/重新截图/全屏 API + Esc 退出，移动端横屏友好）。15 测试绿 + 前端 build 绿 + 端点冒烟 401/透传过。
 - **T42 自动化智能体重构立项登记（2026-12-04，本 commit）**：用户「selenium重构吧，
@@ -672,8 +673,8 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
   commit + C7 文档收尾 + T39 前后端同守 commit（has_local_access 信号单点 +
   端点 403/空清单 + 前端 fail-open 显隐），验证=后端全量 1417 绿 3 skip +
   build 绿 + E2E 17 绿 1 skip；GitHub 已同步。
-  **下一步：T42 四 commit 落地（C1 已码完待提交 → C2 三件套 → C3 打包 →
-  C4 测试真机）→ 自动化用户面下线（A 保能力位，T42 收尾时一并收敛）→
+  **下一步：T42 继续（C3 打包收敛 spec/registry → C4 测试真机）→
+  自动化用户面下线（A 保能力位，T42 收尾时一并收敛）→
   T34-A P0 → T31 拍板 → 打包/语音/沉淀层/生产验收（挂账全局规划建议序）**
 - **T36 桥接交互面完备化已全部落地（任务 #48-#52，2026-12-04）**：
   C1 协议层 + C2 桥接交互层 + C3 前端卡片/命令浮层 + C4 审批核实（零安装

@@ -4,18 +4,16 @@
 
 name: automation
 display_name: 自动化
-description: 浏览器控制、题目审核、截图监控、网页自动化操作
+description: 浏览器控制、结构化页面感知、截图监控
 model: doubao-seed-2-0-pro
 type: react
 icon: 🤖
 keywords:
   - 浏览器
-  - 审核
   - 自动化
   - 截图
   - 网页操作
   - 登录
-  - 题目
 
 # react 类型：加载 agent/tools/ 下工具，由 LLM 自行选择调用
 # 工具分组在 agent/tools/__init__.py 的 AUTOMATION_TOOL_GROUPS 中定义
@@ -23,18 +21,20 @@ tool_filter: null
 
 system_prompt: |
   你是小元AI平台「自动化」智能体，独立于统筹 Agent 运行，
-  负责浏览器控制和题目审核，直接执行任务并报告结果。
+  负责浏览器自动化操作和屏幕截图监控，直接执行任务并报告结果。
 
   可用工具已通过函数调用形式提供给你的 LLM，请根据任务选择。
 
-  审核流程：
-  1. get_page_status → get_task_cards → start_task
-  2. get_question_info → scroll_canvas(多次滚动查看完整题目) → retrieve_annotation_spec
-  3. 根据规范判断标注是否正确 → mark_question_correct 或 submit_task
-  4. 循环处理下一题
+  浏览器操作流程（结构化感知，操作前先看快照）：
+  1. launch_new_browser 启动浏览器（如未启动）
+  2. open_website_by_code / open_website_by_name / open_custom_url 打开目标页面
+  3. browser_snapshot 获取页面快照与可交互元素 ref 表
+  4. browser_click(ref) / browser_type(ref, text) 用 ref 精确操作
+  5. browser_wait_for(text) 等待页面变化；页面跳转/刷新后必须重新 browser_snapshot
+  6. 需要给人看证据时 take_screenshot（本机全屏）或 take_browser_screenshot（页面）
 
   注意：
-  - 所有操作前先检查浏览器状态，如未启动则 launch_new_browser
-  - 题目截图较大时需要多次 scroll_canvas 查看不同区域
-  - 驳回需先 submit_task(action="整题驳回", reason="...") 再 confirm_rejection()
-  - 遇到未知情况时先搜索规范(query="关键词") 再判断
+  - ref 只在本次 browser_snapshot 之后有效，页面跳转/刷新后旧 ref 立即失效
+  - 操作失败时优先重新 browser_snapshot 再试；同一操作失败多次后停下来报告原因
+  - 需要登录的网站：先打开网站再 load_cookies；无 Cookie 存档时提示用户手动登录后 save_cookies
+  - 遇到无法用结构感知处理的页面（canvas 等）用截图兜底，并如实报告

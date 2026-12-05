@@ -92,6 +92,12 @@ class AgentWSClient:
         返回 {"ok","cwd","detail"}；handler 抛 ValueError → 回 ok=False）"""
         self._on_cwd_set = handler
 
+    def on_screenshot(self, handler: Callable[[int], dict]):
+        """注册屏幕截图回调（T41 2026-12-05：Agent 页「屏幕监控」卡数据源——
+        云端 take_screenshot → 本机 mss 抓取；返回 {ok,image,width,height,
+        monitors,detail}。未注册时 ws_client 内置 screen_capture 兜底实现。"""
+        self._on_screenshot = handler
+
     def on_auth_rejected(self, handler: Callable[[str], None]):
         """注册凭据被拒回调（T3 注销兜底：账号注销/设备解绑/冻结 → 握手 401/403）
         ——云端凭据永久失效，盲重连无意义：通知托盘引导重新注册并停止连接循环"""
@@ -199,6 +205,9 @@ class AgentWSClient:
                     elif msg_type in ("get_cwd", "set_cwd"):
                         # T37 C1（2026-12-04）：CC 工作目录查询/切换——回 cwd_response
                         await self._handle_cwd(msg)
+                    elif msg_type == "take_screenshot":
+                        # T41（2026-12-05）：屏幕截图——回 screenshot_response
+                        await self._handle_screenshot(msg)
                     else:
                         logger.debug("未知消息类型: %s", msg_type)
 
@@ -286,6 +295,40 @@ class AgentWSClient:
             try:
                 await self._ws.send(json.dumps({
                     "type": "cwd_response",
+                    "request_id": rid,
+                    "data": result,
+                }, ensure_ascii=False))
+            except Exception:
+                pass
+
+    async def _handle_screenshot(self, msg: dict):
+        """T41（2026-12-05）：屏幕截图——回 screenshot_response 事件
+        （request_id 关联，云端 pending 队列收）。mss 抓取是阻塞操作，
+        走线程池不拖消息循环；未注册回调时用 screen_capture 内置实现；
+        任何异常 → ok=False + 人话 detail，绝不拖垮消息循环。"""
+        rid = msg.get("request_id", "")
+        monitor = 0
+        try:
+            monitor = int(msg.get("monitor", 0) or 0)
+        except (TypeError, ValueError):
+            pass
+        handler = getattr(self, "_on_screenshot", None)
+        if handler is None:
+            from agent.screen_capture import capture_for_ws
+            handler = capture_for_ws
+        try:
+            loop = asyncio.get_running_loop()
+            result = await loop.run_in_executor(None, handler, monitor)
+            if not isinstance(result, dict):
+                result = {"ok": False, "detail": "本机返回异常"}
+            result.setdefault("ok", False)
+        except Exception as e:
+            logger.warning("截图回调异常: %s", e)
+            result = {"ok": False, "detail": f"截图失败：{type(e).__name__}"}
+        if self._ws:
+            try:
+                await self._ws.send(json.dumps({
+                    "type": "screenshot_response",
                     "request_id": rid,
                     "data": result,
                 }, ensure_ascii=False))

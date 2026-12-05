@@ -113,6 +113,31 @@ async def set_agent_cwd(agent_id: str, path: str, timeout: float = 8.0) -> dict:
     return snap
 
 
+async def _screenshot_ws_call(agent_id: str, monitor: int, timeout: float = 6.0) -> dict:
+    """T41（2026-12-05）：截屏 WS 请求（pending 队列机制同 cwd；截屏执行含
+    mss 抓取+JPEG 压缩给 6s）。离线/超时/异常一律 ok=False + 人话 detail。
+    单次即焚——响应不落库不缓存（截屏=屏幕全部内容敏感数据）。"""
+    ws = _get_connected(agent_id)
+    if not ws:
+        return {"ok": False, "detail": "本机 Agent 离线"}
+    rid = f"shot-{secrets.token_hex(8)}"
+    q = get_pending_queue(rid)
+    _pending_owner[rid] = agent_id
+    try:
+        await ws.send_json({"type": "take_screenshot", "request_id": rid,
+                            "monitor": int(monitor)})
+        try:
+            event = await asyncio.wait_for(q.get(), timeout=timeout)
+        except asyncio.TimeoutError:
+            return {"ok": False, "detail": "本机 Agent 响应超时"}
+        data = (event.get("data") or {}) if isinstance(event, dict) else {}
+        if not isinstance(data, dict) or not data.get("image"):
+            return {"ok": False, "detail": data.get("detail") or "本机返回异常"}
+        return data
+    finally:
+        cleanup_pending(rid)
+
+
 def _get_agent_status(request: Request, include_activities: bool = False) -> list[dict]:
     """返回 Agent 状态列表（admin 看全部，普通用户只看自己的）"""
     from api.v1.auth.utils import verify_token
@@ -286,6 +311,31 @@ async def agent_cwd_set(request: Request, req: SetCwdRequest):
     主目录；成功后下一条消息起生效）。前端拿到 ok=False 显示 detail 人话。"""
     agent_id = _require_bound_agent(request)
     return await set_agent_cwd(agent_id, req.path)
+
+
+class ScreenshotRequest(BaseModel):
+    monitor: int = 0
+
+
+@router.post("/screenshot")
+async def agent_screenshot(request: Request, req: ScreenshotRequest):
+    """T41（2026-12-05）：屏幕截图——Agent 页「屏幕监控」卡数据源。
+
+    双守卫：登录 + 设备绑定（403 未绑定）+ 本地能力开放（_require_local_access，
+    截屏=屏幕全部内容敏感数据，fail-closed）。响应不落库不缓存（单次即焚）。"""
+    from api.v1.auth.utils import verify_token
+    from api.v1.middleware import _extract_token
+
+    token = _extract_token(request)
+    payload = verify_token(token) if token else None
+    if not payload:
+        raise HTTPException(status_code=401, detail="未登录")
+    uid = int(payload["user_id"])
+    _require_local_access(uid)
+    agent_id = _get_bound_agent_id(uid)
+    if not agent_id:
+        raise HTTPException(status_code=403, detail="当前账号未绑定本地智能体")
+    return await _screenshot_ws_call(str(agent_id), req.monitor)
 
 
 class AgentRegisterRequest(BaseModel):

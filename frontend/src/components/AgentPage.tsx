@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { API_BASE, headers, safeJson, authHeaders, getToken } from '../api'
 import { SUB_AGENTS } from '../config/agents'
 import { ErrorBoundary } from './ErrorBoundary'
+import ScreenMonitorCard from './agent/ScreenMonitor'
 
 /* 我的用量卡（2026-10-30）：用户本人 API 成本展示——只展示计费价
    （真实成本为平台内部口径，普通用户不显示）。
@@ -469,6 +470,12 @@ export default function AgentPage({ userId, hasLocalAccess }: { userId?: number;
             </div>
           )}
         </div>
+        )}
+
+        {/* 屏幕监控（T41 2026-12-05）：截取绑定设备当前屏幕——会议直播式
+            全屏视图；仅开放本地能力者且 Agent 在线时可见（离线截不了） */}
+        {hasLocalAccess && mainOnline && (
+          <ScreenMonitorCard deviceName={mainAgent?.agent_name} />
         )}
 
         {/* 智能体关系（T30 P1-8）：星型通话制关系图——统筹居中、本地环绕；

@@ -34,6 +34,12 @@ a = Analysis(
         # 终端 TUI v4 Textual 渲染层（2026-11-15）：CSS 资源文件随包分发
         # （打包批次验证：启动失败仍回退 v3 ptk 路径，非致命）
         *collect_data_files('textual'),
+        # Playwright node driver（T42 C3 2026-12-05）：无官方 pyinstaller hook，
+        # driver（node.exe + package）必须随包分发——frozen 下 _driver.py 按
+        # __file__ 相对定位 _MEIPASS/playwright/driver/node.exe。
+        # 浏览器二进制零捆绑（channel="chrome" 走系统 Chrome），driver 是
+        # playwright 本身的运行器，无法省。
+        *collect_data_files('playwright'),
     ],
     hiddenimports=[
         'yuanai_core', 'yuanai_core.core', 'yuanai_core.core.lc', 'yuanai_core.core.chat', 'yuanai_core.core.schemas',
@@ -67,22 +73,17 @@ a = Analysis(
         'agent.scripts', 'agent.scripts.registry', 'agent.scripts.tools',
         'agent.agents', 'agent.agents.base', 'agent.agents.automation',
         'agent.tools', 'agent.tools._registry', 'agent.tools.errors',
-        'agent.tools.selenium_tools', 'agent.tools.selenium_tools.core', 'agent.tools.selenium_tools.xiaoyuan',
+        'agent.tools.browser_tools', 'agent.tools.browser_tools.core', 'agent.tools.browser_tools.perception',
         'agent.audit', 'agent.audit.core', 'agent.audit.parser',
         'agent.rag',
-        'spiderlx', 'spiderlx.core.browser_manager', 'spiderlx.core.cdp_events',
-        # selenium 子模块（2026-11-08 修复「自动化不能对话」）：webdriver 主包被
-        # 收集但 common.action_chains 等子模块漏打包 → ModuleNotFoundError
-        'selenium.webdriver.common', 'selenium.webdriver.common.action_chains',
-        'selenium.webdriver.common.actions', 'selenium.webdriver.common.keys',
-        'selenium.webdriver.common.actions.key_input',
-        'selenium.webdriver.common.actions.pointer_input',
-        'selenium.webdriver.common.actions.mouse_button',
-        'selenium.webdriver.common.actions.wheel_input',
-        'selenium.webdriver.common.actions.interaction',
-        'selenium.webdriver.common.actions.input_device',
-        'selenium.webdriver.remote', 'selenium.webdriver.remote.remote_connection',
-        'selenium.webdriver.remote.webelement', 'selenium.webdriver.remote.webdriver',
+        'spiderlx', 'spiderlx.core.browser', 'spiderlx.core.browser_manager',
+        'spiderlx.anti.cdp', 'spiderlx.anti.ua', 'spiderlx.anti.cookie.core', 'spiderlx.anti.cookie.playwright',
+        # Playwright（T42 C3 2026-12-05）：selenium 15 行 hiddenimports 退役。
+        # sync_api 动态生成模块 + greenlet C 扩展显式登记防 bytecode 漏收；
+        # node driver 数据文件见 datas 段 collect_data_files('playwright')
+        'playwright', 'playwright.sync_api', 'playwright.sync_api._generated',
+        'playwright._impl', 'playwright._impl._driver', 'playwright._impl._connection',
+        'greenlet',
         'config', 'config.settings',
         'utils', 'utils.sensitive_data', 'utils.data_path',
         'db', 'db.session', 'db.cache', 'db.redis_client',

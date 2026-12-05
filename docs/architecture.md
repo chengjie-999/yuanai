@@ -80,7 +80,7 @@ yuanai_core/            公共核心库（云边共用）
 ├── rag.py              通用知识库（远程 Milvus + 用户隔离）
 ├── rag_base.py         向量库公共基建（分块/规范兼容接口/工具工厂，云边共用）
 └── tools/               通用工具（19 个，自动发现）
-spiderlx/               浏览器自动化引擎（CDP/Selenium）
+spiderlx/               浏览器自动化引擎（Playwright + 系统 Chrome）
 skills/                  Skill 配置中心（Agent 能力定义，YAML 驱动自动发现）
 config/settings.py       模型 / JWT / 数据库配置
 db/                      MySQL + Redis（云端）

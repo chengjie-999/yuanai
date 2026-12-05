@@ -61,6 +61,7 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 
 ## 最近改动
 
+- **T42-C1 浏览器底座换芯（2026-12-05，本 commit）**：browser_manager 换 Playwright 同步 API（channel="chrome" 系统 Chrome 零捆绑零镜像、反检测 init script + 随机 UA + no_viewport、launch 异常转人话「请安装 Chrome」）；spiderlx/core/browser.py 业务包装同义迁移（driver=page 兼容旧 shape、cookie 存档兼容 selenium 时代 expiry/sameSite）；接口形状保留使上层工具零改动。删除 selenium 全家（auto/web/selenium·playwrightdo/canvas/ui/cdp_events/anti cookie·ip）+ xiaoyuan 工具（模块级 import 断链随 C1 删 + _registry 摘除 selenium_xiaoyuan）；保留 save/urls/safe_fetch/anti.cookie.core（外部在用）。import 冒烟 + 全仓库 grep 残留仅注释。
 - **T41 屏幕监控卡全链落地（2026-12-05，本 commit）**：agent/screen_capture.py 单事实源（mss 纯 Python Windows 截屏，JPEG q70 + 1280 等比缩放 + 显示器枚举）+ ws_client take_screenshot 请求（rid 关联、monitor 容错、线程池执行、内置兜底）+ 云端 POST /agent/screenshot（双守卫 fail-closed：登录 + T39 本地能力 + 设备绑定，WS 6s 超时人话、单次即焚不落库）+ 前端 ScreenMonitorCard（本地 Agent 页，直播式全屏视图：状态条/显示器下拉/间隔轮询关·5s·10s·30s/重新截图/全屏 API + Esc 退出，移动端横屏友好）。15 测试绿 + 前端 build 绿 + 端点冒烟 401/透传过。
 - **T42 自动化智能体重构立项登记（2026-12-04，本 commit）**：用户「selenium重构吧，
   我现在已经不用它了，看看如何融合吧」+「那些都是早期我写的，也是本项目最初的

@@ -13,7 +13,7 @@ from agent.tools import (  # noqa: F401
     monitor_tools,
     selenium_tools,
 )
-from agent.tools.selenium_tools import core as selenium_core, xiaoyuan as selenium_xiaoyuan  # noqa: F401
+from agent.tools.selenium_tools import core as selenium_core  # noqa: F401
 
 TOOL_MODULES = [
     audit_tools,
@@ -23,5 +23,4 @@ TOOL_MODULES = [
     monitor_tools,
     selenium_tools,
     selenium_core,
-    selenium_xiaoyuan,
 ]

@@ -887,6 +887,13 @@ async def chat_stream(req: ChatRequest, request: Request):
             model = VISION_MODEL
 
         target = getattr(req, "target_agent", "") or ""
+        # T42（2026-12-05）：自动化智能体下线（A 保能力位）——@automation 明确
+        # 拒绝（前端入口已同步移除，此处兜底历史窗口/旧客户端；失败可感知）。
+        # 浏览器自动化能力以 MCP run_automation 形态保留于本地 CC 终端。
+        if target == "automation":
+            raise HTTPException(
+                status_code=410,
+                detail="自动化智能体已下线（2026-12）：浏览器自动化能力已并入本机 Claude Code 终端，请切换到 CC 窗口使用")
         # C8（2026-10-29）：target=claude 与 /claude-stream 同白名单——
         # 此前经 /stream 可绕过桥接白名单（审计 13 条）
         if target == "claude":
@@ -1136,9 +1143,9 @@ async def chat_stream(req: ChatRequest, request: Request):
         _week = ("一", "二", "三", "四", "五", "六", "日")[_now.weekday()]
         offline_prompt += (f"\n\n今天是 {_now.strftime('%Y年%m月%d日')} 星期{_week}。"
                            f"搜索资讯时用当前年份（{_now.year}）构造 query。")
-        if not ent_mode and target and target in ("analysis", "collection", "automation", "claude"):
+        if not ent_mode and target and target in ("analysis", "collection", "claude"):
             role_hint = {"analysis": "数据分析", "collection": "数据采集",
-                         "automation": "自动化", "claude": "Claude Code"}[target]
+                         "claude": "Claude Code"}[target]
             offline_prompt += (f"\n本轮用户 @{role_hint} 指定由「{role_hint}智能体」回答："
                                f"从此刻起你就是{role_hint}智能体本人，直接以该身份与口吻回答，"
                                f"不要自称小元AI或统筹助手，不要提及委派过程或身份切换。")

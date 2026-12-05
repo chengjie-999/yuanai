@@ -167,12 +167,26 @@ def test_stream_target_respects_no_routing(client, auth_headers, monkeypatch):
     resp = client.post("/api/v1/chat/stream", json={
         "prompt": "陪我聊聊天，讲个笑话吧",
         "session_id": "mode-test-session",
-        "target_agent": "automation",
+        "target_agent": "analysis",
     }, headers=auth_headers)
 
     assert resp.status_code == 200
     events = _lines(resp.text)
     assert all(e["type"] != "mode_event" for e in events)
+
+
+def test_stream_target_automation_gone(client, auth_headers):
+    """T42（2026-12-05）：@automation 下线——显式指定直接 410（失败可感知）"""
+    if not auth_headers:
+        pytest.skip("需要有效登录凭据")
+    resp = client.post("/api/v1/chat/stream", json={
+        "prompt": "帮我打开百度",
+        "session_id": "mode-test-session-2",
+        "target_agent": "automation",
+    }, headers=auth_headers)
+
+    assert resp.status_code == 410
+    assert "自动化" in resp.json()["detail"]
 
 
 def test_stream_set_theme_emits_theme_event(client, auth_headers, monkeypatch):

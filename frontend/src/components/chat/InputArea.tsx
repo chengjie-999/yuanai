@@ -32,6 +32,8 @@ export default function InputArea({ input, setInput, loading, handleSend, images
 }) {
   const fileRef = useRef<HTMLInputElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
+  // T42（2026-12-05）自动化下线：历史 automation 窗口只读——输入/发送/上传全禁
+  const readOnly = agentKind === 'automation'
   // T36-C3（2026-12-04）斜杠命令浮层：claude 窗口输入 / 开头（命令名输入中，
   // 无空格）→ 显示可用命令；点选/回车填入。本机清单经云端 WS 查询
   const [slashCmds, setSlashCmds] = useState<SlashCommandEntry[]>([])
@@ -250,7 +252,7 @@ export default function InputArea({ input, setInput, loading, handleSend, images
                 // （handleSend 内部排队）；「停止」按钮保留显式停止。
                 // T33-C2：IME 组合态回车放行（中文输入法选词回车不误发送）
                 if (e.key === 'Enter' && !e.shiftKey) {
-                  if ((e.nativeEvent as KeyboardEvent).isComposing) return
+                  if ((e.nativeEvent as KeyboardEvent).isComposing || readOnly) return
                   e.preventDefault(); handleSend()
                 }
               }}
@@ -266,8 +268,9 @@ export default function InputArea({ input, setInput, loading, handleSend, images
               }}
               placeholder={entMode ? '想聊点什么？八卦、脑洞、安利都行~'
                 : agentKind === 'claude' ? '向 Claude Code 下达任务…'
-                : agentKind === 'automation' ? '向自动化 Agent 下达任务…'
+                : agentKind === 'automation' ? '自动化 Agent 已下线，本窗口仅可回看历史记录'
                 : '输入消息...'}
+              disabled={readOnly}
               rows={1}
               style={{ flex: 1, border: 'none', outline: 'none', fontSize: 16, fontFamily: 'inherit', padding: '12px 0', background: 'transparent', resize: 'none', maxHeight: 200, overflow: 'hidden', color: 'var(--text-primary)' }}
             />
@@ -275,7 +278,7 @@ export default function InputArea({ input, setInput, loading, handleSend, images
               <button onClick={onStop} title="停止生成" aria-label="停止生成"
                 style={{ padding: '10px 20px', fontSize: 14, fontWeight: 600, borderRadius: 10, border: '1px solid var(--danger)', background: 'transparent', color: 'var(--danger)', cursor: 'pointer' }}
               >停止</button>
-            ) : input.trim() ? (
+            ) : !readOnly && input.trim() ? (
               <button onClick={() => handleSend()} disabled={!currentSid}
                 className="btn btn-primary"
                 style={{ padding: '10px 24px', fontSize: 14, fontWeight: 600, borderRadius: 10, opacity: !currentSid ? 0.5 : 1 }}
@@ -316,10 +319,12 @@ export default function InputArea({ input, setInput, loading, handleSend, images
               {/* @ 面板已移除（2026-11-13 多窗口 v2 用户拍板「小元里怎么还有艾特」）：
                   智能体切换走侧边栏切换器；从主对话派活由统筹自主委派（delegate 工具），
                   或切到该智能体执行窗口直接下达 */}
-              <button onClick={() => fileRef.current?.click()} className="yuan-tip chat-tool-icon-btn" data-tip="上传图片或数据集" aria-label="上传图片或数据集"
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: '7px', lineHeight: 1, opacity: 0.7, transition: 'opacity 0.15s', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: 32, minHeight: 32 }}
-                onMouseEnter={(e) => { e.currentTarget.style.opacity = '1' }}
-                onMouseLeave={(e) => { e.currentTarget.style.opacity = '0.7' }}
+              <button onClick={() => fileRef.current?.click()} className="yuan-tip chat-tool-icon-btn"
+                data-tip={readOnly ? '自动化已下线，窗口只读' : '上传图片或数据集'} aria-label="上传图片或数据集"
+                disabled={readOnly}
+                style={{ background: 'none', border: 'none', cursor: readOnly ? 'default' : 'pointer', color: 'var(--text-muted)', padding: '7px', lineHeight: 1, opacity: readOnly ? 0.35 : 0.7, transition: 'opacity 0.15s', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: 32, minHeight: 32 }}
+                onMouseEnter={(e) => { if (!readOnly) e.currentTarget.style.opacity = '1' }}
+                onMouseLeave={(e) => { if (!readOnly) e.currentTarget.style.opacity = '0.7' }}
               ><PaperclipIcon size={17} /></button>
               {/* 多窗口 P2：语音仅对话窗口——执行窗口是任务下发，无语音通话 */}
               {agentKind === 'chat' && (

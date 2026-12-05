@@ -6,6 +6,7 @@ export const AGENT_CONFIG: Record<string, { label: string; color: string; bg: st
   // 融合后：analysis/collection 不再是独立 Agent，仅历史会话气泡复用键位
   analysis: { label: '数据分析', color: '#7b1fa2', bg: '#faf5ff' },
   collection: { label: '数据采集', color: '#00695c', bg: '#f0faf9' },
+  // T42（2026-12-05）自动化智能体下线：仅历史会话气泡复用键位
   automation: { label: '自动化 Agent', color: '#e65100', bg: '#fff8f0' },
   claude: { label: 'Claude Code', color: '#d97757', bg: '#fdf6f0' },
   // P1-2（2026-11-09）：云端兜底独立说话人——不再混记 claude，
@@ -16,10 +17,12 @@ export const AGENT_CONFIG: Record<string, { label: string; color: string; bg: st
 }
 
 // 团队能力矩阵（LandingPage/AgentPage/后台 AgentsTab 三处数据源）：
-// 融合后 = 统筹（内置脚本工具）+ 自动化 + Claude Code
+// 融合后 = 统筹（内置脚本工具）+ Claude Code
+// T42（2026-12-05）自动化智能体下线（A 保能力位）：不再含 automation——
+// 首页卡片/AgentPage/后台三处同源不再露出；浏览器自动化能力保留于本机
+// CC 终端（MCP run_automation），将来以终端智能体工具形态回归
 export const SUB_AGENTS = [
   { key: 'orchestrator', label: '统筹 Agent', desc: '内置数据分析/采集/生命科学脚本工具，一问直调', color: '#2563eb' },
-  { key: 'automation', label: '自动化 Agent', desc: '浏览器控制、题目审核、截图监控（多步自主）', color: '#e65100' },
   { key: 'claude', label: 'Claude Code', desc: '本机代码编写、终端命令、Git 操作', color: '#d97757' },
 ]
 

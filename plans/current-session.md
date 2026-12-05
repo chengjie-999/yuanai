@@ -5,7 +5,7 @@
 ## 当前任务
 
 **T37 全部落地（2026-12-04 18:00 统一开工，C1-C8 八 commit + C7 文档收尾）**：① CC 窗口显示+调整本地工作目录（cwd_event/set_cwd，web/手机同渲染）✅ ② CC 写代码需 git 时自行建库（git init 现状已放行，补提示词约定+白名单显式化）③ 小元简洁硬性风格 + 展示速度=人的阅读速度（30→可配默认 8 字/秒）+ **拿全后缓冲重放**（用户拍板）+ 朗读同步（节奏层 v2）④ 项目说明书注入主对话（docs/agents/project-overview.md，问「能干什么」可答）⑤ 知识星球 wiki 化（[[wiki-links]] 渲染+创建提示+自由笔记面板+反向链接面板）✅ ⑥ **T34-B 桌面打磨五项并入 C6** ✅（用户拍板逐项结论：底色加深走主题变量/色点保留/深色走查/exec 保持/停止按钮位）。用户已定：wiki/提示词/说明书形态由 AI 定（回答=两者都要：说明书单事实源 + 提示词约定）。挂账全局规划：本批 → 自动化下线 → T34-A P0 → T31 拍板 → 打包/语音/沉淀层/生产验收。方案 plans/yuan-cc-experience-2026-12.md + chat-ui-align C7 拍板行 + 看板 T37/T34 行。**T38 云边安全加固已登记挂账（2026-12-04 用户问安全问题记入；个人自用阶段不动，商业化前开工）**：方案 plans/cloud-edge-security-2026-12.md + 看板 T38 行。**T39 本地 Agent 能力对普通用户不开放已落地（2026-12-04 用户立项「本地agent相关的就不提供给普通用户了」+「和其他所有待办统一六点后执行」）**：普通用户=纯云端对话（隐藏侧栏本地清单/下载引导/CC 环境面板 + 端点按角色守卫），管理员零变化；方案 plans/local-agent-scope-2026-12.md + 看板 T39 行，18:00 与 T37 同批开工——**同日完成：1 commit 前后端同守（has_local_access 信号单点 + my-code/download-exe 403 + downloads 空清单 + 前端 fail-open 显隐），验证 1417 绿 3 skip + build 绿 + E2E 17 绿 1 skip**。同日立规「对齐行业通用 UI」已固化：方案 UI 立规段（C1=Cursor 式 cwd 条 / C4=TTS 倍速惯例 / C5=Obsidian 惯例 / C6=豆包·ChatGPT·DeepSeek 三基准表；交付前过 UI 六条 + 业界基准对照）+ 长期记忆。**同日追加立项/指令：C8 气泡操作图标收敛（「图标有点多了，保留5个常用的，多余的折叠」：10 图标 → 5 平铺 + ⋯ 三点子面板，双端同构）入本批实施；T40 双端功能一致性（「做界面时两个端尽量一致，只是操作方式略有不同；移动端功能可做简化，要不要做需要评估」）挂账——立规入方案 UI 立规表 + plans/end-consistency-2026-12.md + 看板 T40 行；已核实用户名修改 web 端实际存在（顶栏头像/昵称 → /chat/user 用户页），疑入口不明显。**
-**T41 屏幕监控卡 + T42 自动化重构开工（2026-12-05 用户「go」拍板，全部按方案推荐选项）**：T41 已落地（本 commit）；T42 四 commit（C1 底座换芯 / C2 结构化感知三件套 / C3 打包收敛 / C4 测试+真机）+ 自动化用户面下线（A 保能力位）进行中。方案 plans/agent-screen-monitor-2026-12.md + plans/automation-playwright-refactor-2026-12.md + 看板 T41/T42 行 + 任务 #63/#64。
+**T41 屏幕监控卡 + T42 自动化重构全部落地（2026-12-05 用户「go」拍板，全部按方案推荐选项执行）**：T41 1 commit（本机 WS 截屏通道 + 云端端点 + AgentPage 直播式截屏卡）；T42 四 commit（C1 底座换芯 / C2 结构化感知三件套 / C3 打包收敛 / C4 测试+真机）+ 自动化用户面下线（A 保能力位：前端入口清零/历史窗口只读/@automation 410/委派工具移除，spiderlx 与 MCP run_automation 保留）1 commit + 文档收尾。方案 plans/agent-screen-monitor-2026-12.md + plans/automation-playwright-refactor-2026-12.md + 看板 T41/T42 行。
 **用户定调（2026-12-03）「PC 就只是终端……本地智能体按此方向前进，先开个好头。接下来就做界面业界对齐和终端智能体了」→ 两条工作线开工：T34-B 桌面打磨 + T35 终端智能体。T35 已拍板（四问四答全按推荐：CC 优先/托盘独立菜单项「Claude Code 环境」/demo 吸收后不再单独发/模型 deepseek-v4-pro[1m]+v4-flash 可改；桌面打磨五项全做；自动化 A 下线保能力位）——P0 面板「Claude Code 环境」页 + P1 托盘菜单合并智能路由 + 图标单击直达终端（托盘左键=default 项 / 桌面「小元AI Agent」图标 --open-terminal 直进终端）已落地；下一步自动化下线 → T34-B 打磨**。
 **T36 桥接交互面完备化已全部落地（2026-12-04 用户指令「先做到云端远程能用本地，
 小元统筹先放放」→ 主线直通道，统筹相关挂账不动）**：用户立项「cc和dsh在web和手机
@@ -61,6 +61,7 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
 
 ## 最近改动
 
+- **自动化用户面下线（A 保能力位）+ 文档收尾（2026-12-05，本 commit）**：T42 方案 A 选项收官。前端入口清零（SUB_AGENTS 三源删 automation 行→首页卡片/AgentPage/后台不再露出；侧栏执行窗口只剩 CC、关系图只留 CC 节点、App.tsx 路由与 ChatPage resolvePanel 删 automation、深链 kind=automation 不切换、LandingPage 功能入口卡删除）；历史可读（AGENT_CONFIG/senderFromTool/agentKind 类型/MemoryPage tab 保留，InputArea 输入·发送·上传全禁 + 只读提示「自动化 Agent 已下线，本窗口仅可回看历史记录」）。后端兜底：@automation 显式指定 410 人话 + 统筹委派工具移除（意图类别保留历史口径）+ 身份注入删 automation；_DELEGATE_TOOLS/exec_journal/share/voice/agent_calls 等历史口径点位逐一保留。保留不删：spiderlx 全链 + MCP run_automation + AgentAutomationPage/AutomationPanel 组件（能力位，浏览器自动化未来以「终端智能体的工具」形态回归）。测试 3 修 1 增（自动化 410 回归断言）+ 文档全同步（README 架构图/执行体表/路由表/目录树/技术栈、features、ApiDocs、About、diagrams、方案落地记录段）。全量 1463 绿 3 skip + 前端 tsc/build 绿。
 - **T42-C4 测试 + 真机验证（2026-12-05，本 commit）**：test_browser_tools.py 20 用例（snapshot 树+ref 表合成与 4000 截断 / ref 格式校验防注入 / click·type 失效人话 / fill 回退 press_sequentially / wait_for 参数校验 / classify_error 可重试·致命·参数三分类）+ test_browser_manager.py 10 用例（启动成功·重用·launch 失败人话·上下文失败清理·停止·健康检查·截图锁定）。测试驱动修复：_alive 失效即清理语义统一（page 关闭/连接断开此前只判 False 不清实例，get_driver 与 except 分支不一致）。真机验证全链绿：真系统 Chrome 启动→打开百度（反检测下正常返回标题）→PNG/JPEG 截图→外部关页健康自愈清理→干净停止。全量 1459 绿 3 skip。
 - **T42-C3 打包与依赖收敛（2026-12-05，本 commit）**：spec 删 15 行 selenium hiddenimports 换 Playwright 登记（sync_api/_generated/_impl._driver/_connection + greenlet C 扩展）+ browser_tools 三件 + spiderlx 新模块（core.browser/anti.cdp/anti.ua/anti.cookie）；datas 段加 collect_data_files('playwright')——无官方 hook，node driver 必须随包分发（frozen 下 _driver.py 按 __file__ 相对定位 _MEIPASS）；agent.audit 执行体保留（用户面下线另行处理）。验证：spec 语法过 + 15 个登记模块全部可导入 + 全仓库 selenium import 零残留（仅注释/文档史实）。真机打包在 C4。
 - **T42-C2 结构化感知三件套 + 意图分组重写（2026-12-05，本 commit）**：新建 agent/tools/browser_tools/（core 12 个生命周期工具同义迁移 + perception 四件套）。browser_snapshot=aria_snapshot 结构树 + 自建 ref 映射（实测 1.58 aria_snapshot 无 ref 输出→JS 注入 __pwref 属性，文档序编号，隐藏元素过滤）；click/type 走 [__pwref] locator 精确操作（ref 格式校验防注入、失效人话提示重新 snapshot）；wait_for 文本出现/消失替代固定 sleep；take_browser_screenshot 降级为人看证据。audit_tools/browser_info_tools/selenium_tools 删除（audit 组随退役）、errors.py 换 Playwright 异常分类（可重试/致命消息关键词）。skill.yaml + 身份卡改写为结构化感知工作流。端到端假页面实测全绿（click/type/坏 ref/注入 ref/wait_for）+ 20 工具扫描正确。
@@ -675,9 +676,9 @@ T31 DeepSeek Harness 已登记（plans/dsh-harness-2026-12.md + 看板 T31
   commit + C7 文档收尾 + T39 前后端同守 commit（has_local_access 信号单点 +
   端点 403/空清单 + 前端 fail-open 显隐），验证=后端全量 1417 绿 3 skip +
   build 绿 + E2E 17 绿 1 skip；GitHub 已同步。
-  **下一步：T42 继续（C3 打包收敛 spec/registry → C4 测试真机）→
-  自动化用户面下线（A 保能力位，T42 收尾时一并收敛）→
-  T34-A P0 → T31 拍板 → 打包/语音/沉淀层/生产验收（挂账全局规划建议序）**
+  **下一步：T41/T42/自动化下线已全部落地（本批收官）。下一批=
+  T34-A P0 → T31 拍板 → 打包/语音/沉淀层/生产验收（挂账全局规划建议序）；
+  T41 下一步=打包 exe 后随批真机验收（截屏卡直显）**
 - **T36 桥接交互面完备化已全部落地（任务 #48-#52，2026-12-04）**：
   C1 协议层 + C2 桥接交互层 + C3 前端卡片/命令浮层 + C4 审批核实（零安装
   即启用）+ C5 E2E 15 绿 1 skip + live 审批验证双轮通过（同意→提交落地、

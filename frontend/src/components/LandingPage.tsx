@@ -81,12 +81,6 @@ const ENTRIES: { icon: string; title: string; desc: string; to?: string; href?: 
     to: '/chat/agent/knowledge',
   },
   {
-    icon: 'M4 4h16v16H4zM9 9h6v6H9zM9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2',
-    title: '浏览器自动化',
-    desc: '浏览器控制、题目审核、截图监控',
-    to: '/chat/agent/automation',
-  },
-  {
     icon: 'M10 2v7.5L4.5 18a2 2 0 0 0 1.8 3h11.4a2 2 0 0 0 1.8-3L14 9.5V2M8.5 2h7M7 16h10',
     title: '生命科学工作台',
     desc: 'PubMed 文献检索 · 物种导航 · 药物可行性',

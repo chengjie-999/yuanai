@@ -57,7 +57,7 @@ const SECTIONS: { group: string; items: ApiExample[] }[] = [
     items: [
       {
         method: 'POST', path: '/api/v1/chat/stream', title: 'SSE 流式对话（主入口）',
-        desc: 'history 每条消息带信封字段（sender/recipient/turn/type），模型按身份视图滤波。target_agent 支持 @指定：analysis/collection/automation/claude。',
+        desc: 'history 每条消息带信封字段（sender/recipient/turn/type），模型按身份视图滤波。target_agent 支持 @指定：analysis/collection/claude（automation 已于 2026-12 下线，返回 410）。',
         auth: 'Bearer', curl: `curl -N {BASE}/api/v1/chat/stream \\
   -H "Authorization: Bearer <token>" \\
   -H "Content-Type: application/json" \\

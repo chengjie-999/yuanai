@@ -4,7 +4,7 @@
 [![React](https://img.shields.io/badge/React-18-61dafb)](https://react.dev/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.136-009688)](https://fastapi.tiangolo.com/)
 
-前后端分离的个人智能体平台，以对话为统一入口：数据分析、数据采集、生命科学等能力以**脚本工具**形式挂统筹直调（一次函数调用出结果），浏览器自动化走独立 Agent，手机定计划、电脑执行。云服务器（火山引擎）运行 Web 服务，本地 Agent 负责实际任务执行。
+前后端分离的个人智能体平台，以对话为统一入口：数据分析、数据采集、生命科学等能力以**脚本工具**形式挂统筹直调（一次函数调用出结果），浏览器自动化经本机 MCP 供 Claude Code 终端调用（T42 起），手机定计划、电脑执行。云服务器（火山引擎）运行 Web 服务，本地 Agent 负责实际任务执行。
 
 **大方向（2026-11-15 定版）**：网站/移动端 = **唯一主对话入口**（操控 + 监控本地智能体）；本地以终端形式运行——**直接用 Claude Code 终端**（有模型凭证的用户，经「小元AI 本地 MCP」具备本地智能体发现与调用、跨系统运行）；yuan = 无凭证用户的本地终端（平台云端为模型层）。详见 [本地终端使用说明书](docs/terminal-guide.md)。
 
@@ -80,15 +80,15 @@ echo "看看项目结构" | python -m agent.terminal   # 管道单轮
                                               │
                                     统筹 Agent（意图路由 + function calling）
                                               ┌──────┼──────────┐
-                                         脚本工具直调   自动化 Agent   Claude Code
-                                        （分析/采集/医学）
+                                         脚本工具直调   浏览器自动化   Claude Code
+                                        （分析/采集/医学）  （MCP 工具形态）
 ```
 
 | 执行体 | 模型 | 形态 | 职责 |
 |-------|------|------|------|
 | 统筹 | doubao-seed-2-0-lite | 意图分类器 + function calling | 意图识别 → 直接调脚本工具（`script_*`） |
 | 脚本工具 | （由统筹模型带 tools 调用） | ScriptRegistry 自动生成 schema | 9 个分析脚本 + 通用网页采集 + 医学工具（执行经 registry.run 统一校验） |
-| 自动化 | doubao-seed-2-0-pro | ReAct + 意图过滤（唯一独立子 Agent） | 浏览器控制、题目审核、截图监控 |
+| 浏览器自动化（T42 2026-12-05 起） | 本机 MCP 直调 | Playwright 结构化感知工具（snapshot/ref 操作）+ 截图监控 | 供 CC 终端经 MCP `run_automation`/`script_*` 调用；网页端 @自动化 已下线 |
 | Claude Code | 本机 | 桥接进程 | 代码编写、终端命令、Git 操作 |
 
 **脚本工具 key 对照**：`script_descriptive_stats`=描述性统计分析、`script_correlation`=相关性分析、`script_regression`=回归分析、`script_categorical`=分类数据分析、`script_timeseries`=时间序列分析、`script_preprocess`=数据预处理、`script_rfm_cluster`=RFM客户分群、`script_churn_predict`=客户流失预测、`script_gene_expression`=基因表达分析、`script_generic_crawl`=通用网页采集（静态表 `agent/scripts/registry.py SCRIPT_KEYS`，未登记脚本 md5 兜底）。
@@ -102,7 +102,7 @@ skills/
 ├── __init__.py              SkillRegistry 注册中心（自动扫描子目录）
 ├── analysis/skill.yaml      数据分析：模型、脚本目录
 ├── collection/skill.yaml    数据采集：模型、脚本目录
-└── automation/skill.yaml    自动化：模型、工具列表（唯一 react 子 Agent）
+└── automation/skill.yaml    自动化：模型、工具列表（react 子 Agent，T42 起网页端下线、经 MCP 供 CC 终端）
 ```
 
 - `agent/scripts/tools.py` 按 skill 的 `script_dir` 为每个脚本生成 StructuredTool（schema 自动生成，执行走 `registry.run` 唯一校验咽喉）
@@ -115,12 +115,12 @@ skills/
 | 颜色 | 身份 |
 |------|------|
 | 蓝色 | 小元AI（统筹；脚本工具调用卡同挂此泡） |
-| 橙色 | 自动化 Agent |
+| 橙色 | 自动化 Agent（T42 起仅历史会话气泡） |
 | 棕色 | Claude Code（本机桥接） |
 
 工具调用卡片按工具名显示中文标签（脚本 key/计划工具/医学工具，`ToolCallCard.tsx`）。
 
-**@指定智能体（群聊式定向）**：输入区 @ 按钮（或直接输入 `@`）打开智能体选择面板——**统筹 / 自动化 / Claude Code**（分析、采集已并入统筹，不再单独指定）；选定后本条消息确定性分派：@自动化 直调 automation skill（跳过统筹 LLM），@Claude Code 走本机桥接分支。发送后自动复位，下一条恢复统筹自行路由。
+**@指定智能体（群聊式定向）**：输入区 @ 按钮（或直接输入 `@`）打开智能体选择面板——**统筹 / Claude Code**（分析、采集已并入统筹，不再单独指定；自动化 2026-12 下线）；选定后本条消息确定性分派：@Claude Code 走本机桥接分支，@分析/@采集 由统筹身份接管。发送后自动复位，下一条恢复统筹自行路由。
 
 **消息信封（多智能体身份协议）**：每条消息带 sender/recipient/turn/type 信封元数据（编排代码填写，模型碰不到），**视图滤波**让每个 Agent 只看到自己该看的部分（别人的对话只给摘要）——身份不再靠模型自己写前缀，从根上杜绝复述/冒充/越界发言。展示层【xx】前缀仅用于渲染。
 
@@ -132,11 +132,11 @@ skills/
 
 **分析看板缓存**：脚本分析跑一次即自动保存**完整数据看板**（KPI 卡 + 交互图表 + plotly 内联，单文件离线可看），脚本与参数未变时再次提问**直接展示缓存看板不重跑**；脚本更新自动重新生成。聊天气泡「打开面板」按钮进入看板页。
 
-当统筹委派子 Agent 时，消息中会出现 **打开面板 →** 按钮，点击在新标签页打开该 Agent 的**独立全屏操作页面**（`/chat/agent/analysis`、`/chat/agent/automation`、`/chat/agent/knowledge`），提供完整的数据分析、浏览器自动化、知识库检索功能。
+当统筹委派子 Agent 时，消息中会出现 **打开面板 →** 按钮，点击在新标签页打开该 Agent 的**独立全屏操作页面**（`/chat/agent/analysis`、`/chat/agent/knowledge`），提供完整的数据分析、知识库检索功能。
 
 **桌宠联动（2026-10-22）**：与开源桌宠 [dsh-pet-indesktop](https://github.com/MerZlin/dsh-pet-indesktop)（MIT）本地事件总线联动——小元 AI 干活时桌宠自动切换动作与气泡汇报（思考/干活/完成/报错）；一键配置 `python -m agent.pet_events --setup` 后在桌宠右键「Agent 联动」勾选「小元AI」。
 
-**娱乐模式（双模式，2026-10-21）**：输入区工具行「工作 / 娱乐」一键切换（localStorage 持久化）。工作模式 = 现状（云+本地 Agent：数据分析/计划/自动化）；娱乐模式 = **纯云端陪伴式智能体**——不走本地 Agent，人设活泼（陪聊/玩梗/吃瓜），资讯/时效话题**主动联网搜索最新内容**并附来源，结合用户长期记忆个性化对话；娱乐版开场话题、语音通话同步娱乐人设；@指定与本地能力入口在娱乐模式下隐藏。接口侧 `ChatRequest.chat_mode: "work" | "entertainment"`，entertainment 强制跳过本地 Agent 桥接。
+**娱乐模式（双模式，2026-10-21）**：输入区工具行「工作 / 娱乐」一键切换（localStorage 持久化）。工作模式 = 现状（云+本地 Agent：数据分析/计划/采集）；娱乐模式 = **纯云端陪伴式智能体**——不走本地 Agent，人设活泼（陪聊/玩梗/吃瓜），资讯/时效话题**主动联网搜索最新内容**并附来源，结合用户长期记忆个性化对话；娱乐版开场话题、语音通话同步娱乐人设；@指定与本地能力入口在娱乐模式下隐藏。接口侧 `ChatRequest.chat_mode: "work" | "entertainment"`，entertainment 强制跳过本地 Agent 桥接。
 
 ### 前端路由
 
@@ -151,7 +151,6 @@ skills/
 | `/chat/user` | 个人信息 | 需登录 |
 | `/chat/agent` | Agent 状态 | 需登录 |
 | `/chat/agent/analysis` | 数据分析全屏面板 | 需登录 |
-| `/chat/agent/automation` | 自动化全屏面板 | 需登录 |
 | `/chat/agent/knowledge` | 知识库检索面板 | 需登录 |
 | `/chat/agent/medical` | 医学与生命科学工作台 | 需登录 |
 | `/chat/agent/records` | 采集记录 | 需登录 |
@@ -364,11 +363,11 @@ agent/                  本地 Agent 运行时
 ├── agents/              子 Agent
 │   ├── analysis.py      数据分析子 Agent
 │   ├── collection.py    数据采集子 Agent
-│   └── automation.py    自动化子 Agent
-├── tools/               Agent 专用工具（38 个）
-│   ├── selenium_tools/  浏览器自动化
-│   └── audit_tools.py   审核知识库 + 反馈
-└── audit/               AI 审核系统
+│   └── automation.py    自动化子 Agent（T42 起经 MCP run_automation 供 CC 终端调用）
+├── tools/               Agent 专用工具（20 个）
+│   ├── browser_tools/   Playwright 浏览器自动化（T42：生命周期 + 结构化感知三件套）
+│   └── monitor_tools.py 屏幕截图/显示器枚举（T41 屏幕监控卡同源）
+└── audit/               AI 审核系统（T42 起无专用工具，仅执行体保留）
 
 yuanai_core/            公共核心库（云边共用）
 ├── core/
@@ -378,7 +377,7 @@ yuanai_core/            公共核心库（云边共用）
 ├── pure/                纯函数（无框架依赖）
 └── tools/               通用工具（19 个，自动发现）
 
-spiderlx/               浏览器自动化引擎（CDP/Selenium）
+spiderlx/               浏览器自动化引擎（T42 换芯 Playwright + 系统 Chrome；反检测/cookie/save 保留）
 skills/                  Skill 配置中心（YAML 驱动，Agent 能力自动发现）
 
 frontend/               React 18 + TypeScript + React Router 前端
@@ -388,7 +387,7 @@ frontend/               React 18 + TypeScript + React Router 前端
 │   │   └── AuthContext.tsx   认证上下文（token/user/login/logout）
 │   ├── pages/
 │   │   ├── AgentAnalysisPage.tsx    数据分析全屏页
-│   │   ├── AgentAutomationPage.tsx  自动化全屏页
+│   │   ├── AgentAutomationPage.tsx  自动化全屏页（T42 入口下线，组件保留）
 │   │   └── AgentKnowledgePage.tsx   知识库全屏页
 │   └── components/
 │       ├── ChatPage.tsx           对话界面（群聊式多 Agent 气泡）
@@ -431,7 +430,7 @@ data/                   数据目录（聊天图片、爬取文件等）
 | 前端 | React 18, TypeScript, Vite, Recharts |
 | 数据库 | MySQL 8.0, Redis, Milvus |
 | 迁移 | Alembic（增量迁移，替代原始 ALTER TABLE） |
-| 爬虫 | requests, BeautifulSoup, Selenium |
+| 爬虫 | requests, BeautifulSoup, Playwright（系统 Chrome） |
 | AI | DeepSeek API, 豆包 API |
 | 鉴权 | python-jose (JWT), bcrypt |
 | 限流 | Redis + 内存降级（`api/v1/ratelimit.py`） |

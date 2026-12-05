@@ -26,7 +26,6 @@ const SettingsPage = lazy(() => import('./components/SettingsPage'))
 const AgentPage = lazy(() => import('./components/AgentPage'))
 const BillingPage = lazy(() => import('./components/BillingPage'))
 const AgentAnalysisPage = lazy(() => import('./pages/AgentAnalysisPage'))
-const AgentAutomationPage = lazy(() => import('./pages/AgentAutomationPage'))
 const AgentKnowledgePage = lazy(() => import('./pages/AgentKnowledgePage'))
 const RFMDashboard = lazy(() => import('./pages/RFMDashboard'))
 const AnalysisDashboard = lazy(() => import('./pages/AnalysisDashboard'))
@@ -195,7 +194,6 @@ function AppLayout() {
             <Route path="/agent" element={<AgentPage userId={user?.id} hasLocalAccess={user?.has_local_access !== false} />} />
             <Route path="/billing" element={<BillingPage />} />
             <Route path="/agent/analysis" element={<AgentAnalysisPage />} />
-            <Route path="/agent/automation" element={<AgentAutomationPage />} />
             <Route path="/agent/knowledge" element={<AgentKnowledgePage />} />
             <Route path="/agent/rfm" element={<RFMDashboard />} />
             <Route path="/agent/dashboard/:sessionId" element={<AnalysisDashboard />} />

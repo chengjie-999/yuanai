@@ -38,7 +38,7 @@ const SKILLS = [
   {
     icon: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
     title: '数据采集与自动化',
-    desc: '网页爬取、浏览器自动化（Selenium / CDP）、截图监控、审核流程自动化',
+    desc: '网页爬取、浏览器自动化（Playwright 结构化感知）、截图监控、多步自主执行',
   },
 ]
 
@@ -99,7 +99,7 @@ export default function AboutPage() {
           </p>
           <p>
             目前专注于多智能体 AI 平台 —— <Link to="/" style={{ color: 'var(--accent)', textDecoration: 'none' }}>小元AI</Link> 的独立开发：
-            云边协同架构下，统筹 Agent 识别意图并委派数据分析、数据采集、自动化等专业 Agent 协作完成任务，
+            云边协同架构下，统筹 Agent 识别意图并委派数据分析、数据采集等专业能力与本机 Claude Code 协作完成任务，
             覆盖从对话、分析到执行的全链路。
           </p>
           <p>
@@ -143,7 +143,7 @@ export default function AboutPage() {
             </h3>
           </div>
           <p style={{ fontSize: 14, color: 'var(--text-secondary)', margin: '0 0 14px', lineHeight: 1.7 }}>
-            以对话为统一入口的多智能体平台：统筹 Agent 自动识别用户意图，委派数据分析、数据采集、自动化等专业子 Agent 执行任务。
+            以对话为统一入口的多智能体平台：统筹 Agent 自动识别用户意图，委派数据分析、数据采集等专业能力与本机 Claude Code 执行任务。
             云端负责调度与展示，本地 Agent 负责真实环境执行（浏览器、代码、文件），分析结果直达交互式 3D 大屏。
           </p>
           <div className="about-tag-row">

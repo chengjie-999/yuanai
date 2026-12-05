@@ -41,6 +41,8 @@
 
 **小元体验批次·对话界面三项（T37，2026-12-04，方案 plans/yuan-cc-experience-2026-12.md）**：①**节奏层 v2（C4，用户拍板「获取 AI 全部内容后慢慢的展示」）**——展示速度从打字节奏 30 字/秒改为**人的阅读速度**（默认 1x=8 字/秒，设置页「展示节奏」卡可调 0.5x–2x，localStorage chatPaceMode/chatPaceSpeed）；**拿全后缓冲重放**（replay 默认模式：done 前 token 只进缓冲，done/stop/error 后 40ms tick 按阅读速度逐字揭示，后台标签节流也走到终点；委派 tool 换泡前保流序条件化 flush）；朗读同 tick 同步（视觉与朗读同速）；停止语义（生成中停止=按阅读速度揭示完缓冲再收尾；重放中停止=快进立即揭示完，均不丢内容）；边到边 stream 模式保留可选项。②**桌面打磨五项（C6，T34-B 并入）**——AI 气泡底色独立变量 `--bubble-ai-bg`（亮 `#cbd5e1` 加深一档 / 暗 `#1c2d4a` 抬升面，页面底对比更清晰；exec/委派/用户气泡不变）；深色模式走查（Playwright 深浅双主题 dump 实测达标）；色点保留/exec 全宽左色条/停止按钮位=零改动（拍板）。③**气泡操作图标收敛（C8，用户指令「保留5个常用的，多余的折叠」）**——操作行 10 图标 → 常用 5 平铺 +「⋯」三点折叠子面板，双端同构：桌面 flat 5=朗读/复制/点赞/点踩/重新生成，折叠=分享/保存图片/修改/举报/继续生成（BubbleMoreMenu 锚定弹层：portal+锚点定位+视口边缘向上翻转+透明遮罩点外即关）；移动长按 sheet 常用 5=朗读/复制/自由复制/点赞/点踩（自由复制保留常用区=核心入口不藏二级），「⋯ 更多操作」展开折叠组（分享/保存图片/修改/举报/重新生成/继续生成/下载 HTML/下载图表 PNG）；折叠空平铺提升规则（纯图片消息等无常用入口时折叠项直接平铺，免两步）；零改动=编辑态保存/取消、委派卡「去执行窗口」、自由复制结束 chip。
 
+**屏幕监控卡 T41 + 自动化重构 T42（2026-12-05，方案 plans/agent-screen-monitor-2026-12.md + plans/automation-playwright-refactor-2026-12.md，用户立项「自动化智能体是不是有一个电脑显示的监控，看看能不能加到本地智能体页面」+「selenium重构吧」）**：①**屏幕监控卡**——本机 `ws_client` 新增 take_screenshot 消息（线程执行 mss 全屏截图 + JPEG + 最大宽 1280 等比缩放 + list_monitors 一并带回）→ 云端 `POST /agent/screenshot`（`_require_bound_agent` + T39 has_local_access 双守卫，不落库单次即焚，5s 超时）→ AgentPage「屏幕监控」卡（hasLocalAccess 且本机在线才渲染；显示器下拉 + 立即截图 + ZoomableImage 放大 + 失败人话三文案）；**会议直播式全屏视图**（用户拍板形态）：深色沉浸背景 + 截图等比自适应 + 底部控制条（显示器切换/重新截图/退出全屏 + 自动刷新间隔关/5s/10s/30s 轮询）+ 顶部状态条（截图时间/设备名/分辨率），手机 Fullscreen API 全屏横屏 + 桌面 F11 语义 + 双击截图双入口。②**自动化重构**——Selenium 退役（spiderlx/auto/web/selenium 全家 + ui 死代码 + cdp_events + audit_tools/xiaoyuan 审核预置全删，git 历史即档案）：browser_manager 换芯 Playwright 同步 API（`channel="chrome"` 系统 Chrome 零捆绑零镜像，反检测吸收 spiderlx 原型，接口形状保留上层零改动）；**结构化感知三件套**（agent/tools/browser_tools/：browser_snapshot——aria 树 + 自建 `__pwref` ref 映射（实测 playwright 1.58 aria_snapshot 无 ref 输出，JS 注入文档序可见交互元素打标）/ browser_click(ref)/browser_type(ref,text) 走 Playwright actionability / browser_wait_for 状态等待，截图降级「给人看的证据」）；打包 datas 收 playwright（无官方 PyInstaller hook）+ hiddenimports 换血。③**自动化用户面下线（A 保能力位）**——前端入口清零（首页卡片/侧栏窗口/关系图/路由/深链全删 automation，历史会话仍可读且窗口只读），后端 `@automation` → 410 人话 + 委派工具移除；**spiderlx 全链 / MCP run_automation / agent_calls 口径 / 历史信封渲染全保留**，浏览器自动化以「终端智能体的工具」形态回归。
+
 ## 娱乐模式（双模式产品，E1 基建 2026-10-21）
 
 - **双模式**：工作模式=现状（云+本地 Agent：数据分析/计划/自动化）；娱乐模式=**纯云端智能体**（不走本地 Agent），C 端陪伴式对话。入口：输入区工具行右侧「工作/娱乐」分段开关（localStorage `entertainmentMode` 持久化）。
@@ -279,7 +281,7 @@
 | 统筹 | 8-42 | 意图分类器 → 按类别动态加载（`agent/intent_classifier.py`） |
 | 数据分析 | 7 builtin | 脚本派发模式（`skills/analysis/skill.yaml`） |
 | 数据采集 | 8 builtin | 脚本派发模式（`skills/collection/skill.yaml`） |
-| 自动化 | 14-41 | 意图分类器 → 按组动态加载（`agent/tools/__init__.py`） |
+| 自动化（2026-12 用户面下线，工具保留于本机 MCP） | 20 | 意图分类器 → 按组动态加载（`agent/tools/__init__.py`：browser 16 + cookie 2 + monitor 2） |
 
 ### 意图分类器（零成本）
 
@@ -289,7 +291,7 @@
 
 ## Skill 系统（融合后：脚本工具直调）
 
-Agent 能力通过 `skills/` 目录下的 YAML 配置定义：脚本类 skill（analysis/collection）由 `agent/scripts/tools.py` 为每个脚本自动生成 `script_*` StructuredTool 挂统筹（function calling 直调）；automation 保持 react 子 Agent（唯一 delegate）。
+Agent 能力通过 `skills/` 目录下的 YAML 配置定义：脚本类 skill（analysis/collection）由 `agent/scripts/tools.py` 为每个脚本自动生成 `script_*` StructuredTool 挂统筹（function calling 直调）；automation 保持 react 子 Agent（T42 2026-12-05 起用户面下线：网页不再委派，能力保留于本机 MCP run_automation，将来以终端智能体工具形态回归）。
 
 ```
 skills/

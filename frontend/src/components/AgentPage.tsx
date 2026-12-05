@@ -287,7 +287,8 @@ const fmtRelDur = (s: number): string => {
 
 function RelationCard() {
   const [stats, setStats] = useState<AgentRelStat[] | null>(null)
-  const [online, setOnline] = useState<{ claude: boolean; automation: boolean }>({ claude: false, automation: false })
+  // T42（2026-12-05）自动化下线：关系图只留 CC 节点
+  const [online, setOnline] = useState<{ claude: boolean }>({ claude: false })
 
   useEffect(() => {
     const poll = async () => {
@@ -302,9 +303,7 @@ function RelationCard() {
         const res = await fetch(`${API_BASE}/agent/status`, { headers: authHeaders() })
         const data = await safeJson(res)
         if (Array.isArray(data)) {
-          const hasLocal = data.some((a: any) => !(a.capabilities || []).includes('claude_code'))
-          const hasBridge = data.some((a: any) => (a.capabilities || []).includes('claude_code'))
-          setOnline({ claude: hasBridge || hasLocal, automation: hasLocal })
+          setOnline({ claude: data.length > 0 })
         }
       } catch { /* 静默 */ }
     }
@@ -315,13 +314,12 @@ function RelationCard() {
 
   if (!stats) return null
   const byKind = (k: string) => stats.find((s) => s.agent === k) || { agent: k, count: 0, total_seconds: 0, last_at: '', working: 0 }
-  // 节点坐标（viewBox 420×240）：统筹居中，CC 左上、自动化右上
+  // 节点坐标（viewBox 420×240）：统筹居中，CC 居上
   const CX = 210, CY = 132
   const nodes = [
-    { key: 'claude', label: 'CC · Claude Code', short: 'CC', color: '#d97757', x: 100, y: 66 },
-    { key: 'automation', label: '自动化 Agent', short: '自动', color: '#e65100', x: 320, y: 66 },
+    { key: 'claude', label: 'CC · Claude Code', short: 'CC', color: '#d97757', x: 210, y: 66 },
   ] as const
-  const edgeLabel = (k: 'claude' | 'automation') => {
+  const edgeLabel = (k: 'claude') => {
     const s = byKind(k)
     if (s.count <= 0) return '尚无通话'
     const parts = [`${s.count} 次`, fmtRelDur(s.total_seconds)]

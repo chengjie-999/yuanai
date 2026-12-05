@@ -311,7 +311,7 @@ def test_stream_targeted_no_decision(client, auth_headers, monkeypatch):
     captured = _setup_bridge_fake(monkeypatch, chat_router, agent_router)
     _gate_online(monkeypatch, agent_router, [AGENT_FEATURE_CLOUD_INTENT])
     resp = _post_stream(client, auth_headers, prompt=RULE_PROMPT,
-                        target_agent="automation")
+                        target_agent="analysis")
     assert resp.status_code == 200
     assert "intent_decision" not in captured["payload"]
 

@@ -1,6 +1,6 @@
 # T42 自动化智能体重构——Selenium 退役，Playwright + 结构化感知融合（2026-12-04 用户立项）
 
-**状态：📋 已登记，拍板后开工**
+**状态：✅ 已落地（2026-12-05：C1-C4 四 commit + 自动化用户面下线 A 保能力位收尾）**
 
 ## 用户定调原文
 
@@ -81,3 +81,18 @@
 - 不动 T41（mss 全屏截图独立链路）与自动更新链路
 - 不做桌面应用 UIA 自动化（Windows 非浏览器自动化，远期挂账）
 - 不做真·流式直播（T41 D1 挂账项）
+
+## 落地记录（2026-12-05）
+
+### 实施偏差与实测结论
+
+- **aria_snapshot 无 ref（C2 决策点实测）**：playwright 1.58 `aria_snapshot()` 签名 `(self, *, timeout=None) -> str`，输出纯文本无 ref → 走方案预留 fallback **自建 ref 映射**：JS 注入 `__pwref` 属性（文档序可见交互元素 e1..eN），click/type 走 `[__pwref="eN"]` locator（Playwright 完整 actionability 检查，比 CDP AXTree+坐标点击更可靠）；页面跳转后属性随 DOM 消失，旧 ref 自然失效报人话「请先 browser_snapshot」
+- **系统 Chrome 真机验证通过**：start → 打开百度（反检测下标题正常）→ PNG/JPEG 截图正常 → 外部关页健康自愈清理 → 干净停止
+- **打包**：playwright 无官方 PyInstaller hook → spec datas 加 `collect_data_files('playwright')`（node driver ~50MB 随包，零镜像下载）；hiddenimports 登记 sync_api/_generated/_impl._driver/_connection + greenlet
+- **工具面**：20 个 agent 工具（16 browser + 2 cookie + 2 monitor），意图分组 browser/monitor 两键
+
+### 自动化用户面下线（A 保能力位，与 C1-C4 同批收尾）
+
+- **前端入口清零**：SUB_AGENTS（首页卡片/AgentPage/后台三源同删）、侧栏执行窗口只剩 CC、关系图只留 CC 节点、App.tsx 路由与 ChatPage resolvePanel 删 automation、深链 kind=automation 不切换、LandingPage 功能入口卡删除；**历史 automation 会话仍可读**（会话列表可打开，窗口只读——InputArea 输入/发送/上传全禁 + 只读提示文案）
+- **后端兜底**：`@automation` 显式指定 → **410** 人话（「自动化智能体已下线（2026-12）：浏览器自动化能力已并入本机 Claude Code 终端」）；统筹委派工具移除（意图类别保留历史口径，统筹诚实回复）；身份注入删 automation
+- **保留不删**：spiderlx 全链、MCP `run_automation` 工具、agent_calls 记录口径、AGENT_CONFIG.automation/senderFromTool 历史信封、AgentAutomationPage/AutomationPanel 组件（能力位）；浏览器自动化未来以「终端智能体的工具」形态回归

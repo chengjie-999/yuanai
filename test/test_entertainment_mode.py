@@ -50,7 +50,7 @@ class TestEntertainmentMode:
             "session_id": "e1-test-session",
             "chat_mode": "entertainment",
             # 娱乐模式不委派：即使带了 @定向 也忽略（提示不含角色切换）
-            "target_agent": "automation",
+            "target_agent": "analysis",
         }, headers=auth_headers)
 
         assert resp.status_code == 200
@@ -58,7 +58,7 @@ class TestEntertainmentMode:
         sys_prompt = captured["system"]
         assert "娱乐" in sys_prompt
         assert "本地智能体离线" not in sys_prompt  # 专属人设 ≠ 云端回退提示
-        assert "自动化智能体" not in sys_prompt  # @定向在娱乐模式被忽略
+        assert "从此刻起你就是" not in sys_prompt  # @定向身份注入在娱乐模式被忽略
 
     def test_work_mode_still_bridges(self, client, auth_headers, monkeypatch):
         """工作模式（默认）：仍走桥接分支，离线时用回退提示（对照基准）"""

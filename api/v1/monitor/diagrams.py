@@ -270,11 +270,10 @@ def generate_arch_svg() -> str:
     body.append(_box(749, 125, 100, 30, _AGENT_COLORS["claude"]))
     body.append(_text(799, 144, "Claude Code", 11, "#fff", "600", "middle"))
 
-    # 第四层：子 Agent
+    # 第四层：子 Agent（T42 2026-12-05：自动化下线，浏览器自动化并入本机 CC 终端）
     body.append(_box(960, 60, 220, 130))
     body.append(_text(1070, 80, "专业子 Agent", 13, _THEME["text"], "700", "middle"))
-    sub = [("数据分析", _AGENT_COLORS["analysis"]), ("数据采集", _AGENT_COLORS["collection"]),
-           ("自动化", _AGENT_COLORS["automation"])]
+    sub = [("数据分析", _AGENT_COLORS["analysis"]), ("数据采集", _AGENT_COLORS["collection"])]
     for i, (label, color) in enumerate(sub):
         body.append(_box(975, 100 + i * 26, 86, 22, color))
         body.append(_text(1018, 115 + i * 26, label, 10.5, "#fff", "600", "middle"))

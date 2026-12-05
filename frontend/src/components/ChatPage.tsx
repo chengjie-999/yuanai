@@ -21,7 +21,6 @@ import { ChevronLeftIcon, ChevronRightIcon, ArrowLeftIcon, LinkIcon, SparklesIco
 // 子页面懒加载（对话内浮窗/浮层宿主，统一入口形态 2026-10-17）
 const PlanPageLazy = lazy(() => import('../pages/PlanPage'))
 const AgentAnalysisLazy = lazy(() => import('../pages/AgentAnalysisPage'))
-const AgentAutomationLazy = lazy(() => import('../pages/AgentAutomationPage'))
 const AgentKnowledgeLazy = lazy(() => import('../pages/AgentKnowledgePage'))
 const MedicalLazy = lazy(() => import('../components/MedicalPage'))
 const RecordsLazy = lazy(() => import('../components/CollectionRecordsPage'))
@@ -43,7 +42,6 @@ function resolvePanel(path: string): { Comp: any; props: any; title: string } | 
   if (path.startsWith('/chat/agent/dashboard/')) return { Comp: DashboardLazy, props: { sessionId: path.split('/').pop() }, title: '分析大屏' }
   if (path.startsWith('/chat/agent/board/')) return { Comp: BoardLazy, props: { boardKey: path.split('/').pop() }, title: '分析看板' }
   if (path.startsWith('/chat/agent/analysis')) return { Comp: AgentAnalysisLazy, props: {}, title: '数据分析' }
-  if (path.startsWith('/chat/agent/automation')) return { Comp: AgentAutomationLazy, props: {}, title: '自动化' }
   if (path.startsWith('/chat/agent/knowledge')) return { Comp: AgentKnowledgeLazy, props: {}, title: '知识库' }
   if (path.startsWith('/chat/agent/medical')) return { Comp: MedicalLazy, props: {}, title: '医学工作台' }
   if (path.startsWith('/chat/agent/records')) return { Comp: RecordsLazy, props: {}, title: '采集记录' }
@@ -875,10 +873,11 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
           await openSession(deepSid)
           return
         }
-        // T30 P1-8（2026-12-01）：/chat?kind=claude|automation 深链——关系图
+        // T30 P1-8（2026-12-01）：/chat?kind=claude 深链——关系图
         // 点击节点直达该 agent 会话窗口（切换成功即消费参数，回落主对话）
+        // T42（2026-12-05）自动化下线：kind=automation 不再切换（无新窗口入口）
         const deepKind = params.get('kind')
-        if (deepKind === 'claude' || deepKind === 'automation') {
+        if (deepKind === 'claude') {
           const url = new URL(window.location.href)
           url.searchParams.delete('kind')
           window.history.replaceState({}, '', url.pathname + url.search)
@@ -1318,7 +1317,8 @@ ${full}
           || ((evSender && evSender !== 'orchestrator' && evSender !== 'local') ? evSender : '')
         if (ns) {
           currentSender = ns
-          const link = ns === 'automation' ? '/chat/agent/' + ns : ns === 'planet' ? '/chat/planet' : ns === 'plan' ? '/chat/plan' : undefined
+          // T42（2026-12-05）自动化下线：automation 不再产生委派流，不再映射面板链接
+          const link = ns === 'planet' ? '/chat/planet' : ns === 'plan' ? '/chat/plan' : undefined
           setMessages((prev) => {
             const last = prev[prev.length - 1]
             // 时序交叉：累积思考快照进本次调用卡，原气泡 reasoning 复位重计
@@ -2087,13 +2087,12 @@ ${full}
     (caps || []).filter((c) => c !== exclude).map(capLabel).slice(0, 6).join('、')
   const claudeDevs = localAgents.filter((a) => (a.capabilities || []).includes('claude_code'))
   const autoDevs = localAgents.filter((a) => (a.capabilities || []).some((c: string) => c !== 'claude_code'))
-  const windowAgentRows: { key: 'claude' | 'automation'; label: string; fullLabel: string; color: string; online: boolean; tip: string }[] = [
+  // T42（2026-12-05）自动化下线：侧栏执行窗口只露 CC——automation 不再有
+  // 新窗口入口；历史 automation 会话仍可按会话列表打开（只读，见 InputArea）
+  const windowAgentRows: { key: 'claude'; label: string; fullLabel: string; color: string; online: boolean; tip: string }[] = [
     { key: 'claude', label: 'CC', fullLabel: 'Claude Code 独立窗口', color: '#d97757',
       online: claudeOnline,
       tip: claudeDevs.slice(0, 3).map((a) => `${a.agent_name}：${capTip(a.capabilities)}`).join('；') },
-    { key: 'automation', label: '自动化', fullLabel: '自动化 Agent 独立窗口', color: '#e65100',
-      online: localOnline,
-      tip: autoDevs.slice(0, 3).map((a) => `${a.agent_name}：${capTip(a.capabilities, 'claude_code')}`).join('；') },
   ]
 
   // T30 P1-7（2026-12-01）：执行窗口身份卡——本窗口 agent 的能力声明

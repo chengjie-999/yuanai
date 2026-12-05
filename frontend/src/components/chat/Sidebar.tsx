@@ -5,7 +5,8 @@ import { PlusIcon, TrashIcon, PinIcon, SearchIcon, EditIcon, ArchiveIcon, LinkIc
 
 export default function Sidebar({ sessions, currentSid, sidebarOpen, isMobile, agents, orchestratorBadge, activeKind, onSwitchKind, showSwitcher, onNewSession, onSelect, onDelete, onRename, onDemoteMain, onOpenTrash, onShare }: {
   sessions: SessionInfo[]; currentSid: string; sidebarOpen: boolean; isMobile: boolean
-  agents: { key: 'claude' | 'automation'; label: string; fullLabel: string; color: string; online: boolean; tip: string }[]
+  // T42（2026-12-05）自动化下线：清单只剩 CC；automation 仅历史窗口渲染态
+  agents: { key: 'claude'; label: string; fullLabel: string; color: string; online: boolean; tip: string }[]
   orchestratorBadge: number
   activeKind: 'chat' | 'claude' | 'automation'
   onSwitchKind: (kind: 'chat' | 'claude' | 'automation') => void

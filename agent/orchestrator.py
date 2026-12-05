@@ -58,34 +58,13 @@ def _tool_sender(name: str) -> str:
     return "orchestrator"
 
 
-def _make_automation_delegate_tool(orch):
-    """自动化是唯一保留的独立子 Agent（react 多步自主）；脚本类能力已工具化进统筹"""
-    from langchain_core.tools import StructuredTool
-
-    skill_config = skill_registry.get("automation")
-    if not skill_config:
-        return None
-
-    def delegate_fn(prompt: str) -> str:
-        from yuanai_core.core.schemas import progress
-        from yuanai_core.rag import current_request_id
-        orch._emit_activity(f"委派{skill_config.display_name}", prompt[:80])
-        agent = orch._get_or_create_agent(skill_config)
-        rid = current_request_id.get() or ""
-        progress_cb = lambda cur, total, msg: orch._emit_event(progress(cur, total, msg, rid, sender="automation"))  # noqa: E731
-        result = agent.run(prompt, progress_cb=progress_cb, request_id=rid)
-        orch._emit_activity(f"{skill_config.display_name}已完成", "")
-        return result
-
-    return StructuredTool.from_function(
-        func=delegate_fn,
-        name="delegate_to_automation_agent",
-        description=f"将需要浏览器控制/多步自主操作的复杂任务委托给{skill_config.display_name}子Agent。参数 prompt: 详细的任务需求。",
-    )
-
-
 class Orchestrator:
-    """统筹 Agent：脚本工具直调 + automation 唯一子 Agent + Claude Code 桥接"""
+    """统筹 Agent：脚本工具直调 + Claude Code 桥接
+
+    T42（2026-12-05）：自动化智能体下线（A 保能力位）——delegate_to_automation
+    委派工具移除（统筹不再路由自动化）；浏览器自动化能力以 MCP run_automation
+    形态保留于本地 CC 终端，AutomationAgent 类与 run_automation 代码保留待重构。
+    """
 
     def __init__(self, enabled_skills: Optional[List[str]] = None, enable_claude: bool = True):
         """enabled_skills=None 表示全部启用；否则只启用列表内的 skill（脚本工具按此过滤）。
@@ -117,13 +96,6 @@ class Orchestrator:
                 logger.info("停止联动：已触发 %d 个委派取消回调 (req=%s)", n2, request_id[:8])
         except Exception as e:
             logger.warning("cancel_request 委派段失败: %s", e)
-
-    @property
-    def automation_agent(self):
-        if "automation" not in self._agents:
-            from agent.agents.automation import AutomationAgent
-            self._agents["automation"] = AutomationAgent(skill_registry.get("automation"))
-        return self._agents["automation"]
 
     def _get_or_create_agent(self, skill_config):
         """从 Skill 配置创建 Agent 实例（带缓存）；融合后仅 automation（react）"""
@@ -162,8 +134,9 @@ class Orchestrator:
         """按意图分类动态加载工具子集（大幅节省 token）。
 
         融合后类别 token：scripts_analysis/scripts_collection/scripts_all =
-        脚本工具（registry 生成）；delegate_automation = automation 子 Agent；
-        delegate_all = scripts_all + automation + claude（语义重定义）。
+        脚本工具（registry 生成）；delegate_all = scripts_all + claude。
+        T42（2026-12-05）：delegate_automation 类别保留在意图表（历史口径），
+        此处只给 general 工具——自动化智能体已下线，统筹诚实回答做不了。
         """
         from agent.intent_classifier import IntentClassifier
         from agent.scripts.tools import build_script_tools, get_registry
@@ -198,9 +171,9 @@ class Orchestrator:
                 ensure_general()
                 _add_claude()
             elif cat == "delegate_automation":
+                # T42（2026-12-05）：自动化智能体下线——意图类别保留（历史口径），
+                # 不再注册委派工具；统筹仅持 general 工具诚实回复
                 ensure_general()
-                if self._skill_enabled("automation"):
-                    tools.append(_make_automation_delegate_tool(self))
             elif cat == "scripts_analysis":
                 add_script_tools("analysis")
             elif cat == "scripts_collection":
@@ -217,8 +190,6 @@ class Orchestrator:
             ensure_general()
             add_script_tools("analysis")
             add_script_tools("collection")
-            if self._skill_enabled("automation"):
-                tools.append(_make_automation_delegate_tool(self))
             _add_claude()
 
         return tools

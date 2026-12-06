@@ -24,6 +24,7 @@ _L0 = {
     "convert_length", "convert_temperature", "convert_weight", "correlate_columns",
     "count_words", "describe_column", "extract_html_table", "extract_numbers",
     "fetch_url", "format_json", "get_agent_memory", "get_article_detail",
+    "get_element_data",  # T43 元素数据只读查询（静态公开知识，2026-12-06）
     "get_crawl_detail", "get_current_time", "get_plan_status", "get_species_info", "get_system_stats",
     "get_today_weather", "get_tomorrow_forecast", "get_user_memory", "get_weekday",
     "list_crawl_data", "list_data_files", "list_datasets", "parse_html",

@@ -50,7 +50,8 @@ function resolvePanel(path: string): { Comp: any; props: any; title: string } | 
   if (path.startsWith('/chat/planet')) return { Comp: PlanetLazy, props: {}, title: '知识星球' }
   if (path.startsWith('/chat/billing')) return { Comp: BillingLazy, props: {}, title: '充值中心' }
   if (path.startsWith('/chat/agent/workspace')) return { Comp: WorkspaceLazy, props: {}, title: '工作台' }
-  if (path.startsWith('/chat/agent/elements')) return { Comp: ElementsLazy, props: {}, title: '元素周期表' }
+  // T43-C3：?element= 深链（对话芯片/工具卡跳转直达该元素详情）
+  if (path.startsWith('/chat/agent/elements')) return { Comp: ElementsLazy, props: { initialSymbol: new URLSearchParams(path.split('?')[1] || '').get('element') || '' }, title: '元素周期表' }
   return null
 }
 
@@ -867,6 +868,15 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
         const main = await ensureMainSession()
         await refreshSessions()
         const params = new URLSearchParams(window.location.search)
+        // T43-C3：/chat?ask=xxx 深链（元素页「问一问」）——预填输入框不自动发送，
+        // 用户确认后自己回车；消费参数后继续正常初始化
+        const deepAsk = params.get('ask')
+        if (deepAsk) {
+          const url = new URL(window.location.href)
+          url.searchParams.delete('ask')
+          window.history.replaceState({}, '', url.pathname + url.search)
+          setInput(decodeURIComponent(deepAsk))
+        }
         const deepSid = params.get('sid') || ''
         if (deepSid && deepSid !== main?.session_id && !sidRef.current) {
           const url = new URL(window.location.href)
@@ -1343,7 +1353,11 @@ ${full}
           // 「打开面板」链接（计划工具不独立成泡后，这是 /chat/plan 的入口）
           const isPlanTool = event.data.name === 'create_plan'
             || event.data.name === 'execute_plan' || event.data.name === 'get_plan_status'
-          setMessages((prev) => { const last = [...prev]; const i = last.length - 1; if (i >= 0) { const calls = last[i].toolCalls || []; const take = last[i].reasoning || ''; calls.push({ name: event.data.name, status: 'running', ...(take ? { reasoning: take } : {}), ...(event.data.args ? { args: event.data.args } : {}) }); last[i] = { ...last[i], toolCalls: [...calls], reasoning: '', pageLink: isPlanTool ? '/chat/plan' : last[i].pageLink } }; return last })
+          // T43-C3：元素查询工具 → 「打开面板」直达该元素详情（无参数则回周期表首页）
+          const isElementTool = event.data.name === 'get_element_data'
+          const elArg = isElementTool && (event.data.args as any)?.symbol_or_name
+            ? String((event.data.args as any).symbol_or_name) : ''
+          setMessages((prev) => { const last = [...prev]; const i = last.length - 1; if (i >= 0) { const calls = last[i].toolCalls || []; const take = last[i].reasoning || ''; calls.push({ name: event.data.name, status: 'running', ...(take ? { reasoning: take } : {}), ...(event.data.args ? { args: event.data.args } : {}) }); last[i] = { ...last[i], toolCalls: [...calls], reasoning: '', pageLink: isPlanTool ? '/chat/plan' : isElementTool ? `/chat/agent/elements?element=${encodeURIComponent(elArg)}` : last[i].pageLink } }; return last })
         }
       } else if (event.type === 'dashboard') {
         // 分析大屏数据就绪：给最近的统筹气泡挂「打开面板」（融合后脚本工具

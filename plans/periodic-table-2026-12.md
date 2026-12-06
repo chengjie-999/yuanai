@@ -1,6 +1,6 @@
 # T43 元素周期表应用——「第二张通用图」的知识地图化（2026-12-06 用户立项）
 
-**状态：🚧 实施中（2026-12-06 用户「开始初步搭建吧，入口放首页吗」拍板开工——D1 B+C 融合 / D2 内置静态 JSON / D3 MVP 全含 / D4 独立功能页，均按推荐）——C1 数据层 ✅（8013ba4：118 元素 vendored JSON + GET /api/v1/elements 鉴权缓存端点 + 3 测试）；C2 页面层 ✅（本批第二 commit：/chat/agent/elements SVG 周期表 + 10 类语义色/8 热力模式 + 详情侧栏/移动 sheet + 2 条 recharts 趋势曲线 + LandingPage 首页入口卡；Playwright DOM 断言 + tsc + build 绿）**
+**状态：🚧 实施中（2026-12-06 用户「开始初步搭建吧，入口放首页吗」拍板开工——D1 B+C 融合 / D2 内置静态 JSON / D3 MVP 全含 / D4 独立功能页，均按推荐）——C1 数据层 ✅（8013ba4：118 元素 vendored JSON + GET /api/v1/elements 鉴权缓存端点 + 3 测试）；C2 页面层 ✅（本批第二 commit：/chat/agent/elements SVG 周期表 + 10 类语义色/8 热力模式 + 详情侧栏/移动 sheet + 2 条 recharts 趋势曲线 + LandingPage 首页入口卡；Playwright DOM 断言 + tsc + build 绿）；C3 对话联动 ✅（本批第三 commit：get_element_data 工具 gate L0 + 统筹气泡「打开面板」直达元素 + [锂](element:Li) 元素芯片 + ?element=/?ask= 深链 + 内置数据集幂等 seed 全员可见删除保护 + 11 测试）；C4 测试文档收尾 ✅（README 路由表与功能段 + docs/features.md 知识线段 + 统筹 system prompt 工具清单，随 C3 同 commit 落地）**
 
 **所属知识线**：`元素 → 化学 → 生化 → 细胞 → 生态`（2026-12-06 用户定版，总纲 plans/knowledge-line-2026-12.md / 看板 T45）——本方案是线的**起点**（静态知识地图）。
 

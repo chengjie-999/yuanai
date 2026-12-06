@@ -347,3 +347,16 @@ skills/
 **内置工具（Agent 可直接调用）：**
 - `list_datasets` / `preview_dataset` / `analyze_dataset` — 数据集管理
 - `transform_dataset` / `describe_column` / `correlate_columns` — 数据转换与分析
+
+## 元素周期表（2026-12-06，T43 知识线第一站，方案 plans/periodic-table-2026-12.md）
+
+知识线总纲（T45：元素 → 化学 → 生化 → 细胞 → 生态）的起点，对话 + 可视化双形态：
+
+- **C1 数据层**：`api/v1/elements_data.json`（118 元素，IUPAC/NIST 公开数据，来源 Bowserinator Periodic-Table-JSON MIT，`scripts/build_elements_data.py` 生成）；`GET /api/v1/elements` 登录后一次下发全表（前端内存缓存）；加载器单点 `yuanai_core/pure/elements.py`（`load_elements`/`find_element`：符号/英文名不区分大小写 → 中文名精确 → 子串）
+- **C2 页面**：`/chat/agent/elements`（AppLayout 路由 + ChatPage resolvePanel 浮窗双形态，首页入口卡）——SVG 周期表（118 格，镧锕系下沉两行）+ 8 种着色（10 类语义色 / 7 种热力图蓝→红色相插值，无数据灰格）+ 桌面侧栏详情 / 移动端底部 sheet（isMobile 分流）+ 同族电离能 / 同周期电负性趋势曲线
+- **C3 对话联动**：
+  - `get_element_data` 工具（`yuanai_core/tools/element_tools.py`，TOOL_CATEGORY=general，gate L0 只读直执行；空参=118 元素紧凑索引，命中=修剪后详情，异常人话兜底）——统筹查 IUPAC 数据作答，统筹气泡挂「打开面板」直达元素（tool_start pageLink `?element=`）
+  - 元素芯片：回答中 `[锂](element:Li)` 渲染为可点击芯片（MarkdownContent `element:` scheme，SPA 跳周期表详情）
+  - 深链：`?element=符号/中文名` 自动选中元素；详情「问一问小元」→ `/chat?ask=...` 预填输入框（ChatPage 初始化消费，不自动发送）
+  - 内置数据集：启动幂等 seed（`ensure_builtin_dataset`）把 118 行扁平 CSV 落 datasets 表（`source='builtin'`、`user_id=NULL` 全员可见、删除保护）——分析管线（`script_descriptive_stats` 等）直接可查
+- 测试：test_elements_api 3 项 + test_element_tools 11 项（加载/查找/工具/守门 gate L0/内置数据集幂等可见与删除保护）

@@ -108,6 +108,15 @@ app.include_router(agent_docs_router)  # T22：网站智能体面 /agents/{name}
 app.middleware("http")(rate_limit_middleware)  # 先限流
 app.middleware("http")(auth_middleware)        # 再鉴权
 
+# T43-C3（2026-12-06）：内置数据集幂等 seed（元素周期表 CSV → datasets 表）。
+# 失败仅告警不阻断启动——seed 是分析管线的增值数据，缺了不影响主链路。
+try:
+    from db.session import get_db
+    get_db().ensure_builtin_dataset()
+except Exception:
+    import logging
+    logging.getLogger("api.main").warning("builtin dataset seed failed", exc_info=True)
+
 # 注（2026-11-28 修复）：T28 灰度发布的 stable 初始化原在此处——后端容器
 # 看不到前端容器的 /usr/share/nginx/html（无共享卷），初始化静默落空导致
 # 白屏。文件操作已收口到前端容器入口脚本 deploy/frontend-entrypoint.sh

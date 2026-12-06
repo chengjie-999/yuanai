@@ -1,6 +1,6 @@
 import logging
 from urllib.parse import quote_plus
-from sqlalchemy import create_engine, Column, Integer, BigInteger, Text, TIMESTAMP, String, text, UniqueConstraint, Computed, Numeric, Boolean
+from sqlalchemy import create_engine, Column, Integer, BigInteger, Text, TIMESTAMP, String, text, UniqueConstraint, Computed, Numeric, Boolean, or_
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import declarative_base
@@ -2259,13 +2259,67 @@ class AgentDatabase:
         finally:
             sess.close()
 
+    def ensure_builtin_dataset(self) -> int:
+        """T43-C3 幂等 seed：内置数据集「元素周期表」（source='builtin'，user_id=NULL 全员可见）。
+
+        源=仓库 vendored api/v1/elements_data.csv（scripts/build_elements_data.py 生成）
+        → 复制到 data/datasets/elements_118.csv 后建行（path 必须落 DATASETS_DIR，
+        否则 /data/analyze 的 _safe_dataset_path 拦截）。行已存在直接返回 id 不覆盖
+        （各机器 seed 用自己的本地文件）。源文件缺失返回 0 不抛异常（seed 失败可感知
+        但不断 API 启动）。"""
+        sess = self.Session()
+        try:
+            r = sess.query(Dataset).filter_by(source="builtin").first()
+            if r:
+                return r.id
+        finally:
+            sess.close()
+        import shutil
+        import sys as _sys
+        src = None
+        meipass = getattr(_sys, "_MEIPASS", None)
+        if meipass:
+            cand = os.path.join(meipass, "api", "v1", "elements_data.csv")
+            if os.path.isfile(cand):
+                src = cand
+        if not src:
+            cand = os.path.join(root_path(), "api", "v1", "elements_data.csv")
+            if os.path.isfile(cand):
+                src = cand
+        if not src:
+            logger.warning("builtin dataset seed skipped: api/v1/elements_data.csv missing")
+            return 0
+        dst_dir = os.path.join(root_path(), "data", "datasets")
+        os.makedirs(dst_dir, exist_ok=True)
+        dst = os.path.join(dst_dir, "elements_118.csv")
+        shutil.copyfile(src, dst)
+        columns_info, preview_rows, row_count = [], [], 0
+        try:
+            import pandas as pd
+            df = pd.read_csv(dst)
+            row_count = len(df)
+            columns_info = [{"name": str(c), "dtype": str(df[c].dtype)} for c in df.columns]
+            preview_rows = json.loads(df.head(5).fillna("").to_json(orient="records", date_format="iso"))
+        except Exception as e:
+            logger.warning("builtin dataset preview parse failed: %s", e)
+        ds_id = self.add_dataset(
+            name="元素周期表（内置）", file_path=dst, file_type="csv",
+            file_size=os.path.getsize(dst), row_count=row_count,
+            columns_info=columns_info, preview_rows=preview_rows,
+            source="builtin", user_id=None,
+        )
+        logger.info("builtin dataset seeded: id=%s rows=%s", ds_id, row_count)
+        return ds_id
+
     def get_datasets(self, user_id: int = None) -> list:
-        """获取数据集列表，user_id=None 则返回全部（admin）"""
+        """获取数据集列表，user_id=None 则返回全部（admin）。
+
+        T43-C3：普通用户额外可见内置数据集（source='builtin'，user_id=NULL 全员共享）。"""
         sess = self.Session()
         try:
             q = sess.query(Dataset)
             if user_id is not None:
-                q = q.filter(Dataset.user_id == user_id)
+                q = q.filter(or_(Dataset.user_id == user_id, Dataset.source == 'builtin'))
             rows = q.order_by(Dataset.create_time.desc()).all()
             datasets = []
             for r in rows:
@@ -2308,7 +2362,9 @@ class AgentDatabase:
             sess.close()
 
     def delete_dataset(self, ds_id: int, user_id: int = None) -> bool:
-        """删除数据集记录及文件，user_id 非 None 时校验所有权"""
+        """删除数据集记录及文件，user_id 非 None 时校验所有权
+
+        T43-C3：内置数据集（source='builtin'）不可删（管理员也不行）。"""
         sess = self.Session()
         try:
             q = sess.query(Dataset).filter_by(id=ds_id)
@@ -2316,6 +2372,8 @@ class AgentDatabase:
                 q = q.filter(Dataset.user_id == user_id)
             r = q.first()
             if not r:
+                return False
+            if r.source == 'builtin':
                 return False
             if r.file_path and os.path.exists(r.file_path):
                 try:

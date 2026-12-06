@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Line, LineChart, ReferenceDot, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { API_BASE, authHeaders } from '../api'
 import Select from '../components/common/Select'
@@ -60,7 +60,9 @@ function fmtSigned(v: number | null): string {
   return v == null ? '—' : String(v)
 }
 
-export default function PeriodicTablePage({ onClose, hideBack }: { onClose?: () => void; hideBack?: boolean } = {}) {
+export default function PeriodicTablePage({ onClose, hideBack, initialSymbol }: {
+  onClose?: () => void; hideBack?: boolean; initialSymbol?: string
+} = {}) {
   const [els, setEls] = useState<ElementData[]>([])
   const [mode, setMode] = useState('category')
   const [selected, setSelected] = useState<ElementData | null>(null)
@@ -69,6 +71,9 @@ export default function PeriodicTablePage({ onClose, hideBack }: { onClose?: () 
   const [mobileOpen, setMobileOpen] = useState(false)
   const navigate = useNavigate()
   const isMobile = useIsMobile()
+  // T43-C3 深链：独立路由形态读 ?element=（浮窗形态经 ChatPage resolvePanel 传 prop）
+  const [sp] = useSearchParams()
+  const initial = (initialSymbol || sp.get('element') || '').trim()
 
   useEffect(() => {
     fetch(`${API_BASE}/elements`, { headers: authHeaders() })
@@ -76,6 +81,14 @@ export default function PeriodicTablePage({ onClose, hideBack }: { onClose?: () 
       .then((d) => { setEls(d.elements); setLoading(false) })
       .catch((e) => { setError('元素数据加载失败：' + e.message); setLoading(false) })
   }, [])
+
+  // T43-C3：带元素标识进来（对话芯片/工具卡跳转）→ 数据就绪后自动选中该元素
+  useEffect(() => {
+    if (!initial || !els.length) return
+    const el = els.find((e) => e.symbol.toLowerCase() === initial.toLowerCase()
+      || e.name.toLowerCase() === initial.toLowerCase() || e.name_zh === initial)
+    if (el) { setSelected(el); setMobileOpen(isMobile) }
+  }, [initial, els, isMobile])
 
   const modeDef = VIEW_MODES.find((m) => m.key === mode)!
   const isHeat = mode !== 'category'
@@ -173,7 +186,8 @@ export default function PeriodicTablePage({ onClose, hideBack }: { onClose?: () 
         ) : <div className="pt-trend-empty">该元素无同周期趋势数据</div>}
       </div>
       <div className="pt-actions">
-        <button className="pt-ask" onClick={() => navigate('/chat')}>问一问小元</button>
+        {/* T43-C3：带着当前元素问小元——?ask= 深链由 ChatPage 初始化消费进输入框 */}
+        <button className="pt-ask" onClick={() => navigate('/chat?ask=' + encodeURIComponent('介绍一下' + selected.name_zh + '（' + selected.symbol + '）'))}>问一问小元</button>
       </div>
       {selected.summary && <div className="pt-summary">{selected.summary}</div>}
     </div>

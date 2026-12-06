@@ -25,6 +25,7 @@ const AGENT_LABELS: Record<string, { label: string; color: string }> = {
   delegate_to_automation_agent: { label: '自动化 Agent', color: '#d29922' },
   delegate_to_claude_agent: { label: 'Claude Code', color: '#d97757' },
   list_datasets: { label: '列出数据集', color: '#bc8cff' },
+  get_element_data: { label: '元素数据', color: '#bc8cff' },
   preview_dataset: { label: '预览数据', color: '#bc8cff' },
   analyze_dataset: { label: '分析数据', color: '#bc8cff' },
   fetch_url: { label: '抓取网页', color: '#3fb950' },

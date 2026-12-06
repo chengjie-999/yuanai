@@ -117,10 +117,42 @@ def convert(src_path: str, dst_path: str) -> None:
     with open(dst_path, "w", encoding="utf-8") as f:
         json.dump({"elements": out}, f, ensure_ascii=False, indent=1)
     print(f"written {len(out)} elements -> {dst_path}")
+    return out
+
+
+# 分析管线内置数据集用扁平 CSV（T43-C3）：类别列取中文标签（分类分析自动选
+# object 列），group 转字符串（镧锕系空串）；number/xpos/ypos 不进相关性矩阵。
+CSV_COLUMNS = ["symbol", "name_zh", "category_zh", "phase_zh", "period", "group", "block",
+               "atomic_mass", "density", "melt", "boil", "electronegativity",
+               "ionization_energy", "electron_affinity", "atomic_radius"]
+
+
+def write_csv(elements: list, csv_path: str) -> None:
+    import csv
+    os.makedirs(os.path.dirname(csv_path), exist_ok=True)
+    with open(csv_path, "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(CSV_COLUMNS)
+        for e in elements:
+            w.writerow([
+                e.get("symbol"), e.get("name_zh"), e.get("category_zh"), e.get("phase_zh"),
+                e.get("period"), "" if e.get("group") is None else str(e.get("group")),
+                e.get("block") or "",
+                "" if e.get("atomic_mass") is None else e.get("atomic_mass"),
+                "" if e.get("density") is None else e.get("density"),
+                "" if e.get("melt") is None else e.get("melt"),
+                "" if e.get("boil") is None else e.get("boil"),
+                "" if e.get("electronegativity") is None else e.get("electronegativity"),
+                "" if e.get("ionization_energy") is None else e.get("ionization_energy"),
+                "" if e.get("electron_affinity") is None else e.get("electron_affinity"),
+                "" if e.get("atomic_radius") is None else e.get("atomic_radius"),
+            ])
+    print(f"written csv -> {csv_path}")
 
 
 if __name__ == "__main__":
     src = sys.argv[1] if len(sys.argv) > 1 else "pt2.json"
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     dst = os.path.join(root, "api", "v1", "elements_data.json")
-    convert(src, dst)
+    elements = convert(src, dst)
+    write_csv(elements, os.path.join(root, "api", "v1", "elements_data.csv"))

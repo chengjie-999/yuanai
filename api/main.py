@@ -27,6 +27,7 @@ from api.v1.payments import router as payments_router
 from api.v1.subscriptions import router as subscriptions_router  # 0039 订阅档（2026-11-21）
 from api.v1.analysis.rfm import router as rfm_router
 from api.v1.monitor.router import router as monitor_router
+from api.v1.elements import router as elements_router  # T43 元素周期表（2026-12-06）
 from api.v1.medical.router import router as medical_router
 from api.v1.voice.router import router as voice_router
 from api.v1.planet.router import router as planet_router
@@ -89,6 +90,7 @@ app.include_router(knowledge_router, prefix="", tags=["knowledge"])
 app.include_router(agent_router, prefix="/api/v1", tags=["agent"])
 app.include_router(rfm_router, prefix="/api/v1", tags=["analysis"])
 app.include_router(monitor_router, prefix="/api/v1", tags=["monitor"])
+app.include_router(elements_router, prefix="/api/v1", tags=["elements"])
 app.include_router(medical_router, prefix="/api/v1", tags=["medical"])
 app.include_router(voice_router, prefix="/api/v1", tags=["voice"])
 app.include_router(planet_router, prefix="", tags=["planet"])

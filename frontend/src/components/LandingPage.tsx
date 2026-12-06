@@ -87,6 +87,12 @@ const ENTRIES: { icon: string; title: string; desc: string; to?: string; href?: 
     to: '/chat/agent/medical',
   },
   {
+    icon: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+    title: '元素周期表',
+    desc: '118 元素交互探索 · 性质热力图 · 趋势曲线',
+    to: '/chat/agent/elements',
+  },
+  {
     icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8',
     title: '采集记录',
     desc: '网页采集结果保存记录与内容预览',

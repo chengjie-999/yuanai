@@ -32,6 +32,7 @@ const BillingLazy = lazy(() => import('./BillingPage'))
 const WorkspaceLazy = lazy(() => import('./chat/panels/WorkspacePanel'))
 const SettingsLazy = lazy(() => import('./SettingsPage'))
 const MemoryLazy = lazy(() => import('../pages/MemoryPage'))  // T30 P1-9 智能体记忆（2026-12-01）
+const ElementsLazy = lazy(() => import('../pages/PeriodicTablePage'))  // T43 元素周期表（2026-12-06）
 
 // 页面路径 → 懒加载组件 + 标题（浮窗/浮层标题栏与地址栏用）
 function resolvePanel(path: string): { Comp: any; props: any; title: string } | null {
@@ -49,6 +50,7 @@ function resolvePanel(path: string): { Comp: any; props: any; title: string } | 
   if (path.startsWith('/chat/planet')) return { Comp: PlanetLazy, props: {}, title: '知识星球' }
   if (path.startsWith('/chat/billing')) return { Comp: BillingLazy, props: {}, title: '充值中心' }
   if (path.startsWith('/chat/agent/workspace')) return { Comp: WorkspaceLazy, props: {}, title: '工作台' }
+  if (path.startsWith('/chat/agent/elements')) return { Comp: ElementsLazy, props: {}, title: '元素周期表' }
   return null
 }
 

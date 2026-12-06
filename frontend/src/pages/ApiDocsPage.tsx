@@ -138,6 +138,25 @@ const SECTIONS: { group: string; items: ApiExample[] }[] = [
       },
     ],
   },
+  {
+    group: '知识线（元素 / 生态模拟）',
+    items: [
+      {
+        method: 'GET', path: '/api/v1/elements', title: '元素周期表 118 元素全量数据',
+        desc: '返回 { elements: [...] }（T43，静态知识数据，登录后访问，前端内存缓存）。',
+        auth: 'Bearer', curl: `curl {BASE}/api/v1/elements \\
+  -H "Authorization: Bearer <token>"`,
+      },
+      {
+        method: 'POST', path: '/api/v1/simulation/run', title: '生态模型模拟（T44）',
+        desc: 'model=lv（Lotka-Volterra 捕食者-猎物 ODE，含守恒量自检）/ wolf-sheep（狼羊草空间 ABM，NetLogo 经典规则）。参数白名单校验，未列参数 400；免费额度独立池 sim_free（默认 2 次/人），用完 402 引导充值。输出截断：series ≤500 点、frames ≤60 帧（字符网格）。seed 缺省 1，同参数同 seed 结果完全可复现。',
+        auth: 'Bearer', curl: `curl -X POST {BASE}/api/v1/simulation/run \\
+  -H "Authorization: Bearer <token>" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"wolf-sheep","params":{"grid":32,"max_steps":400},"seed":1}'`,
+      },
+    ],
+  },
 ]
 
 const METHOD_COLORS: Record<string, string> = {

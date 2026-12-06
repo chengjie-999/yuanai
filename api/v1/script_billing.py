@@ -28,11 +28,15 @@ def _user_balance(db, uid: int) -> float:
     return db.get_user_balance(uid)
 
 
-def check_script_access(uid: int, script_name: str = "") -> dict:
+def check_script_access(uid: int, script_name: str = "",
+                        quota_key: str = "script_free") -> dict:
     """脚本执行前的额度/计费检查（记账在本函数内完成——调用方拿到
     allowed=True 即已扣费/扣额度）。返回字段：
     {allowed, reason, enabled, free_quota, free_used, price, balance,
-     source: subscription|free|pay|open, subscription}"""
+     source: subscription|free|pay|open, subscription}
+
+    quota_key：免费额度池 Redis key 前缀（默认 script_free 与脚本共用；
+    T44 模拟器传 sim_free 独立池，避免互相挤占）。"""
     from db.session import get_db
 
     db = get_db()
@@ -57,7 +61,7 @@ def check_script_access(uid: int, script_name: str = "") -> dict:
     try:
         from db.redis_client import get_redis
         rds = get_redis()
-        free_used = int(rds.incr(f"script_free:{uid}") or 0)
+        free_used = int(rds.incr(f"{quota_key}:{uid}") or 0)
     except Exception:
         base["allowed"] = True
         base["reason"] = "redis_unavailable_fail_open"
@@ -72,7 +76,7 @@ def check_script_access(uid: int, script_name: str = "") -> dict:
     # 超额度：回退这次免费计数（不消耗），走付费
     try:
         from db.redis_client import get_redis
-        get_redis().decr(f"script_free:{uid}")
+        get_redis().decr(f"{quota_key}:{uid}")
     except Exception:
         pass
     # T23-P1（2026-11-22）：按次扣费原子化——锁行 + 事务内校验余额 + 条件记账

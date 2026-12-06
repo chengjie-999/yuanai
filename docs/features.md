@@ -360,3 +360,14 @@ skills/
   - 深链：`?element=符号/中文名` 自动选中元素；详情「问一问小元」→ `/chat?ask=...` 预填输入框（ChatPage 初始化消费，不自动发送）
   - 内置数据集：启动幂等 seed（`ensure_builtin_dataset`）把 118 行扁平 CSV 落 datasets 表（`source='builtin'`、`user_id=NULL` 全员可见、删除保护）——分析管线（`script_descriptive_stats` 等）直接可查
 - 测试：test_elements_api 3 项 + test_element_tools 11 项（加载/查找/工具/守门 gate L0/内置数据集幂等可见与删除保护）
+
+## 生态模拟（2026-12-06，T44 知识线终点「模拟即数据」，方案 plans/ecosystem-simulation-2026-12.md）
+
+对话式科学实验双形态——对话里问结论（免费小规模预览），模拟页跑完整实验（计费受控端点）+ 结果落库进分析管线：
+
+- **C1 引擎**（`yuanai_core/pure/ecosim.py`，纯 numpy/scipy/stdlib，禁 config/db/langchain）：L1 Lotka-Volterra 方程（solve_ivp + 守恒量自检 H=δx−γlnx+βy−αlny 相对波动 conservation_error）；L2 狼羊草空间 ABM（NetLogo Wolf-Sheep-Predation 经典移植：离散草地 + 再生计时器、繁殖无阈值概率触发父母子能量平分、初始能量 U[0,2×获能)、torus 8 邻域、代谢 -1/步）；护栏：SPEC 白名单 fail-closed（未知/超范围人话 SimError）、MAX_STEPS 500/MAX_GRID 40/POP_CAP 5 万、每步 time.monotonic 超时（默认 10s）、RandomState 确定性、帧采样 ≤60 强制含末帧；**默认参数经 seed 1-8 扫描定版**（wolves0=20 + wolf_gain=30 达 8/8 共存零灭绝，默认 seed=1 呈经典捕食-被捕食周期振荡），灭绝是合法结果（summary.extinctions 呈现）
+- **C2 端点**：`POST /api/v1/simulation/run`（401 鉴权 → 模型校验 → **先参数校验后计费**（参数错不扣费）→ check_script_access 独立免费额度池 `sim_free`（订阅/免费/付费三档，Redis 异常放行）→ 402 人话「免费模拟次数已用完且余额不足，请充值后再试」→ 引擎运行；SimError→400，其他→500）
+- **C3 对话 + 页面**：
+  - `run_ecosim` 工具（TOOL_CATEGORY=general，gate L0）——对话预览强制 ≤200 步 / 时序降采样 ≤60 点 / 不回帧 / 超时 8s（工具无 uid 不走计费，靠上限兜底）；返回 JSON 结论卡（ToolCallCard EcoSummary 专用渲染：终值/峰值/灭绝 + 模拟页引导，替代原始 JSON）；统筹气泡挂「打开面板」直达模拟页
+  - 模拟页 `/chat/agent/eco`（AppLayout 路由 + resolvePanel 浮窗双形态，首页入口卡）：参数面板（模型 Select + 白名单参数镜像 + seed，深链 `?model=/?seed=/?参数` 预填）→ 结果区（SVG 字符网格动画回放播放/暂停/进度条 + 种群时序折线图草右轴 + LV 相图散点 + 结论卡 chips 含灭绝红标/守恒量误差）+ **存为数据集**（series→CSV→前端上传单点 uploadDataset 落 datasets 表，接 script_timeseries 分析闭环）+ 「问一问小元」带结果摘要深链 `/chat?ask=`
+- 测试：test_ecosim 20 项（引擎行为/相移滞后/帧采样/护栏/端点计费 402）；前端 Playwright 24 项 DOM 断言（双模型跑通/动画切换/落库/深链预填/人话报错）

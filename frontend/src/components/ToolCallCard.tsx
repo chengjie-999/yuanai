@@ -26,6 +26,7 @@ const AGENT_LABELS: Record<string, { label: string; color: string }> = {
   delegate_to_claude_agent: { label: 'Claude Code', color: '#d97757' },
   list_datasets: { label: '列出数据集', color: '#bc8cff' },
   get_element_data: { label: '元素数据', color: '#bc8cff' },
+  run_ecosim: { label: '生态模拟', color: '#16a34a' },
   preview_dataset: { label: '预览数据', color: '#bc8cff' },
   analyze_dataset: { label: '分析数据', color: '#bc8cff' },
   fetch_url: { label: '抓取网页', color: '#3fb950' },
@@ -66,6 +67,51 @@ function fmtArgs(args: unknown): string {
     }
     return text
   } catch { return text }
+}
+
+/* T44-C3：run_ecosim 结果 → 紧凑结论卡（终值/峰值/灭绝 + 模拟页引导），
+   替代原始 JSON 直出；解析失败回退默认 markdown 渲染 */
+function parseEco(raw: string): any | null {
+  try {
+    const o = JSON.parse(raw)
+    if (o && typeof o === 'object' && (o.model === 'lv' || o.model === 'wolf-sheep') && o.summary) return o
+  } catch { /* 非 JSON 结果走默认渲染 */ }
+  return null
+}
+
+function EcoSummary({ body }: { body: any }) {
+  const s = body.summary || {}
+  const abm = body.model === 'wolf-sheep'
+  const items: [string, string][] = abm ? [
+    ['狼', `${s.final_wolves}（峰值 ${s.peak_wolves}）`],
+    ['羊', `${s.final_sheep}（峰值 ${s.peak_sheep}）`],
+    ['草', `${Math.round((Number(s.final_grass) || 0) * 100)}%`],
+  ] : [
+    ['猎物', `${s.final_prey}（峰值 ${s.peak_prey}）`],
+    ['捕食者', `${s.final_predator}（峰值 ${s.peak_predator}）`],
+  ]
+  return (
+    <div style={{ padding: '6px 12px 10px', borderTop: '1px solid var(--border-light)', fontSize: 12, lineHeight: 1.7 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        {items.map(([k, v]) => (
+          <span key={k} style={{
+            display: 'inline-flex', alignItems: 'center', gap: 5,
+            background: 'var(--bg-input)', border: '1px solid var(--border-light)',
+            borderRadius: 6, padding: '1px 8px',
+          }}>
+            <span style={{ color: 'var(--text-muted)' }}>{k}</span>
+            <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{v}</span>
+          </span>
+        ))}
+      </div>
+      {Array.isArray(s.extinctions) && s.extinctions.length > 0 && (
+        <div style={{ marginTop: 5, color: 'var(--danger)' }}>已灭绝：{s.extinctions.join('、')}</div>
+      )}
+      <div style={{ marginTop: 5, color: 'var(--text-muted)', fontSize: 11.5 }}>
+        {body.note || '完整动画与数据集请在模拟页查看'}
+      </div>
+    </div>
+  )
 }
 
 function ToolCallCard({ call }: { call: ToolCall }) {
@@ -128,8 +174,10 @@ function ToolCallCard({ call }: { call: ToolCall }) {
         </div>
       )}
       {/* 结果区：markdown 渲染（搜索结果链接可点击、表格/列表正常排版），
-          收起时只预览 160 字，展开完整（内部滚动） */}
-      {showBody && (
+          收起时只预览 160 字，展开完整（内部滚动）；生态模拟工具走专用结论卡 */}
+      {showBody && (call.name === 'run_ecosim' && parseEco(raw) ? (
+        <EcoSummary body={parseEco(raw)} />
+      ) : (
         <div style={{
           padding: '6px 12px 10px', borderTop: '1px solid var(--border-light)',
           color: 'var(--text-secondary)', fontSize: 12, lineHeight: 1.6,
@@ -137,7 +185,7 @@ function ToolCallCard({ call }: { call: ToolCall }) {
         }}>
           <MarkdownContent content={preview} onImageExpand={setZoomSrc} />
         </div>
-      )}
+      ))}
       {call.status === 'error' && (
         <div style={{
           padding: '8px 12px', borderTop: '1px solid var(--border-light)',

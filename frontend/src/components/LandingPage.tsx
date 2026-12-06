@@ -93,6 +93,12 @@ const ENTRIES: { icon: string; title: string; desc: string; to?: string; href?: 
     to: '/chat/agent/elements',
   },
   {
+    icon: 'M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10ZM2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12',
+    title: '生态模拟',
+    desc: '狼羊草空间模拟 · 捕食者-猎物方程 · 数据集落库',
+    to: '/chat/agent/eco',
+  },
+  {
     icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8',
     title: '采集记录',
     desc: '网页采集结果保存记录与内容预览',

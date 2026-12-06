@@ -198,3 +198,15 @@ export const MoonIcon = (p: IconProps) => <Svg {...p}><path d="M12 3a6.4 6.4 0 0
 
 /* 魔棒（AI 生成） */
 export const WandIcon = (p: IconProps) => <Svg {...p}><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72Z" /><path d="m14 7 3 3" /><path d="M5 6v4" /><path d="M19 14v4" /><path d="M10 2v2" /><path d="M7 8H3" /><path d="M21 16h-4" /><path d="M11 3H9" /></Svg>
+
+/* 播放（lucide play：三角形） */
+export const PlayIcon = (p: IconProps) => <Svg {...p}><polygon points="6 3 20 12 6 21 6 3" /></Svg>
+
+/* 暂停（lucide pause：双竖条） */
+export const PauseIcon = (p: IconProps) => <Svg {...p}><rect x="14" y="4" width="4" height="16" rx="1" /><rect x="6" y="4" width="4" height="16" rx="1" /></Svg>
+
+/* 烧瓶（生态模拟页图标，lucide flask-conical） */
+export const FlaskIcon = (p: IconProps) => <Svg {...p}><path d="M10 2v7.5L4.5 18a2 2 0 0 0 1.8 3h11.4a2 2 0 0 0 1.8-3L14 9.5V2" /><path d="M8.5 2h7" /><path d="M7 16h10" /></Svg>
+
+/* 叶子（生态模拟，lucide leaf） */
+export const LeafIcon = (p: IconProps) => <Svg {...p}><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" /><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" /></Svg>

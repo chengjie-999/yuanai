@@ -33,6 +33,7 @@ const WorkspaceLazy = lazy(() => import('./chat/panels/WorkspacePanel'))
 const SettingsLazy = lazy(() => import('./SettingsPage'))
 const MemoryLazy = lazy(() => import('../pages/MemoryPage'))  // T30 P1-9 智能体记忆（2026-12-01）
 const ElementsLazy = lazy(() => import('../pages/PeriodicTablePage'))  // T43 元素周期表（2026-12-06）
+const EcoLazy = lazy(() => import('../pages/EcoSimPage'))  // T44 生态模拟（2026-12-06）
 
 // 页面路径 → 懒加载组件 + 标题（浮窗/浮层标题栏与地址栏用）
 function resolvePanel(path: string): { Comp: any; props: any; title: string } | null {
@@ -52,6 +53,8 @@ function resolvePanel(path: string): { Comp: any; props: any; title: string } | 
   if (path.startsWith('/chat/agent/workspace')) return { Comp: WorkspaceLazy, props: {}, title: '工作台' }
   // T43-C3：?element= 深链（对话芯片/工具卡跳转直达该元素详情）
   if (path.startsWith('/chat/agent/elements')) return { Comp: ElementsLazy, props: { initialSymbol: new URLSearchParams(path.split('?')[1] || '').get('element') || '' }, title: '元素周期表' }
+  // T44-C3：生态模拟（?model=/?seed=/?参数 深链由页面内部 useSearchParams 读取预填）
+  if (path.startsWith('/chat/agent/eco')) return { Comp: EcoLazy, props: {}, title: '生态模拟' }
   return null
 }
 
@@ -1357,7 +1360,9 @@ ${full}
           const isElementTool = event.data.name === 'get_element_data'
           const elArg = isElementTool && (event.data.args as any)?.symbol_or_name
             ? String((event.data.args as any).symbol_or_name) : ''
-          setMessages((prev) => { const last = [...prev]; const i = last.length - 1; if (i >= 0) { const calls = last[i].toolCalls || []; const take = last[i].reasoning || ''; calls.push({ name: event.data.name, status: 'running', ...(take ? { reasoning: take } : {}), ...(event.data.args ? { args: event.data.args } : {}) }); last[i] = { ...last[i], toolCalls: [...calls], reasoning: '', pageLink: isPlanTool ? '/chat/plan' : isElementTool ? `/chat/agent/elements?element=${encodeURIComponent(elArg)}` : last[i].pageLink } }; return last })
+          // T44-C3：生态模拟工具 → 「打开面板」直达模拟页
+          const isEcoTool = event.data.name === 'run_ecosim'
+          setMessages((prev) => { const last = [...prev]; const i = last.length - 1; if (i >= 0) { const calls = last[i].toolCalls || []; const take = last[i].reasoning || ''; calls.push({ name: event.data.name, status: 'running', ...(take ? { reasoning: take } : {}), ...(event.data.args ? { args: event.data.args } : {}) }); last[i] = { ...last[i], toolCalls: [...calls], reasoning: '', pageLink: isPlanTool ? '/chat/plan' : isElementTool ? `/chat/agent/elements?element=${encodeURIComponent(elArg)}` : isEcoTool ? '/chat/agent/eco' : last[i].pageLink } }; return last })
         }
       } else if (event.type === 'dashboard') {
         // 分析大屏数据就绪：给最近的统筹气泡挂「打开面板」（融合后脚本工具

@@ -37,6 +37,7 @@ const PlanetPage = lazy(() => import('./pages/PlanetPage'))
 const PlanPage = lazy(() => import('./pages/PlanPage'))
 const MemoryPage = lazy(() => import('./pages/MemoryPage'))  // T30 P1-9 智能体记忆（2026-12-01）
 const PeriodicTablePage = lazy(() => import('./pages/PeriodicTablePage'))  // T43 元素周期表（2026-12-06）
+const EcoSimPage = lazy(() => import('./pages/EcoSimPage'))  // T44 生态模拟（2026-12-06）
 
 /* 懒加载页面统一的加载占位（保持 Header 不闪） */
 function PageLoading() {
@@ -209,6 +210,7 @@ function AppLayout() {
                 相对路径 = /chat/memory；ChatPage resolvePanel 已同步注册浮窗形态） */}
             <Route path="/memory" element={<MemoryPage />} />
             <Route path="/agent/elements" element={<PeriodicTablePage />} />
+            <Route path="/agent/eco" element={<EcoSimPage />} />
             <Route path="/admin/*" element={
               <AdminRoute><AdminPage isAdmin={isAdmin} /></AdminRoute>
             } />

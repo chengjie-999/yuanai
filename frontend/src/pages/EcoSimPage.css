@@ -1,0 +1,160 @@
+/* T44 生态模拟页（2026-12-06）：颜色全部走变量（主题变量 + 组件作用域数据语义色） */
+
+.eco-page {
+  /* 数据语义色（固定色，非主题色：草绿/羊蓝/狼红是学科常识色） */
+  --eco-grass: #16a34a;
+  --eco-sheep: #38bdf8;
+  --eco-wolf: #f43f5e;
+  --eco-prey: #3b82f6;
+  --eco-predator: #f43f5e;
+  --eco-grid-bg: var(--bg-tertiary);
+
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+.eco-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--header-bg);
+  border-bottom: 1px solid var(--border-light);
+  flex-wrap: wrap;
+}
+.eco-back {
+  display: flex; align-items: center; gap: 4px;
+  background: none; border: none; cursor: pointer;
+  color: var(--accent); font-size: 13px; line-height: 1; padding: 6px 4px;
+  text-decoration: none;
+}
+.eco-title { font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+.eco-spacer { flex: 1; }
+
+.eco-state, .eco-error { padding: 40px; text-align: center; color: var(--text-muted); font-size: 14px; }
+.eco-error { color: var(--danger); }
+
+.eco-body {
+  flex: 1;
+  display: flex;
+  gap: 16px;
+  padding: 16px;
+  min-height: 0;
+  align-items: flex-start;
+}
+
+/* 参数面板 */
+.eco-panel {
+  width: 300px; flex-shrink: 0;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+  padding: 14px;
+  display: flex; flex-direction: column; gap: 12px;
+  position: sticky; top: 16px;
+}
+.eco-panel-row { display: flex; align-items: center; gap: 10px; }
+.eco-panel-row .eco-panel-k { font-size: 12.5px; color: var(--text-muted); flex-shrink: 0; }
+.eco-params { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+.eco-param { display: flex; flex-direction: column; gap: 3px; }
+.eco-param-k { font-size: 11px; color: var(--text-muted); }
+.eco-param-input {
+  width: 100%; box-sizing: border-box;
+  padding: 6px 8px; border-radius: 6px; font-size: 12.5px;
+  border: 1px solid var(--border); background: var(--bg-input);
+  color: var(--text-primary); outline: none;
+}
+.eco-param-input:focus { border-color: var(--accent); }
+.eco-run {
+  padding: 9px 0; border-radius: 8px; border: none; cursor: pointer;
+  background: var(--accent); color: #fff; font-size: 13px; font-weight: 600;
+}
+.eco-run:disabled { opacity: 0.6; cursor: not-allowed; }
+.eco-run:hover:not(:disabled) { filter: brightness(1.08); }
+.eco-panel-hint { font-size: 11px; color: var(--text-muted); line-height: 1.5; }
+
+/* 结果区 */
+.eco-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.eco-empty {
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+  padding: 60px 20px; text-align: center;
+  color: var(--text-muted); font-size: 13px; line-height: 1.7;
+}
+.eco-results { display: flex; flex-direction: column; gap: 12px; }
+
+.eco-result-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.eco-result-model { font-size: 15px; font-weight: 700; }
+.eco-result-meta { font-size: 12px; color: var(--text-muted); }
+
+.eco-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.eco-chip {
+  display: flex; flex-direction: column; gap: 1px;
+  background: var(--bg-secondary); border: 1px solid var(--border-light);
+  border-radius: 6px; padding: 6px 10px; min-width: 76px;
+}
+.eco-chip-k { font-size: 10px; color: var(--text-muted); }
+.eco-chip-v { font-size: 13px; font-weight: 600; }
+.eco-chip-bad .eco-chip-v { color: var(--danger); }
+.eco-chip-good .eco-chip-v { color: var(--success); }
+
+.eco-card {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.eco-card-title { font-size: 12px; color: var(--text-muted); margin-bottom: 8px; }
+
+/* 空间动画 */
+.eco-anim { display: flex; flex-direction: column; gap: 8px; }
+.eco-grid {
+  width: 100%; max-width: 560px;
+  border: 1px solid var(--border-light); border-radius: 6px;
+  image-rendering: pixelated;
+}
+.eco-anim-ctl { display: flex; align-items: center; gap: 10px; max-width: 560px; }
+.eco-anim-btn {
+  background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px;
+  cursor: pointer; color: var(--text-primary); padding: 5px 8px;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.eco-anim-btn:hover { border-color: var(--accent); }
+.eco-scrub { flex: 1; accent-color: var(--accent); }
+.eco-anim-step { font-size: 11.5px; color: var(--text-muted); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.eco-legend { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 11px; color: var(--text-muted); }
+.eco-legend-item { display: flex; align-items: center; gap: 4px; }
+.eco-legend-item i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+.eco-legend-item i.eco-lg-grass { background: var(--eco-grass); }
+.eco-legend-item i.eco-lg-sheep { background: var(--eco-sheep); }
+.eco-legend-item i.eco-lg-wolf { background: var(--eco-wolf); }
+
+/* 底部动作 */
+.eco-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.eco-save {
+  padding: 9px 18px; border-radius: 8px; border: none; cursor: pointer;
+  background: var(--accent); color: #fff; font-size: 13px; font-weight: 600;
+}
+.eco-save:disabled { opacity: 0.6; cursor: not-allowed; }
+.eco-save:hover:not(:disabled) { filter: brightness(1.08); }
+.eco-ask {
+  padding: 9px 18px; border-radius: 8px; cursor: pointer;
+  background: none; border: 1px solid var(--accent); color: var(--accent);
+  font-size: 13px; font-weight: 600;
+}
+.eco-ask:hover { background: var(--accent-light); }
+.eco-saved {
+  font-size: 12.5px; color: var(--success);
+  background: var(--bg-secondary); border: 1px solid var(--border-light);
+  border-radius: 8px; padding: 8px 12px;
+}
+.eco-error-inline { font-size: 12.5px; color: var(--danger); }
+
+/* 移动端：面板置顶随页面流，不 sticky */
+@media (max-width: 900px) {
+  .eco-body { flex-direction: column; padding: 10px; }
+  .eco-panel { width: 100%; box-sizing: border-box; position: static; }
+  .eco-header { padding: 8px 10px; }
+}

@@ -75,6 +75,34 @@ export function stripMarkdown(text: string): string {
     .trim()
 }
 
+/* 代码围栏识别（T47 2026-12-07，节奏层/朗读共用口径）：
+   开围栏行=行首（或文本开头）```/~~~ + 语言标注（无标注也可）；
+   闭围栏行=只有围栏符与空白。围栏符长度 ≥3（```、````、~~~ 都认） */
+export const FENCE_OPEN_RE = /(^|\n)[ \t]*(`{3,}|~{3,})[^\n]*(\n|$)/
+export const FENCE_CLOSE_RE = /(^|\n)[ \t]*(`{3,}|~{3,})[ \t]*(\n|$)/
+
+/** 朗读用：整体剔除围栏代码块（含 ~~~/四反引号/未闭合围栏到文末）——
+    朗读代码一点意义没有（用户拍板），静默跳过不读占位提示 */
+export function stripCodeFences(text: string): string {
+  let out = ''
+  let pos = 0
+  const openRe = new RegExp(FENCE_OPEN_RE.source, 'g')
+  let m: RegExpExecArray | null
+  while ((m = openRe.exec(text)) !== null) {
+    out += text.slice(pos, m.index + (m.index > 0 ? 1 : 0))  // 围栏前文字（含换行）
+    const closeRe = new RegExp(`\n[ \\t]*(\`{3,}|~{3,})[ \\t]*(?=\\n|$)`, 'g')
+    closeRe.lastIndex = m.index + m[0].length
+    const cm = closeRe.exec(text)
+    if (cm) {
+      pos = cm.index + cm[0].length
+      openRe.lastIndex = pos
+    } else {
+      return out  // 未闭合围栏：余下全算代码，静默丢弃
+    }
+  }
+  return out + text.slice(pos)
+}
+
 /* 下载版品牌页脚（2026-11-14 用户拍板「下载的 html 有入口」）：仅在下载路径注入——
    渲染保持模型代码原样；模型已写官网链接/已有页脚则跳过（幂等不重复） */
 export function injectBrandFooter(html: string): string {
@@ -335,11 +363,11 @@ export function buildHistoryWithToolContext(messages: ChatMessage[]): { role: st
 
 /** 朗读文本口语化：markdown 结构替换为口语占位、噪音符号剔除、标点归一（P6 语调优化） */
 export function toSpeechText(text: string): string {
-  let t = stripMarkdown(text)
-  // 代码块整体被 stripMarkdown 吃掉 → 用口语占位替代（原文先替换再 strip）
-  t = text
-    .replace(/```[\s\S]*?```/g, '（这里有一段代码）')
-    .replace(/`[^`]*`/g, '')
+  // T47（2026-12-07 用户拍板「朗读代码一点意义没有」）：围栏代码块整体剔除
+  // （含 ~~~/四反引号/未闭合围栏；stripMarkdown 只认三反引号成对且占位提示
+  // 「这里有一段代码」同样是噪音），不读代码也不读占位提示；行内代码一并剔除
+  let t = text.replace(/`[^`]*`/g, '')
+  t = stripCodeFences(t)
   t = stripMarkdown(t)
   // 表格残留行（含 | 分隔）→ 口语占位；连续表格行合并为一句
   // （2026-11-14 修复：此前每行一句，一张 N 行表格会连读 N 遍「这里有一张表格」）

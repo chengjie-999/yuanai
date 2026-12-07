@@ -325,7 +325,9 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
       }
     } catch { /* 提示音失败不影响朗读 */ }
     try {
-      const speech = toSpeechText(msg.content)
+      // T36 口径：朗读用剥掉【提问】标记行的干净文本（与渲染/复制一致）；
+      // T47：toSpeechText 内部再剥代码围栏（朗读代码一点意义没有）
+      const speech = toSpeechText(cleanContent)
       const segments = splitSpeechSegments(speech, 120)  // 2026-11-26：细分段降首声延迟
       if (!segments.length) throw new Error('没有可朗读的内容')
 
@@ -742,7 +744,10 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
       marginBottom: isExec ? 10 : 14,
       display: 'flex',
       flexDirection: showAvatar ? 'row' : 'column',
-      alignItems: showAvatar ? 'flex-end' : (!isExec && isUser ? 'flex-end' : 'flex-start'),
+      // T47（2026-12-07 用户报「气泡横向没有占满」）：无头像列式布局改 stretch——
+      // 气泡铺满消息列（业界桌面 AI 消息=列内全宽，ChatGPT/DeepSeek/豆包 口径）；
+      // 头像行式布局保持底部对齐不变
+      alignItems: showAvatar ? 'flex-end' : 'stretch',
       justifyContent: showAvatar ? (isUser ? 'flex-end' : 'flex-start') : undefined,
       gap: showAvatar ? 10 : undefined,
       maxWidth: '100%',
@@ -755,7 +760,8 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
       <div style={{
         display: 'flex',
         flexDirection: 'column',
-        alignItems: !isExec && isUser ? 'flex-end' : 'flex-start',
+        // T47：气泡列改 stretch——气泡铺满消息列（不再按内容收窄）
+        alignItems: 'stretch',
         maxWidth: showAvatar ? 'calc(100% - 40px)' : '100%',
         minWidth: 0,
       }}>
@@ -851,9 +857,10 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
         WebkitUserSelect: freeSelect ? 'text' : undefined,
         WebkitTouchCallout: freeSelect ? 'default' : undefined,
         borderRadius: isDelegation ? 12 : isExec ? 8 : (isUser ? '18px 18px 4px 18px' : '4px 14px 14px 14px'),
-        // T33-C1（2026-12-03）：75%→65% 收紧（业界桌面 AI 气泡 65-72%；
-        // 手机端由 ChatPage 媒体查询覆盖 85%）
-        maxWidth: (isExec || isDelegation) ? '100%' : '65%',
+        // T47（2026-12-07 用户报「气泡横向没有占满，用户的更窄到没边」）：
+        // 65% 上限废除——气泡铺满消息列（列宽 720 与输入区同宽，业界桌面 AI
+        // 消息=列内全宽：ChatGPT/DeepSeek/豆包 口径）；exec/委派本就不变
+        maxWidth: '100%',
         minWidth: 0,  // 2026-10-26 溢出修复：flex 项默认 min-width:auto 会被
                       // 超长内容撑开——min-width:0 让气泡严守上限
         // 委派任务卡（多窗口 P3，2026-11-13）：主对话不出现 CC/自动化 聊天气泡——

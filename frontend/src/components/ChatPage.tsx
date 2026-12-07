@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, getStoredPaceMode, getStoredPaceSpeed, API_BASE, getToken, authHeaders, shareSession, shareMessage, shareCodeBlock, fetchUserPrefs, putUserPrefs, agentCalls as fetchAgentCalls, fetchFollowups, fetchAgentCwd, setAgentCwd, type AgentCwdInfo } from '../api'
 import type { ChatMessage } from '../types'
 import { senderFromTool, AGENT_CONFIG, SCRIPT_LABELS } from '../config/agents'
-import { encodeMsg, newMsgId, buildHistoryWithToolContext, copyText } from './chat/helpers'
+import { encodeMsg, newMsgId, buildHistoryWithToolContext, copyText, FENCE_OPEN_RE, FENCE_CLOSE_RE } from './chat/helpers'
 import { setContextSid } from './chat/ContextUsageBadge'
 import Modal from './Modal'
 import Sidebar from './chat/Sidebar'
@@ -502,10 +502,11 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
   // 节奏队列把 token 先收进缓冲按速揭示；T37-C4 用户拍板改「拿全后重放」：
   // done 前 token 只进缓冲不揭示（首字延迟=完整生成时间，用户拍板接受的
   // 代价），done/stop/error 后按阅读速度逐字揭示（默认 8 字/秒，0.5x–2x
-  // 可调，设置页本地持久化）；旧「边到边 30 字/秒」保留可选项。揭示回调
-  // revealRef 每轮流式专用（makeStreamHandlers 里设置，闭包持有该轮
+  // 可调，设置页本地持久化）；旧「边到边 30 字/秒」保留可选项。T47 围栏
+  // 感知：代码围栏（```/~~~）整块即时揭示——只减速文字、不减速代码。
+  // 揭示回调 revealRef 每轮流式专用（makeStreamHandlers 里设置，闭包持有该轮
   // currentSender/朗读条件），揭示同时同步 messagesRef（done 收尾同任务内读得到）。
-  const paceRef = useRef({ buf: '', raf: null as number | null, timer: null as ReturnType<typeof setTimeout> | null, last: 0, acc: 0, revealed: false, replay: false, closing: false, finish: null as (() => void) | null })
+  const paceRef = useRef({ buf: '', raf: null as number | null, timer: null as ReturnType<typeof setTimeout> | null, last: 0, acc: 0, revealed: false, replay: false, closing: false, finish: null as (() => void) | null, fence: false })
   const revealRef = useRef<((text: string) => void) | null>(null)
   // 引擎函数被在途流的 onEvent 闭包持有（send 时渲染的实例）——模式/速度
   // 走 ref（设置页与聊天页不同路由，改完回聊天页重挂载即生效）
@@ -524,6 +525,7 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     p.replay = false
     p.closing = false
     p.finish = null
+    p.fence = false
     paceSilentRef.current = false
   }
 
@@ -539,6 +541,50 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     fin()
   }
 
+  // T47（2026-12-07 用户报「写代码时不用减慢」）：围栏感知揭示——围栏内/围栏
+  // 开头时整块即时揭示（文字按阅读速度、代码不减速），闭围栏行=只有围栏符与
+  // 空白（"```python" 这类代码示例行不算闭合，与渲染口径一致）。返回 true=
+  // 本 tick 已消费内容，调用方按自身节奏重排下一 tick；false=下一步是文字
+  const paceFenceReveal = (p: typeof paceRef.current): boolean => {
+    if (p.fence) {
+      // 围栏内：找闭围栏行，闭前代码连同闭合行一次即时揭示
+      const cm = p.buf.match(FENCE_CLOSE_RE)
+      if (cm && cm.index != null) {
+        const chunk = p.buf.slice(0, cm.index + cm[0].length)
+        p.buf = p.buf.slice(cm.index + cm[0].length)
+        p.fence = false
+        revealRef.current?.(chunk)
+        return true
+      }
+      // 未闭合：已到内容全为代码——即时全部揭示（replay=畸形围栏终态；
+      // stream=代码随到随显，后续 token 到达再触发 tick 继续即时揭示）
+      const chunk = p.buf
+      p.buf = ''
+      revealRef.current?.(chunk)
+      return true
+    }
+    // 围栏开头：开围栏行+代码+闭合行一次即时揭示（stream 下闭合未到时先
+    // 揭示已到部分，fence 保持，后续 token 走上一分支）
+    const om = p.buf.match(FENCE_OPEN_RE)
+    if (om && om.index === 0) {
+      p.fence = true
+      const body = p.buf.slice(om[0].length)
+      const cm = body.match(FENCE_CLOSE_RE)
+      if (cm && cm.index != null) {
+        const chunk = p.buf.slice(0, om[0].length + cm.index + cm[0].length)
+        p.buf = p.buf.slice(om[0].length + cm.index + cm[0].length)
+        p.fence = false
+        revealRef.current?.(chunk)
+        return true
+      }
+      const chunk = p.buf
+      p.buf = ''
+      revealRef.current?.(chunk)
+      return true
+    }
+    return false
+  }
+
   const paceTick = () => {
     const p = paceRef.current
     p.raf = null
@@ -546,16 +592,25 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     const elapsed = now - p.last
     p.last = now
     if (!p.buf) return
+    // T47：围栏内/围栏开头——代码整块即时揭示
+    if (paceFenceReveal(p)) {
+      if (p.buf) p.raf = requestAnimationFrame(paceTick)
+      return
+    }
     // 时间比例 30 字/秒：40ms tick ≈1 字；掉帧/后台节流按实耗自动补块
     const n = Math.max(1, Math.floor(30 * elapsed / 1000))
-    const chunk = p.buf.slice(0, n)
-    p.buf = p.buf.slice(n)
+    // T47：步长切到围栏起点为止——防把围栏符打散（下一 tick 走围栏分支）
+    const om = p.buf.match(FENCE_OPEN_RE)
+    const step = om && om.index != null && om.index > 0 ? Math.min(n, om.index) : n
+    const chunk = p.buf.slice(0, step)
+    p.buf = p.buf.slice(step)
     revealRef.current?.(chunk)
     if (p.buf) p.raf = requestAnimationFrame(paceTick)
   }
 
   // T37-C4 重放 tick（setTimeout 40ms，后台标签节流也走到终点）：acc 累积
-  // 时间比例，慢速下帧间隔不足一字时挂起等攒够（8 字/秒=每 125ms 一字）
+  // 时间比例，慢速下帧间隔不足一字时挂起等攒够（8 字/秒=每 125ms 一字）；
+  // T47：围栏内/围栏开头代码整块即时揭示（重放同样不减速代码）
   const paceReplayTick = () => {
     const p = paceRef.current
     p.timer = null
@@ -563,11 +618,19 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     p.acc += now - p.last
     p.last = now
     if (!p.buf) { paceSettle(); return }
+    if (paceFenceReveal(p)) {
+      if (p.buf) { p.timer = setTimeout(paceReplayTick, 40); return }
+      paceSettle()
+      return
+    }
     const step = Math.floor(p.acc * paceSpeedRef.current / 1000)
     if (step < 1) { p.timer = setTimeout(paceReplayTick, 40); return }
     p.acc -= (step * 1000) / paceSpeedRef.current
-    const chunk = p.buf.slice(0, step)
-    p.buf = p.buf.slice(step)
+    // T47：步长切到围栏起点为止——防把围栏符打散（下一 tick 走围栏分支）
+    const om = p.buf.match(FENCE_OPEN_RE)
+    const cut = om && om.index != null && om.index > 0 ? Math.min(step, om.index) : step
+    const chunk = p.buf.slice(0, cut)
+    p.buf = p.buf.slice(cut)
     revealRef.current?.(chunk)
     if (p.buf) { p.timer = setTimeout(paceReplayTick, 40); return }
     paceSettle()
@@ -582,11 +645,19 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
       return
     }
     if (!p.revealed) {
+      p.buf += delta
+      // T47：开头即代码围栏——整块即时揭示（首块语义不变，只是代码不减速）
+      if (paceFenceReveal(p)) {
+        p.revealed = true
+        p.last = performance.now()
+        if (p.buf && p.raf == null) p.raf = requestAnimationFrame(paceTick)
+        return
+      }
       // 首块立即揭示（首字快速显示），余量入队按节奏走
-      const n = Math.min(delta.length, 8)
-      revealRef.current?.(delta.slice(0, n))
+      const n = Math.min(p.buf.length, 8)
+      revealRef.current?.(p.buf.slice(0, n))
+      p.buf = p.buf.slice(n)
       p.revealed = true
-      if (delta.length > n) p.buf += delta.slice(n)
       p.last = performance.now()
       if (p.buf && p.raf == null) p.raf = requestAnimationFrame(paceTick)
       return
@@ -639,8 +710,13 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
       const q = paceRef.current
       q.timer = null
       if (!q.buf) { q.revealed = false; q.closing = false; finalize(); return }
-      const chunk = q.buf.slice(0, perTick)
-      q.buf = q.buf.slice(perTick)
+      // T47：尾速 flush 同样不减速代码（围栏块即时揭示）
+      if (paceFenceReveal(q)) { q.timer = setTimeout(finishTick, 40); return }
+      // 步长切到围栏起点为止——防把围栏符打散
+      const om = q.buf.match(FENCE_OPEN_RE)
+      const cut = om && om.index != null && om.index > 0 ? Math.min(perTick, om.index) : perTick
+      const chunk = q.buf.slice(0, cut)
+      q.buf = q.buf.slice(cut)
       revealRef.current?.(chunk)
       q.timer = setTimeout(finishTick, 40)
     }
@@ -2180,14 +2256,13 @@ ${full}
     <>
     <style>{`
       @media (max-width: 768px) {
-        /* T33-C1（2026-12-03）：手机不再铺满——消息区 4px→8px 边距，
-           气泡 90%→85%（列内相对宽度，微信式头像列已占 40px） */
+        /* T33-C1（2026-12-03）：手机消息区 4px→8px 边距；T47 气泡全宽
+           （列内铺满，与业界 AI 消息形态一致） */
         .chat-main { padding: 12px 8px !important; }
         /* 回到底部按钮：手机放大触控目标（36 → 44px，接近触控标准） */
         .yuan-jump-bottom { width: 44px !important; height: 44px !important; bottom: 12px !important; }
         .chat-welcome { padding: 3vh 8px 24px !important; }
         .chat-welcome h1 { font-size: 20px !important; }
-        .chat-msg-bubble { max-width: 85% !important; }
         .chat-input-area { padding: 6px 6px 10px !important; }
         .chat-input-inner { max-width: 100% !important; }
         .chat-input-area textarea { font-size: 16px !important; }
@@ -2196,7 +2271,7 @@ ${full}
         .chat-suggest-row::-webkit-scrollbar { display: none; }
       }
       @media (max-width: 480px) {
-        .chat-msg-bubble { max-width: 85% !important; font-size: 13px !important; padding: 8px 12px !important; }
+        .chat-msg-bubble { font-size: 13px !important; padding: 8px 12px !important; }
         .chat-welcome h1 { font-size: 18px !important; }
         .chat-input-area textarea { font-size: 16px !important; }
         .chat-tool-row { flex-wrap: wrap !important; gap: 6px !important; padding: 0 10px 8px !important; }

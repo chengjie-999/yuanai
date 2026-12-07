@@ -30,12 +30,13 @@
 | 4 | 自动朗读没办法中断、与气泡朗读按钮不同步 | 流式朗读（ChatPage 边生成边读）与气泡整段朗读（MessageBubble）两套互斥状态彼此不知——按钮只镜像本气泡 speaking，流式朗读期间按钮仍显示「朗读」；点了也只打断整段读，流式读继续跑 | **双向镜像互斥**：useStreamingRead 模块级活跃态 `onStreamingActiveChange` 订阅——被读的最后一条 AI 气泡按钮实时镜像「打断朗读」点击即断流式读；气泡开整段朗读时同样先断流式读；尾读自然播完（finishingRef+maybeComplete）自动复位活跃态（此前 reading 恒 true 不收敛） |
 | 5 | 又开始读代码、全部文字读完再读代码 | 实测复现真凶=toSpeechText 管线顺序：行内代码替换先于 stripCodeFences 运行，把围栏符**成对吃掉**（````→``、```→`）——四反引号块/围栏内嵌 ` ```python` 示例行/未闭合围栏全部识别失败，代码漏进朗读（读完全部文字后按残留顺序读到代码，观感即「读完再读代码」） | **重排管线：先剥围栏再剥行内**；新增**缩进代码行**剥离（≥4 空格/tab 开头的无围栏代码块——整段路径 `stripIndentedCode` 逐行过滤、流式路径缩进状态机：行首空白跨 feed 累积再判，进区丢整行、缩进不足退出）；围栏正则补 **CRLF 容忍**（`[ \t]*\r?` + `\r\n` 成对吞噬，否则 `\r\n` 围栏被误判未闭合、文末文字全丢） |
 | 6 | 朗读速度与文字生成速度不一致 | 节奏层揭示按「阅读速度」定时走，与 TTS 实际消费脱钩——TTS 慢时文字抢跑，读完音字早已显示完 | **积压门控同速**：useStreamingRead 维护 pendingChars 积压计数（缓冲+在途合成+队列；合成失败/打断/播完即时扣减 fail-open），ChatPage 三揭示路径（replay/stream/尾速 flush）统一门控——积压 >30 字暂停揭示等 TTS 消费；围栏即时揭示分支在前（代码不喂 TTS 无需等）；acc/elapsed 归零防等待期间攒下的步长一次爆发 |
-| 7 | 用户气泡靠右、做成设置、默认靠右 | T33-C1 微信式头像化后用户气泡固定靠右——用户要可配（业界微信/豆包默认靠右，习惯左侧者要能改） | **「气泡布局」设置卡**：靠右（默认）/靠左 分段按钮（localStorage `chatBubbleAlign` + 事件 `yuan-bubble-align-changed` 即时同步已挂载气泡）；桌面列式改内列 alignItems、移动头像行式靠左时头像先行（row 换 row-reverse）、自由复制两 chip 同步对齐 |
+| 7 | 用户气泡靠右、做成设置、默认靠右 | T33-C1 微信式头像化后用户气泡固定靠右——用户要可配（业界微信/豆包默认靠右，习惯左侧者要能改） | **「气泡布局」设置卡**：靠右（默认）/靠左 分段按钮（localStorage `chatBubbleAlign` + 事件 `yuan-bubble-align-changed` 即时同步已挂载气泡）；桌面列式改内列 alignItems、移动头像行式靠左时头像先行（row 换 row-reverse）、自由复制两 chip 同步对齐。**（三次反馈「靠左靠右没用，点了也不改」修复）**：初版对齐写在内层列=外层列 `alignItems: flex-start` 把内列收缩到内容宽后成空操作、两设置渲染一样——位置对齐改到外层列（`isUser ? flex-end : flex-start`），补 E2E T17 坐标断言（默认靠右/切靠左/切回三态 vs 视口中线） |
 
 ## 二次反馈验证
 
 - 剥代码管线 25 项逻辑 sanity（与修复后前端实现同口径：新顺序四反引号/未闭合/示例行 + CRLF 围栏 + 缩进代码整段与流式两条路径）
 - 单元 1485 绿 3 skip + E2E 17 绿 1 skip + 前端 tsc/build 绿
+- 三次反馈（气泡位置失效）修复验证：新增 E2E T17 坐标断言（boundingBox vs 视口中线，靠右/靠左/切回三态）单条 21.9s 绿 + 全量 E2E 18 绿 1 skip（首轮 c8 因峰时真实 LLM 生成 >120s 超时偶发，单独重跑 7.9s 绿 + 全量重跑 68s 18 绿，后端日志无错误，判定环境波动非回归）
 
 ## 挂账
 
@@ -44,4 +45,4 @@
 
 ## 状态
 
-✅ 已落地（2026-12-07，主 commit：helpers 围栏口径 + ChatPage 节奏层围栏感知 + useStreamingRead 剥代码状态机 + MessageBubble 气泡全宽 + features/lessons/看板同步；同日二次 commit：气泡宽度改自适应定稿——「太短的也不要全铺」用户追加反馈，features/lessons #34/交接单同步；同日三次 commit：二次反馈四连修——朗读与按钮双向镜像可打断/朗读漏代码根因修复（管线重排+缩进代码+CRLF）/朗读与揭示同速门控/用户气泡位置设置，features/lessons #35/看板/交接单同步）
+✅ 已落地（2026-12-07，主 commit：helpers 围栏口径 + ChatPage 节奏层围栏感知 + useStreamingRead 剥代码状态机 + MessageBubble 气泡全宽 + features/lessons/看板同步；同日二次 commit：气泡宽度改自适应定稿——「太短的也不要全铺」用户追加反馈，features/lessons #34/交接单同步；同日三次 commit：二次反馈四连修——朗读与按钮双向镜像可打断/朗读漏代码根因修复（管线重排+缩进代码+CRLF）/朗读与揭示同速门控/用户气泡位置设置，features/lessons #35/看板/交接单同步；同日四次 commit：气泡位置设置失效修复——对齐作用层级改外层列（lesson #36）+ E2E T17 坐标断言回归，features/lessons #36/看板/交接单同步）

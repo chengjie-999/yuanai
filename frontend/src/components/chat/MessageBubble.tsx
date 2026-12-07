@@ -772,11 +772,15 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
       marginBottom: isExec ? 10 : 14,
       display: 'flex',
       // 头像行式（移动端微信式）：用户侧按位置设置定方向——靠右=row-reverse
-      //（头像在外缘），靠左=row（头像先行）；桌面列式由内列 alignItems 控制
+      //（头像在外缘），靠左=row（头像先行）；桌面列式由外层 alignItems 控制
       flexDirection: showAvatar ? (isUser ? (bubbleAlign === 'left' ? 'row' : 'row-reverse') : 'row') : 'column',
       // T47 v2（2026-12-07 用户追加「太短的也不要全铺」）：列随内容自适应——
-      // 短消息紧凑不铺满，长消息撑到消息列上限；头像行式布局保持底部对齐不变
-      alignItems: showAvatar ? 'flex-end' : 'flex-start',
+      // 短消息紧凑不铺满，长消息撑到消息列上限。★对齐必须作用在外层列：
+      // 外层 alignItems 决定内列「收缩到内容宽度」后摆在左缘还是右缘——
+      // 若写死 flex-start，内列恰好只有气泡宽，内层 alignItems 全是空操作
+      //（T47 二次反馈 2026-12-07 用户实测「靠左靠右点了没反应」的真凶）。
+      // 头像行式布局保持底部对齐不变（横向由 row/row-reverse 定）
+      alignItems: showAvatar ? 'flex-end' : (isUser ? (bubbleAlign === 'left' ? 'flex-start' : 'flex-end') : 'flex-start'),
       justifyContent: showAvatar && !isUser ? 'flex-start' : undefined,
       gap: showAvatar ? 10 : undefined,
       maxWidth: '100%',

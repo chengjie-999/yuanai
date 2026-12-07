@@ -612,5 +612,53 @@ def test_pace_replay_shows_content_after_done(fake_cc_bridge, admin_page):
     page.wait_for_selector(f"text={resp}", timeout=15000)
 
 
+def test_user_bubble_align_setting(user_page):
+    """T17 用户气泡位置设置（T47 二次反馈 2026-12-07 用户实测「靠左靠右没用」）：
+    设置页「气泡布局」卡切靠右/靠左 → 对话页用户气泡在消息列右缘/左缘。
+    回归背景：v1 实现把对齐写在内层列 alignItems，外层列 alignItems 收缩内列
+    到内容宽后内层对齐成空操作——两个设置渲染完全一样。此用例直接断气泡
+    中心 x 与视口中心比较（1280 视口消息列居中，左右两态分居 640 两侧，
+    气泡宽远小于列宽故阈值稳健）。定位用唯一问句「2+3 等于几」——直接命令
+    式提问 AI 只答数字不回引用问句，行内 has_text 唯一命中且用户行在 AI 行
+    之前取 .first。默认态即靠右（getStoredBubbleAlign 兜底 'right'），故先
+    切「靠右」再切「靠左」再切回，三态自包含、不依赖用例顺序。"""
+    page = user_page
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.locator('a[href="/chat"]').first.click()
+    page.wait_for_selector("textarea", state="visible", timeout=10000)
+    page.locator("textarea").first.click()
+    page.locator("textarea").first.fill("2+3 等于几")
+    page.keyboard.press("Enter")
+
+    def user_bubble():
+        # 用户行在 AI 行之前，取 .first 防 AI 回复引用问句造成误中
+        return (page.locator(".chat-msg-row",
+                             has=page.locator(".chat-msg-bubble", has_text="2+3 等于几"))
+                .first.locator(".chat-msg-bubble").first)
+
+    def bubble_center():
+        box = user_bubble().bounding_box()
+        assert box, "用户气泡不可见（消息列布局异常？）"
+        return box["x"] + box["width"] / 2
+
+    def set_align(v):
+        page.locator('a[href="/chat/settings"]').first.click()
+        page.wait_for_selector(f'button[aria-label="用户气泡靠{v}"]', timeout=10000)
+        page.locator(f'button[aria-label="用户气泡靠{v}"]').click()
+        page.locator('a[href="/chat"]').first.click()
+        # 会话历史持久化：回对话页等用户行渲染出来再量坐标
+        page.wait_for_function(
+            """() => Array.from(document.querySelectorAll('.chat-msg-row'))
+               .some(r => (r.textContent || '').includes('2+3 等于几'))""",
+            timeout=30000)
+
+    set_align("右")
+    assert bubble_center() > 640, "默认/靠右时用户气泡应在视口右半侧"
+    set_align("左")
+    assert bubble_center() < 640, "切「靠左」后用户气泡应在视口左半侧"
+    set_align("右")
+    assert bubble_center() > 640, "切回「靠右」后用户气泡应回到视口右半侧"
+
+
 if __name__ == "__main__":
     print("跑法：pytest test/e2e -m e2e -v（前置：本地三服务运行中）")

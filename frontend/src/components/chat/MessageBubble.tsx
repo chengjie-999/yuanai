@@ -7,7 +7,11 @@ import MarkdownContent, { CodeBlock } from '../MarkdownContent'
 import { AGENT_CONFIG } from '../../config/agents'
 import { useTheme } from '../../contexts/ThemeContext'
 import { useIsMobile } from '../../hooks/useIsMobile'
-import { voiceTtsStream } from '../../api'
+import { voiceTtsStream, getStoredBubbleAlign } from '../../api'
+// 流式自动朗读全局互斥（T47 二次反馈 2026-12-07）：气泡朗读按钮与自动朗读
+// 互为镜像——朗读中按钮显示「打断」点击即断；流式读启用时同样打断整段朗读。
+// 与 useStreamingRead 相互引用（函数声明提升 + 仅运行时调用，无循环初始化问题）
+import { stopOtherStreamingRead, isStreamingReadActive, onStreamingActiveChange } from '../../hooks/useStreamingRead'
 import { LoadingDots, addToken, toSpeechText, splitSpeechSegments, useSecuredUrl, splitSpecialBlocks, fmtTokens, downloadBlob, downloadTs, svgToPngBlob, injectBrandFooter, downloadImage, copyText } from './helpers'
 import { BarChartIcon, BotIcon, ClipboardIcon, PlanetIcon, LinkIcon, CheckIcon, CopyIcon, DownloadIcon, SpeakerIcon, EditIcon, FlagIcon, MoreHorizontalIcon } from '../icons'
 import { isZoomViewerOpen } from './ZoomableImage'
@@ -133,6 +137,22 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   // 折叠区反被撑开锁死），故彻底移除。
   // 朗读状态（AI 气泡）：获取中/播放中
   const [speaking, setSpeaking] = useState(false)
+  // T47 二次反馈（2026-12-07 用户报「自动朗读没办法中断，跟气泡的朗读按钮
+  // 不是同步的吗」）：订阅流式自动朗读全局活跃态——正在被读的最后一条 AI
+  // 气泡朗读按钮镜像为「打断朗读」，点击即打断（与流式读打断整段朗读互成镜像）
+  const [streamingReading, setStreamingReading] = useState(false)
+  useEffect(() => onStreamingActiveChange(setStreamingReading), [])
+  // T47 二次反馈（2026-12-07 用户拍板「用户气泡靠右，改到设置里，默认靠右」）：
+  // 位置偏好由设置页写入 localStorage 并经事件同步（已挂载气泡即时生效）
+  const [bubbleAlign, setBubbleAlign] = useState<'right' | 'left'>(getStoredBubbleAlign)
+  useEffect(() => {
+    const sync = () => setBubbleAlign(getStoredBubbleAlign())
+    window.addEventListener('yuan-bubble-align-changed', sync)
+    return () => window.removeEventListener('yuan-bubble-align-changed', sync)
+  }, [])
+  // T47 二次反馈：朗读按钮状态 = 本气泡整段朗读 || 流式自动朗读进行中
+  //（仅最后一条 AI 气泡镜像；执行窗口/委派卡本无朗读按钮不受影响）
+  const readActive = speaking || (streamingReading && isLast && !isUser && !isExec && !isDelegation)
   // 移动端长按操作菜单（T14 P1-1）：桌面操作行隐藏，长按气泡弹底部 sheet
   const isMobile = useIsMobile()
   const { isDark } = useTheme()
@@ -275,14 +295,22 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
       stopReading()
       return
     }
+    // T47 二次反馈：流式自动朗读进行中——被读的气泡按钮已镜像为「打断」
+    //（点击到这里即打断，不再另开整段朗读）；其余气泡点击朗读先断流式读
+    // 再继续整段读（双向互斥）
+    if (!isAuto && isStreamingReadActive()) {
+      stopOtherStreamingRead()
+      if (isLast && !isUser && !isExec && !isDelegation) return
+    }
     const seq = ++readSeqRef.current
     // 审查修复：区分「正常播完」与「被用户/其它气泡打断」——stopReading 已改为
     // 总是作废 seq（双音轨修复），全失败提示不能再靠 seq 判断，改显式 aborted 标记
     let aborted = false
     const wrappedStop = () => { aborted = true; stopReading() }
     stopRef.current.fn = wrappedStop
-    // 全局互斥：打断其它气泡正在播放的朗读
+    // 全局互斥：打断其它气泡正在播放的朗读（含流式自动朗读——双向镜像）
     if (globalStopReading) globalStopReading()
+    stopOtherStreamingRead()
     globalStopReading = wrappedStop
     setSpeaking(true)
     // 2026-11-28 手机无声修复：手机浏览器 autoplay 严格——异步合成完再 play()
@@ -472,7 +500,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
     <button onClick={() => setFreeSelect(false)} className="yuan-tip" data-tip="恢复防误触（长按菜单回归）"
       aria-label="结束自由复制"
       style={{
-        marginTop: 8, alignSelf: isUser ? 'flex-end' : 'flex-start',
+        marginTop: 8, alignSelf: isUser ? (bubbleAlign === 'left' ? 'flex-start' : 'flex-end') : 'flex-start',
         display: 'flex', alignItems: 'center', gap: 4, border: '1px solid var(--accent)',
         background: 'var(--accent-light)', color: 'var(--accent)', borderRadius: 999,
         fontSize: 12, padding: '3px 14px', cursor: 'pointer',
@@ -491,7 +519,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
     }} className="yuan-tip" data-tip="复制选中的文字"
       aria-label="复制所选"
       style={{
-        marginTop: 8, alignSelf: isUser ? 'flex-end' : 'flex-start',
+        marginTop: 8, alignSelf: isUser ? (bubbleAlign === 'left' ? 'flex-start' : 'flex-end') : 'flex-start',
         display: 'flex', alignItems: 'center', gap: 4, border: '1px solid var(--accent)',
         background: selCopied ? 'var(--accent)' : 'var(--accent-light)',
         color: selCopied ? '#fff' : 'var(--accent)', borderRadius: 999,
@@ -541,11 +569,11 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   const bubbleActions = showActions && !isMobile ? (
     <div className="msg-actions" style={{ display: 'flex', gap: 2, justifyContent: 'flex-end', marginTop: 6, marginBottom: -4 }}>
       {hasText && !isUser && !isExec && !isDelegation && (
-        <button onClick={() => toggleRead()} className="yuan-tip" data-tip={speaking ? '打断朗读' : '朗读'} aria-label={speaking ? '打断朗读' : '朗读'}
-          style={iconBtnStyle(false, speaking)}
+        <button onClick={() => toggleRead()} className="yuan-tip" data-tip={readActive ? '打断朗读' : '朗读'} aria-label={readActive ? '打断朗读' : '朗读'}
+          style={iconBtnStyle(false, readActive)}
           onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
           onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
-          {speaking ? (
+          {readActive ? (
             // 朗读中：跳动波形动画，点击打断
             <span className="msg-read-bars" style={{ display: 'flex', alignItems: 'flex-end', gap: 1.5, height: 13 }}>
               <i style={{ width: 2, height: 5, background: 'var(--accent)', borderRadius: 1, animation: 'msgReadBar 0.9s ease-in-out infinite' }} />
@@ -651,7 +679,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   const mobileMoreItems: MobileMenuItem[] = []
   if (showActions) {
     if (hasText && !isUser && !isExec && !isDelegation) {
-      mobileMenuItems.push({ label: speaking ? '打断朗读' : '朗读', onClick: () => toggleRead(),
+      mobileMenuItems.push({ label: readActive ? '打断朗读' : '朗读', onClick: () => toggleRead(),
         icon: <SpeakerIcon size={16} /> })
     }
     if (hasText) mobileMenuItems.push({ label: '复制', onClick: () => { void copyContent() },
@@ -743,11 +771,13 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
       style={{
       marginBottom: isExec ? 10 : 14,
       display: 'flex',
-      flexDirection: showAvatar ? 'row' : 'column',
+      // 头像行式（移动端微信式）：用户侧按位置设置定方向——靠右=row-reverse
+      //（头像在外缘），靠左=row（头像先行）；桌面列式由内列 alignItems 控制
+      flexDirection: showAvatar ? (isUser ? (bubbleAlign === 'left' ? 'row' : 'row-reverse') : 'row') : 'column',
       // T47 v2（2026-12-07 用户追加「太短的也不要全铺」）：列随内容自适应——
       // 短消息紧凑不铺满，长消息撑到消息列上限；头像行式布局保持底部对齐不变
       alignItems: showAvatar ? 'flex-end' : 'flex-start',
-      justifyContent: showAvatar ? (isUser ? 'flex-end' : 'flex-start') : undefined,
+      justifyContent: showAvatar && !isUser ? 'flex-start' : undefined,
       gap: showAvatar ? 10 : undefined,
       maxWidth: '100%',
       minWidth: 0,  // 溢出修复：防止行内 flex 链把整页撑出横向滚动
@@ -756,11 +786,13 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
         <MobileSheetMenu items={mobileMenuItems} moreItems={mobileMoreItems} onClose={closeMobileMenu} />
       )}
       {showAvatar && !isUser && <AgentAvatar sender={msg.sender || 'orchestrator'} size={30} />}
+      {/* T47 二次反馈：用户气泡靠左设置生效时，头像先行（靠右=row-reverse 无需动 DOM） */}
+      {showAvatar && isUser && bubbleAlign === 'left' && <UserAvatar avatar={user?.avatar} name={user?.display_name || user?.username} size={30} />}
       <div style={{
         display: 'flex',
         flexDirection: 'column',
-        // T47 v2：气泡按内容自适应（短消息不铺满），用户侧靠右、AI 侧靠左
-        alignItems: !isExec && isUser ? 'flex-end' : 'flex-start',
+        // T47 v2：气泡按内容自适应（短消息不铺满），用户侧按位置设置（默认靠右）、AI 侧靠左
+        alignItems: !isExec && isUser ? (bubbleAlign === 'left' ? 'flex-start' : 'flex-end') : 'flex-start',
         maxWidth: showAvatar ? 'calc(100% - 40px)' : '100%',
         minWidth: 0,
       }}>
@@ -1230,7 +1262,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
         </div>
       )}
       </div>
-      {showAvatar && isUser && <UserAvatar avatar={user?.avatar} name={user?.display_name || user?.username} size={30} />}
+      {showAvatar && isUser && bubbleAlign === 'right' && <UserAvatar avatar={user?.avatar} name={user?.display_name || user?.username} size={30} />}
     </div>
   )
 }

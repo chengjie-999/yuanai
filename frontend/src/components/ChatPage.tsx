@@ -597,6 +597,15 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
       if (p.buf) p.raf = requestAnimationFrame(paceTick)
       return
     }
+    // T47 二次反馈（2026-12-07 用户要求「朗读的速度与文字生成的速度一致」）：
+    // 流式自动朗读进行中且待朗读积压超过阈值 → 揭示让位等 TTS 消费（文字
+    // 出现与朗读同速；围栏分支在前——代码不喂 TTS 无需等待）；
+    // last 归零防积压期间攒下的 elapsed 一次补块爆发
+    if (streamingRead.activeRef.current && streamingRead.pendingCharsRef.current > 30) {
+      p.last = performance.now()
+      p.raf = requestAnimationFrame(paceTick)
+      return
+    }
     // 时间比例 30 字/秒：40ms tick ≈1 字；掉帧/后台节流按实耗自动补块
     const n = Math.max(1, Math.floor(30 * elapsed / 1000))
     // T47：步长切到围栏起点为止——防把围栏符打散（下一 tick 走围栏分支）
@@ -621,6 +630,13 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     if (paceFenceReveal(p)) {
       if (p.buf) { p.timer = setTimeout(paceReplayTick, 40); return }
       paceSettle()
+      return
+    }
+    // T47 二次反馈：同速门控（同 paceTick；acc 清零防等待期间攒下的步长一次爆发）
+    if (streamingRead.activeRef.current && streamingRead.pendingCharsRef.current > 30) {
+      p.acc = 0
+      p.last = performance.now()
+      p.timer = setTimeout(paceReplayTick, 40)
       return
     }
     const step = Math.floor(p.acc * paceSpeedRef.current / 1000)
@@ -712,6 +728,11 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
       if (!q.buf) { q.revealed = false; q.closing = false; finalize(); return }
       // T47：尾速 flush 同样不减速代码（围栏块即时揭示）
       if (paceFenceReveal(q)) { q.timer = setTimeout(finishTick, 40); return }
+      // T47 二次反馈：同速门控（尾速 flush 同样等 TTS 消费）
+      if (streamingRead.activeRef.current && streamingRead.pendingCharsRef.current > 30) {
+        q.timer = setTimeout(finishTick, 40)
+        return
+      }
       // 步长切到围栏起点为止——防把围栏符打散
       const om = q.buf.match(FENCE_OPEN_RE)
       const cut = om && om.index != null && om.index > 0 ? Math.min(perTick, om.index) : perTick

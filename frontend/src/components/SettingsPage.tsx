@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import Select from './common/Select'
-import { getStoredModel, setStoredModel, fetchModels, getStoredEffort, setStoredEffort, getStoredPaceMode, setStoredPaceMode, getStoredPaceSpeed, setStoredPaceSpeed } from '../api'
+import { getStoredModel, setStoredModel, fetchModels, getStoredEffort, setStoredEffort, getStoredPaceMode, setStoredPaceMode, getStoredPaceSpeed, setStoredPaceSpeed, getStoredBubbleAlign, setStoredBubbleAlign } from '../api'
 import { fetchCustomModels, saveCustomModels, type CustomModelInfo } from '../api'
 import MemoryCard from './MemoryCard'
 import PwaInstallCard from './PwaInstallCard'
@@ -38,6 +38,8 @@ export default function SettingsPage() {
   // 展示节奏（T37-C4：拿全后重放 + 阅读速度；localStorage 持久化，聊天页挂载时读取）
   const [paceModeLocal, setPaceModeLocal] = useState<'replay' | 'stream'>(getStoredPaceMode())
   const [paceSpeedLocal, setPaceSpeedLocal] = useState<number>(getStoredPaceSpeed())
+  // 用户气泡位置（T47 二次反馈 2026-12-07：默认靠右，可改靠左；事件同步聊天页）
+  const [bubbleAlignLocal, setBubbleAlignLocal] = useState<'right' | 'left'>(getStoredBubbleAlign())
   const [dsList, setDsList] = useState<{ id: number; name: string; row_count: number }[]>([])
   const [dsLoading, setDsLoading] = useState(false)
   const loadDs = () => {
@@ -184,6 +186,31 @@ export default function SettingsPage() {
               onChange={(e) => { const v = parseFloat(e.target.value); setPaceSpeedLocal(v); setStoredPaceSpeed(v) }}
               style={{ width: 150, accentColor: 'var(--accent)', cursor: paceModeLocal === 'replay' ? 'pointer' : 'default' }} />
             <span style={{ width: 44, textAlign: 'right', color: 'var(--text-secondary)', fontSize: 13 }}>{paceSpeedLocal.toFixed(1)}x</span>
+          </div>
+        </div>
+
+        {/* ---- 气泡布局（T47 二次反馈 2026-12-07 用户拍板「用户气泡靠右，
+             改到设置里，默认靠右」） ---- */}
+        <div style={C.card}>
+          <div style={C.title}>
+            气泡布局
+            <span style={C.sub}>　微信/豆包式默认：用户气泡靠右；习惯左侧可改</span>
+          </div>
+          <div style={{ ...C.row, borderBottom: 'none', gap: 8 }}>
+            {(['right', 'left'] as const).map((v) => (
+              <button key={v} onClick={() => {
+                setStoredBubbleAlign(v)
+                setBubbleAlignLocal(v)
+                window.dispatchEvent(new Event('yuan-bubble-align-changed'))
+              }}
+                aria-label={v === 'right' ? '用户气泡靠右' : '用户气泡靠左'}
+                style={{ flex: 1, border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer',
+                  padding: '6px 0', fontSize: 12.5, fontWeight: 600,
+                  background: bubbleAlignLocal === v ? 'var(--accent-light)' : 'transparent',
+                  color: bubbleAlignLocal === v ? 'var(--accent)' : 'var(--text-secondary)', transition: 'all 0.15s' }}>
+                {v === 'right' ? '靠右（默认）' : '靠左'}
+              </button>
+            ))}
           </div>
         </div>
 

@@ -137,6 +137,18 @@ export function setStoredPaceSpeed(x: number) {
   localStorage.setItem(PACE_SPEED_KEY, String(x))
 }
 
+// ---- 用户气泡位置（T47 二次反馈 2026-12-07，localStorage 持久化） ----
+// 微信/豆包等行业通用形态：用户气泡靠右（默认）；设置页可改靠左
+const BUBBLE_ALIGN_KEY = 'chatBubbleAlign'
+
+export function getStoredBubbleAlign(): 'right' | 'left' {
+  return _safeGet(BUBBLE_ALIGN_KEY) === 'left' ? 'left' : 'right'
+}
+
+export function setStoredBubbleAlign(align: 'right' | 'left') {
+  localStorage.setItem(BUBBLE_ALIGN_KEY, align)
+}
+
 const USER_KEY = 'currentUser'
 
 export function setStoredUser(user: any) {

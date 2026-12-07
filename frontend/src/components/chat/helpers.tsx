@@ -79,7 +79,7 @@ export function stripMarkdown(text: string): string {
    开围栏行=行首（或文本开头）```/~~~ + 语言标注（无标注也可）；
    闭围栏行=只有围栏符与空白。围栏符长度 ≥3（```、````、~~~ 都认） */
 export const FENCE_OPEN_RE = /(^|\n)[ \t]*(`{3,}|~{3,})[^\n]*(\n|$)/
-export const FENCE_CLOSE_RE = /(^|\n)[ \t]*(`{3,}|~{3,})[ \t]*(\n|$)/
+export const FENCE_CLOSE_RE = /(^|\n)[ \t]*(`{3,}|~{3,})[ \t]*\r?(\n|$)/
 
 /** 朗读用：整体剔除围栏代码块（含 ~~~/四反引号/未闭合围栏到文末）——
     朗读代码一点意义没有（用户拍板），静默跳过不读占位提示 */
@@ -90,17 +90,25 @@ export function stripCodeFences(text: string): string {
   let m: RegExpExecArray | null
   while ((m = openRe.exec(text)) !== null) {
     out += text.slice(pos, m.index + (m.index > 0 ? 1 : 0))  // 围栏前文字（含换行）
-    const closeRe = new RegExp(`\n[ \\t]*(\`{3,}|~{3,})[ \\t]*(?=\\n|$)`, 'g')
+    const closeRe = new RegExp(`\n[ \\t]*(\`{3,}|~{3,})[ \\t]*\r?(?=\\n|$)`, 'g')
     closeRe.lastIndex = m.index + m[0].length
     const cm = closeRe.exec(text)
     if (cm) {
       pos = cm.index + cm[0].length
+      if (text[pos] === '\r' && text[pos + 1] === '\n') pos += 2  // CRLF 换行对一并吞掉
+      else if (text[pos] === '\n') pos += 1  // 闭围栏行末尾换行一并吞掉（不残留空行）
       openRe.lastIndex = pos
     } else {
       return out  // 未闭合围栏：余下全算代码，静默丢弃
     }
   }
   return out + text.slice(pos)
+}
+
+/** 朗读用：剔除缩进代码行——行首 ≥4 空格或 tab 的行（无围栏代码块的常见
+    形态，DeepSeek 等回复多见）；2 空格列表缩进不误伤 */
+export function stripIndentedCode(text: string): string {
+  return text.split('\n').filter((ln) => !(ln.startsWith('    ') || ln.startsWith('\t'))).join('\n')
 }
 
 /* 下载版品牌页脚（2026-11-14 用户拍板「下载的 html 有入口」）：仅在下载路径注入——
@@ -366,8 +374,12 @@ export function toSpeechText(text: string): string {
   // T47（2026-12-07 用户拍板「朗读代码一点意义没有」）：围栏代码块整体剔除
   // （含 ~~~/四反引号/未闭合围栏；stripMarkdown 只认三反引号成对且占位提示
   // 「这里有一段代码」同样是噪音），不读代码也不读占位提示；行内代码一并剔除
-  let t = text.replace(/`[^`]*`/g, '')
-  t = stripCodeFences(t)
+  // T47 二次修复（同日「又开始读代码」实测复现）：**先剥围栏再剥行内代码**——
+  // 旧顺序（先剥行内）会把围栏符成对吃掉（```→`、````→``），四反引号块/
+  // 围栏内嵌示例行/未闭合围栏全部识别失败、代码漏进朗读；缩进代码行同剥
+  let t = stripCodeFences(text)
+  t = stripIndentedCode(t)
+  t = t.replace(/`[^`]*`/g, '')
   t = stripMarkdown(t)
   // 表格残留行（含 | 分隔）→ 口语占位；连续表格行合并为一句
   // （2026-11-14 修复：此前每行一句，一张 N 行表格会连读 N 遍「这里有一张表格」）

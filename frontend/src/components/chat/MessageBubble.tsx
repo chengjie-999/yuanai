@@ -744,10 +744,9 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
       marginBottom: isExec ? 10 : 14,
       display: 'flex',
       flexDirection: showAvatar ? 'row' : 'column',
-      // T47（2026-12-07 用户报「气泡横向没有占满」）：无头像列式布局改 stretch——
-      // 气泡铺满消息列（业界桌面 AI 消息=列内全宽，ChatGPT/DeepSeek/豆包 口径）；
-      // 头像行式布局保持底部对齐不变
-      alignItems: showAvatar ? 'flex-end' : 'stretch',
+      // T47 v2（2026-12-07 用户追加「太短的也不要全铺」）：列随内容自适应——
+      // 短消息紧凑不铺满，长消息撑到消息列上限；头像行式布局保持底部对齐不变
+      alignItems: showAvatar ? 'flex-end' : 'flex-start',
       justifyContent: showAvatar ? (isUser ? 'flex-end' : 'flex-start') : undefined,
       gap: showAvatar ? 10 : undefined,
       maxWidth: '100%',
@@ -760,8 +759,8 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
       <div style={{
         display: 'flex',
         flexDirection: 'column',
-        // T47：气泡列改 stretch——气泡铺满消息列（不再按内容收窄）
-        alignItems: 'stretch',
+        // T47 v2：气泡按内容自适应（短消息不铺满），用户侧靠右、AI 侧靠左
+        alignItems: !isExec && isUser ? 'flex-end' : 'flex-start',
         maxWidth: showAvatar ? 'calc(100% - 40px)' : '100%',
         minWidth: 0,
       }}>
@@ -857,9 +856,9 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
         WebkitUserSelect: freeSelect ? 'text' : undefined,
         WebkitTouchCallout: freeSelect ? 'default' : undefined,
         borderRadius: isDelegation ? 12 : isExec ? 8 : (isUser ? '18px 18px 4px 18px' : '4px 14px 14px 14px'),
-        // T47（2026-12-07 用户报「气泡横向没有占满，用户的更窄到没边」）：
-        // 65% 上限废除——气泡铺满消息列（列宽 720 与输入区同宽，业界桌面 AI
-        // 消息=列内全宽：ChatGPT/DeepSeek/豆包 口径）；exec/委派本就不变
+        // T47（2026-12-07 用户报「气泡横向没有占满，用户的更窄到没边」+
+        // 追加「太短的也不要全铺」）：65% 人工上限废除——短消息依旧紧凑、
+        // 长消息自然撑满 720 消息列与输入区同宽；exec/委派本就不变
         maxWidth: '100%',
         minWidth: 0,  // 2026-10-26 溢出修复：flex 项默认 min-width:auto 会被
                       // 超长内容撑开——min-width:0 让气泡严守上限

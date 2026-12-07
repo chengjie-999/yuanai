@@ -1,4 +1,5 @@
 import { useState, useRef } from 'react'
+import { Link } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { updateProfile, changePassword, deleteAccount, uploadAvatar } from '../api'
 import { useIsMobile } from '../hooks/useIsMobile'
@@ -195,7 +196,7 @@ export default function UserPage({ user, onLogout }: { user: any; onLogout: () =
               <div style={C.label}>用量与充值</div>
               <div style={C.hint}>查看用量明细、余额与充值</div>
             </div>
-            <a href="/chat/billing" style={{ fontSize: 13, color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>去充值中心</a>
+            <Link to="/chat/billing" style={{ fontSize: 13, color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>去充值中心</Link>
           </div>
         </div>
 

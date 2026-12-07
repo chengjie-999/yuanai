@@ -8,7 +8,7 @@ import { AGENT_CONFIG } from '../../config/agents'
 import { useTheme } from '../../contexts/ThemeContext'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { voiceTtsStream } from '../../api'
-import { LoadingDots, addToken, toSpeechText, splitSpeechSegments, useSecuredUrl, splitSpecialBlocks, fmtTokens, downloadBlob, downloadTs, svgToPngBlob, injectBrandFooter, downloadImage } from './helpers'
+import { LoadingDots, addToken, toSpeechText, splitSpeechSegments, useSecuredUrl, splitSpecialBlocks, fmtTokens, downloadBlob, downloadTs, svgToPngBlob, injectBrandFooter, downloadImage, copyText } from './helpers'
 import { BarChartIcon, BotIcon, ClipboardIcon, PlanetIcon, LinkIcon, CheckIcon, CopyIcon, DownloadIcon, SpeakerIcon, EditIcon, FlagIcon, MoreHorizontalIcon } from '../icons'
 import { isZoomViewerOpen } from './ZoomableImage'
 import MobileSheetMenu, { type MobileMenuItem } from './MobileSheetMenu'
@@ -140,6 +140,31 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   // 自由复制（2026-11-25 用户诉求「以前长按可自由复制」）：长按菜单开启后
   // 本气泡文字恢复系统可选中（选词复制），再次长按可关闭恢复防误触
   const [freeSelect, setFreeSelect] = useState(false)
+  // T46（2026-12-07 用户报「自由复制只能选择没有复制」）：系统选词工具条在
+  // 部分浏览器/微信 X5 不出现或没有复制项——监听本气泡内选区，出现时浮
+  // 「复制所选」chip 补复制入口（点按复制，1.5s 已复制反馈）
+  const bubbleRef = useRef<HTMLDivElement | null>(null)
+  const [selText, setSelText] = useState('')
+  const [selCopied, setSelCopied] = useState(false)
+  useEffect(() => {
+    if (!freeSelect) { setSelText(''); return }
+    const update = () => {
+      const sel = window.getSelection()
+      if (!sel || sel.rangeCount === 0) { setSelText(''); return }
+      const text = sel.toString().trim()
+      const node = sel.anchorNode
+      const inBubble = !!node && !!bubbleRef.current && bubbleRef.current.contains(node)
+      setSelText(inBubble ? text : '')
+    }
+    document.addEventListener('selectionchange', update)
+    document.addEventListener('touchend', update)
+    document.addEventListener('mouseup', update)
+    return () => {
+      document.removeEventListener('selectionchange', update)
+      document.removeEventListener('touchend', update)
+      document.removeEventListener('mouseup', update)
+    }
+  }, [freeSelect])
   // T37-C8（2026-12-04）：桌面「⋯」折叠子面板——锚定按钮 + 开合状态
   const moreBtnRef = useRef<HTMLButtonElement | null>(null)
   const [moreOpen, setMoreOpen] = useState(false)
@@ -451,6 +476,27 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
         fontSize: 12, padding: '3px 14px', cursor: 'pointer',
       }}>
       结束自由复制
+    </button>
+  )
+
+  // 自由复制选区复制 chip（T46）：与结束 chip 同款形态——选中本气泡文字时
+  // 浮现（系统工具条缺复制项的浏览器兜底），点按复制所选
+  const selectionCopyChip = freeSelect && selText && (
+    <button onClick={() => {
+      void copyText(selText)
+      setSelCopied(true)
+      setTimeout(() => setSelCopied(false), 1500)
+    }} className="yuan-tip" data-tip="复制选中的文字"
+      aria-label="复制所选"
+      style={{
+        marginTop: 8, alignSelf: isUser ? 'flex-end' : 'flex-start',
+        display: 'flex', alignItems: 'center', gap: 4, border: '1px solid var(--accent)',
+        background: selCopied ? 'var(--accent)' : 'var(--accent-light)',
+        color: selCopied ? '#fff' : 'var(--accent)', borderRadius: 999,
+        fontSize: 12, padding: '3px 14px', cursor: 'pointer',
+      }}>
+      {selCopied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+      {selCopied ? '已复制' : '复制所选'}
     </button>
   )
 
@@ -795,7 +841,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
       )}
       {/* 用户昵称行已移除（T33-C1 头像化：头像即身份，微信式不重复署名） */}
 
-      <div className="chat-msg-bubble" style={{
+      <div ref={bubbleRef} className="chat-msg-bubble" style={{
         position: 'relative',
         padding: '10px 16px',
         // 自由复制（2026-11-25 用户诉求）：长按菜单开启后本气泡文字可选中。
@@ -872,6 +918,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
               </div>
             )}
       {freeSelectChip}
+      {selectionCopyChip}
       {bubbleActions}
           </>
         ) : (
@@ -1142,6 +1189,8 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
               </div>
             )}
             {bubbleActions}
+            {freeSelectChip}
+            {selectionCopyChip}
             {/* 本次消耗（2026-11-07 定稿，借鉴 Claude.ai 消息 meta 惯例）：
                 气泡底部小字浅色行——顶部区域与思考折叠区抢位已否决（左上/
                 同行均挤压或突兀）；思考时长仍在折叠标题；费用不对普通用户展示 */}

@@ -95,10 +95,16 @@ export function InlineHtmlFrame({ html, onShare }: { html: string; onShare?: () 
     _HTML_BASE_SCRIPT + (isWx ? '' : _HTML_LONGPRESS_SCRIPT) + _HTML_BRIDGE_TAIL + '</body>')
   // iframe 内桥接：__yuanZoom → 打开全屏查看（长按菜单刚打开时松手补发的
   // click 吞掉，防「菜单 + 放大」叠加）；__yuanMenu → 弹块级菜单（T16 批次 2：
-  // 块长按归块菜单，不再弹消息菜单；微信内不注入长按桥接故收不到）
+  // 块长按归块菜单，不再弹消息菜单；微信内不注入长按桥接故收不到）。
+  // T46 修复（2026-12-07 用户报「点叉陆续显示上下文其他 HTML」）：window
+  // 'message' 是广播——此前不校验 e.source，任一块的 iframe 点击会把页面里
+  // 所有 HTML 块的查看器叠着打开，点叉一层层关。校验来源窗口后只有被点的
+  // 那一块响应。
+  const iframeRef = React.useRef<HTMLIFrameElement | null>(null)
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
       if (!e.data) return
+      if (e.source !== iframeRef.current?.contentWindow) return  // 只认本块 iframe
       if (e.data.__yuanZoom === 1) {
         if (Date.now() - _iframeMenuOpenedAt < 800) return
         setZoom(true)
@@ -187,7 +193,7 @@ export function InlineHtmlFrame({ html, onShare }: { html: string; onShare?: () 
           whiteSpace: 'pre-wrap', wordBreak: 'break-all',
         }}>{html}</pre>
       )}
-      <iframe srcDoc={srcDoc} sandbox="allow-scripts allow-popups" title="HTML 渲染"
+      <iframe ref={iframeRef} srcDoc={srcDoc} sandbox="allow-scripts allow-popups" title="HTML 渲染"
         style={{ width: '100%', height: 420, border: 'none', display: 'block', cursor: 'zoom-in' }} />
       {/* iframe 内长按桥接 → 块级菜单（非微信；点击放大吞掉由 _iframeMenuOpenedAt 负责） */}
       {blockMenuOpen && (

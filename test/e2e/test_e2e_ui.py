@@ -21,6 +21,10 @@
 ③ 每个账号全程只登录一次（module 级共享 page），导航用页面链接 SPA 内跳——
    整页 goto 一次触发 10+ 次 API，9 用例各自登录实测第 3 次登录即撞 60次/分
    全局限流 429，ChatPage 崩 ErrorBoundary。
+④ 顶栏更新公告条（AnnouncementBar）文案是管理员动态内容，DOM 在 nav 之前——
+   text=对话/知识星球 等裸文本定位会先命中公告（T46 实测：公告提「对话」二字
+   即把 T5 点进公告死链，后续 T6/T17 级联失败）。导航点击一律用
+   a[href="/chat"]、a[href="/chat/planet"]、a[href="/chat/settings"] 锚定。
 """
 import os
 import queue
@@ -98,12 +102,12 @@ def test_topbar_entries(user_page):
     """T2 顶栏：自动朗读喇叭在、主题切换按钮无（AI 自主拍板）、知识星球入口在"""
     assert user_page.locator('button[aria-label*="自动朗读"]').count() >= 1
     assert user_page.locator('button[aria-label*="切换亮色"], button[aria-label*="切换暗色"]').count() == 0
-    assert user_page.locator("text=知识星球").count() >= 1
+    assert user_page.locator('a[href="/chat/planet"]').count() >= 1
 
 
 def test_autoread_toggle_persists(user_page):
     """T3 设置开关持久化：切自动朗读 → 刷新 → 状态保持（SPA 导航进设置）"""
-    user_page.locator("text=设置").first.click()
+    user_page.locator('a[href="/chat/settings"]').first.click()
     user_page.wait_for_selector('button[role="switch"]', timeout=10000)
     sw = user_page.locator('button[role="switch"]').first
     before = sw.get_attribute("aria-checked")
@@ -116,14 +120,14 @@ def test_autoread_toggle_persists(user_page):
 
 def test_planet_page_renders(user_page):
     """T4 知识星球页渲染（普通用户入口开放）——SPA 导航进入"""
-    user_page.locator("text=知识星球").first.click()
+    user_page.locator('a[href="/chat/planet"]').first.click()
     user_page.wait_for_selector("text=新星球", timeout=10000)  # 建星按钮（入口开放验证）
 
 
 def test_empty_suggestions_show_ai_autonomy(user_page):
     """T5 空对话推荐问题含 AI 自主示例。点「新对话」强制空态——
     置顶主对话是持久会话，T6 历史轮次的消息会留在里面，回导航后不再空态。"""
-    user_page.locator("text=对话").first.click()
+    user_page.locator('a[href="/chat"]').first.click()
     user_page.locator('button[aria-label="新对话"]').first.click()
     user_page.wait_for_selector("text=把自动朗读关掉", timeout=10000)
 
@@ -148,6 +152,7 @@ def test_c8_bubble_actions_collapse(user_page):
     page.locator('a[href="/chat"]').first.click()
     page.wait_for_selector("textarea", state="visible", timeout=15000)
     rows = page.locator('.msg-actions:has(button[aria-label="朗读"])')
+    rows.first.wait_for(state="attached", timeout=20000)  # 消息 syncPoll 异步加载，先等出现再断言
     assert rows.count() >= 1, "主对话应有带操作行的 AI 气泡（T6 或历史会话）"
     last = rows.last
     # 常用 5 平铺 + 折叠入口在；分享不在平铺
@@ -253,7 +258,7 @@ def test_agent_memory_page(user_page):
 def test_mobile_viewport_layout(user_page):
     """T8 手机视口（vivo Chrome 口径）：输入区可见、工具行按钮不被裁。
     先回主对话——T7 兜底路径可能停在直达工作台路由（无聊天输入框）。"""
-    user_page.locator("text=对话").first.click()
+    user_page.locator('a[href="/chat"]').first.click()
     user_page.wait_for_selector("textarea", timeout=10000)
     user_page.set_viewport_size({"width": 390, "height": 844})
     user_page.wait_for_selector("textarea")

@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, getStoredPaceMode, getStoredPaceSpeed, API_BASE, getToken, authHeaders, shareSession, shareMessage, shareCodeBlock, fetchUserPrefs, putUserPrefs, agentCalls as fetchAgentCalls, fetchFollowups, fetchAgentCwd, setAgentCwd, type AgentCwdInfo } from '../api'
 import type { ChatMessage } from '../types'
 import { senderFromTool, AGENT_CONFIG, SCRIPT_LABELS } from '../config/agents'
@@ -117,6 +118,9 @@ function parseHistory(history: any[]): ChatMessage[] {
 }
 
 export default function ChatPage({ user }: { user?: any }) {
+  // T46（2026-12-07）：页内链接统一 SPA 导航——整页刷新会杀掉在途流式请求
+  // （后端已解耦兜底，但 SPA 切换零损失更彻底）
+  const navigate = useNavigate()
   // T39（2026-12-04）：本地能力信号（服务端 /auth/check·登录载荷 has_local_access）。
   // 「!== false」=旧缓存无此键时放行（admin 老缓存不闪失本地 UI），首次软校验
   // 后收敛；普通用户侧栏本地清单/执行窗口深链/下载引导全部据此隐藏
@@ -2391,6 +2395,7 @@ ${full}
               {/* T30 P1-9（2026-12-01）：工作记忆入口——网页记忆页锚定本 agent 分组（P1-7 挂账补挂） */}
               <a href={`/chat/memory?agent=${agentKind}`} className="yuan-tip" data-tip="工作记忆——本智能体的主题笔记（可编辑）"
                 aria-label="工作记忆"
+                onClick={(e) => { e.preventDefault(); navigate(`/chat/memory?agent=${agentKind}`) }}
                 style={{
                   flexShrink: 0, cursor: 'pointer', fontSize: 11.5,
                   display: 'inline-flex', alignItems: 'center', gap: 4,

@@ -1176,17 +1176,35 @@ async def chat_stream(req: ChatRequest, request: Request):
         llm = get_llm(model, temperature=req.temperature, verbose=False, streaming=True,
                       reasoning_effort=effort)
 
-        async def event_stream():
+        # T46（2026-12-07 用户诉求「切换页面时 AI 也应异步生成」）：生成任务与
+        # SSE 中继解耦——此前生成直接跑在 StreamingResponse 生成器里，客户端一断
+        # （整页刷新/切页/断网）生成器即被取消，本轮回复整体丢失。现在生成放进
+        # 独立后台任务：断开只终止中继，生成继续跑完；done 帧没送达客户端时
+        # 服务端兜底落库（幂等哈希 id），用户回来刷新即见。
+        ev_queue: "asyncio.Queue" = asyncio.Queue()
+        done_delivered = asyncio.Event()   # 中继把 done 帧真正发出后置位
+        disconnected = asyncio.Event()     # 中继退出（客户端断开/取消）置位
+
+        def _q_put(item):
+            # 断开后丢弃事件（内容已进 full_text，落库不依赖中继）；满则兜底丢
+            if disconnected.is_set():
+                return
+            try:
+                ev_queue.put_nowait(item)
+            except asyncio.QueueFull:
+                pass
+
+        async def _gen_task():
+            full_text = []   # C6：输出全文缓冲（流结束审核）
             try:
                 if mode_event:
-                    yield f"data: {_sse(mode_event)}\n\n"
+                    _q_put(mode_event)
                 if backend_event:
-                    yield f"data: {_sse(backend_event)}\n\n"
+                    _q_put(backend_event)
                 # 同名工具单轮最多调 3 次（防重复调用死循环）+ LangGraph 轮数上限
                 # V1-2 审批分层：云端直连工具链过 gate（L2 审批卡 / L3 拦截 / L0-L1 无感）
                 from yuanai_core.pure.tool_gate import gate as _tool_gate
                 from api.v1.chat.approvals import await_decision as _await_decision
-                full_text = []   # C6：输出全文缓冲（流结束审核）
                 async for event in stream_agent_events(
                         llm, input_messages, limited_tools(all_tools),
                         gate_fn=_tool_gate,
@@ -1202,22 +1220,53 @@ async def chat_stream(req: ChatRequest, request: Request):
                         # 必须抢在 done 之前发（前端 done 后不再处理后续事件）
                         _u = _usage_event(llm, model)
                         if _u:
-                            yield f"data: {_sse(_u)}\n\n"
+                            _q_put(_u)
                         # T33-C4：追问预测不再 done 前串行调用（最长 12s 假 loading），
                         # 改由前端 done 后异步拉 GET /chat/followups/{session_id}
                     for ui in _ui_events(event):
-                        yield f"data: {_sse(ui)}\n\n"
-                    yield f"data: {_sse(event)}\n\n"
+                        _q_put(ui)
+                    _q_put(event)
                 # C6 输出侧审核（2026-10-29）：流结束审核全文，命中 → 警告事件 + 自动工单
                 if full_text and _output_audit(user_id, getattr(req, "session_id", "") or "", "".join(full_text), "cloud"):
-                    yield f"data: {_sse({'type': 'compliance_warning', 'data': _AUDIT_WARNING})}\n\n"
+                    _q_put({'type': 'compliance_warning', 'data': _AUDIT_WARNING})
             except Exception as e:
                 # exc_info：异常来自哪一行一眼可见（曾出现「string indices must be integers」
                 # 无法定位——只打 str(e) 丢了堆栈）
                 logger.error("SSE 流式聊天异常: %s", e, exc_info=True)
-                yield f"data: {_sse({'type': 'error', 'data': _SAFE_ERROR})}\n\n"
+                _q_put({'type': 'error', 'data': _SAFE_ERROR})
+            finally:
+                # 断连兜底落库：等 done 帧送达信号（中继活着时毫秒级到达），
+                # 超时=客户端已不在 → 服务端保存本轮（用户回来刷新可见）
+                try:
+                    await asyncio.wait_for(done_delivered.wait(), timeout=5)
+                except Exception:
+                    pass
+                if not done_delivered.is_set():
+                    try:
+                        await _persist_orphan_turn(req, user_id, "".join(full_text))
+                    except Exception:
+                        logger.error("断连兜底落库失败 (session=%s)", getattr(req, "session_id", ""), exc_info=True)
+                _q_put(None)  # 哨兵：中继收尾退出
 
-        return StreamingResponse(event_stream(), media_type="text/event-stream")
+        async def _relay():
+            try:
+                while True:
+                    event = await ev_queue.get()
+                    if event is None:
+                        return
+                    frame = f"data: {_sse(event)}\n\n"
+                    if event.get("type") == "done":
+                        # done 帧送出后（yield 恢复 = send 已完成）置送达标记——
+                        # 客户端已收 done 会自行落库，服务端不再兜底防双写
+                        yield frame
+                        done_delivered.set()
+                        continue
+                    yield frame
+            finally:
+                disconnected.set()
+
+        asyncio.create_task(_gen_task())
+        return StreamingResponse(_relay(), media_type="text/event-stream")
     except HTTPException:
         # 2026-10-19 修复：此前外层 except Exception 吞掉 HTTPException——配额 429 被改写成 500
         raise
@@ -1939,6 +1988,81 @@ async def get_followups(session_id: str, request: Request):
     except Exception as e:
         logger.error("追问预测失败: %s", e)
         return {"items": []}
+
+
+async def _persist_orphan_turn(req: ChatRequest, user_id: int, assistant_text: str) -> None:
+    """断连兜底落库（T46，2026-12-07 用户诉求「切换页面时 AI 也应异步生成」）：
+    生成完成但 done 帧未送达客户端（中继已死）时，本轮 user+assistant 两行整体保存——
+    客户端不会保存（它没收到 done），这里兜底；用户回来刷新/openSession 即见。
+
+    幂等设计（防重复保存）：
+    1. msg_id = 确定性哈希（session|turn|prompt）——同一轮重复保存按 id 跳过；
+    2. 尾部指纹守卫——会话尾部已是「同 prompt 的 user 行 + 其后 assistant 行」时
+       跳过（该轮已保存过）。残余竞态：兜底先落库、客户端保存晚到（客户端 id 是
+       uuid 无法对齐）可能重复一轮——仅 #28 重试叠加时序才会出现，概率极低可接受。"""
+    session_id = getattr(req, "session_id", "") or ""
+    prompt = req.prompt or ""
+    if not session_id or not user_id:
+        return
+    try:
+        import hashlib
+        from sqlalchemy.sql import func
+        from sqlalchemy.exc import IntegrityError
+        from db.session import AIChat, ChatSession
+        from db.cache import clear_chat_cache
+        from yuanai_core.core.message import text_of
+        db = _get_db()
+        with db.session() as sess:
+            try:
+                _row = sess.query(ChatSession).filter_by(session_id=session_id).first()
+                if not _row:
+                    return  # 会话不存在（异常输入）不落孤儿行
+                # turn = 会话现有 user 行数 + 1——assign_turns 只按传入列表计数，
+                # 孤儿保存只传 2 行会得 turn=1，必须显式算全局 turn
+                turn = (sess.query(AIChat).filter(
+                    AIChat.session_id == session_id, AIChat.role == "user").count()) + 1
+                # 尾部指纹守卫（幂等设计 2）
+                tail = sess.query(AIChat).filter(
+                    AIChat.session_id == session_id).order_by(AIChat.id.desc()).limit(2).all()
+                if (len(tail) >= 2 and tail[0].role == "assistant"
+                        and tail[1].role == "user"
+                        and text_of(tail[1].content or "").strip() == prompt.strip()):
+                    return
+                _base = hashlib.sha1(f"{session_id}|{turn}|{prompt}".encode("utf-8")).hexdigest()[:16]
+                msgs = [
+                    {"role": "user", "content": prompt, "sender": "user", "turn": turn,
+                     "images": req.images or [], "msg_id": "s" + _base},
+                    {"role": "assistant", "content": assistant_text or _SAFE_ERROR,
+                     "sender": "orchestrator", "turn": turn, "msg_id": "a" + _base},
+                ]
+                existing = {mid for (mid,) in sess.query(AIChat.msg_id).filter(
+                    AIChat.session_id == session_id, AIChat.msg_id.isnot(None)).all()}
+                count = 0
+                for msg in msgs:
+                    mid = msg.get("msg_id")
+                    if mid in existing:
+                        continue
+                    existing.add(mid)
+                    try:
+                        with sess.begin_nested():
+                            sess.add(_build_ai_chat(session_id, msg))
+                            sess.flush()  # savepoint 内立即落 insert——唯一索引冲突在此暴露
+                    except IntegrityError:
+                        continue
+                    count += 1
+                if count:
+                    sess.query(ChatSession).filter_by(session_id=session_id).update(
+                        {"update_time": func.now()})
+                    sess.commit()
+                    clear_chat_cache(session_id)
+                    logger.info("断连兜底落库 (user=%s, session=%s, turn=%s, msgs=%s)",
+                                user_id, session_id, turn, count)
+            finally:
+                sess.close()
+    except Exception:
+        # 兜底保存失败不得影响主链路（生成已完成、响应已结束）
+        logger.error("断连兜底落库异常 (user=%s, session=%s)", user_id,
+                     getattr(req, "session_id", ""), exc_info=True)
 
 
 def _build_ai_chat(session_id: str, msg: dict):

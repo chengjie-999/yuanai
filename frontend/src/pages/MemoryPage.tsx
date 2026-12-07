@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { authHeaders, headers, API_BASE, safeJson } from '../api'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 
@@ -262,7 +263,7 @@ export default function MemoryPage() {
           {/* 共享层入口 */}
           <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.8 }}>
             共享记忆（所有智能体都能读的用户偏好）在{' '}
-            <a href="/settings" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>设置 → 我的记忆</a>{' '}
+            <Link to="/settings" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>设置 → 我的记忆</Link>{' '}
             管理；智能体对话中会按索引自动引用这里的主题。
           </div>
         </div>

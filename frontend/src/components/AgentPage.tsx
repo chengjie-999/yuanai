@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { API_BASE, headers, safeJson, authHeaders, getToken } from '../api'
 import { SUB_AGENTS } from '../config/agents'
 import { ErrorBoundary } from './ErrorBoundary'
@@ -49,10 +50,10 @@ function MyUsageCard() {
     <div style={_C.card}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div style={_C.title}>我的用量 <span style={_C.sub}>— 本人 API 成本（近 30 天）</span></div>
-        <a href="/chat/billing" style={{ padding: '5px 14px', marginRight: 14, borderRadius: 999,
+        <Link to="/chat/billing" style={{ padding: '5px 14px', marginRight: 14, borderRadius: 999,
           background: 'var(--accent)', color: '#fff', fontSize: 12.5, fontWeight: 600, textDecoration: 'none' }}>
           充值
-        </a>
+        </Link>
       </div>
       <div style={{ display: 'flex', padding: '16px 12px' }}>
         {/* 2026-10-30 口径（与用户管理同款）：显示金额 = 收款 − 系数成本，
@@ -244,18 +245,18 @@ function AgentDownloadCard() {
         {/* 终端使用说明书入口（2026-11-15 用户拍板：普通用户在此直达文档） */}
         <div style={{ marginTop: 10, fontSize: 12.5, color: 'var(--text-secondary)' }}>
           装好之后怎么用？看{' '}
-          <a href="/api-docs?d=doc-terminal-guide" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>
+          <Link to="/api-docs?d=doc-terminal-guide" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>
             本地终端使用说明书
-          </a>（终端、托盘、CC 三种入口，三步上手）
+          </Link>（终端、托盘、CC 三种入口，三步上手）
         </div>
         {/* 进阶终端入口（2026-11-15）：CC 终端与 dsh（DeepSeek Harness）
             都能通过 MCP 调用本机的小元AI 智能体 */}
         <div style={{ marginTop: 4, fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
           进阶玩法：装了 <b>Claude Code</b> 或 <b>dsh（DeepSeek Harness）</b> 终端的用户，
           可把小元AI 本地智能体接进自己的终端。接入指引见{' '}
-          <a href="/api-docs?d=doc-terminal-guide" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>
+          <Link to="/api-docs?d=doc-terminal-guide" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>
             说明书「CC 终端 / dsh」两节
-          </a>。
+          </Link>。
         </div>
         {/* 使用指南（2026-11-28 用户拍板简化：图形一条线 + 终端压缩为三命令） */}
         <div style={{ marginTop: 10, padding: '10px 12px', background: 'var(--bg-secondary)', borderRadius: 8, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.9 }}>
@@ -355,7 +356,7 @@ function RelationCard() {
           {nodes.map((n) => {
             const s = byKind(n.key)
             return (
-              <a key={n.key} href={`/chat?kind=${n.key}`} title={`进入 ${n.label} 会话`}>
+              <Link key={n.key} to={`/chat?kind=${n.key}`} title={`进入 ${n.label} 会话`} style={{ display: 'block' }}>
                 <g style={{ cursor: 'pointer' }}>
                   {s.working > 0 && (
                     <circle cx={n.x} cy={n.y} r={34} fill="none" stroke={n.color} strokeWidth="2"
@@ -374,11 +375,11 @@ function RelationCard() {
                     {online[n.key] ? (s.working > 0 ? `执行中 ${s.working} 项` : '在线') : '离线'}
                   </text>
                 </g>
-              </a>
+              </Link>
             )
           })}
           {/* 云端统筹（恒在线，点击回主对话） */}
-          <a href="/chat" title="回到主对话">
+          <Link to="/chat" title="回到主对话">
             <g style={{ cursor: 'pointer' }}>
               <circle cx={CX} cy={CY} r={30} fill="#2563eb" />
               <text x={CX} y={CY + 4} textAnchor="middle" fontSize="12" fontWeight={700} fill="#fff">统筹</text>
@@ -388,7 +389,7 @@ function RelationCard() {
               </text>
               <text x={CX} y={CY + 64} textAnchor="middle" fontSize="10" fill="var(--text-muted)">云端 · 恒在线</text>
             </g>
-          </a>
+          </Link>
         </svg>
       </div>
     </div>

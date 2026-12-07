@@ -2,6 +2,7 @@
    AI 写回提案制：对话后 AI 生成的候选笔记进这里，人一键采纳（晋升星球笔记）/
    拒绝（保留可反悔）/回滚（已采纳 → 删笔记回候选）。AI 生成内容挂 C5 徽标。 */
 import { useState, useEffect, useCallback } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { API_BASE, authHeaders } from '../../api'
 import { SparklesIcon } from '../icons'
 import { DiagramMdContent } from '../chat/DiagramBlocks'
@@ -24,6 +25,8 @@ export default function CandidatePanel({ onChanged, wikiTitles, onWikiLink, onWi
   onWikiCreate?: (name: string) => void
 }) {
   const [tab, setTab] = useState<'pending' | 'done'>('pending')
+  // T46（2026-12-07）：SPA 导航——整页刷新会杀掉聊天页在途流式请求
+  const navigate = useNavigate()
   const [pending, setPending] = useState<Cand[]>([])
   const [done, setDone] = useState<Cand[]>([])
   const [busyId, setBusyId] = useState<number | null>(null)
@@ -171,7 +174,7 @@ export default function CandidatePanel({ onChanged, wikiTitles, onWikiLink, onWi
       {msg && <div style={{ padding: '8px 16px', fontSize: 12, color: msg.includes('失败') ? 'var(--danger)' : 'var(--success)', borderBottom: '1px solid var(--border-light)', display: 'flex', alignItems: 'center', gap: 10 }}>
         <span style={{ flex: 1 }}>{msg}</span>
         {msg.includes('已采纳') && (
-          <button onClick={() => { window.location.href = '/chat/planet' }}
+          <button onClick={() => { navigate('/chat/planet') }}
             style={{ background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', padding: '3px 12px', fontSize: 11.5, fontWeight: 600, flexShrink: 0 }}>
             去知识星球查看
           </button>

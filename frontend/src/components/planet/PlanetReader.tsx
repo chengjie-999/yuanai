@@ -49,6 +49,10 @@ export function NotePane({ note, wikiTitles, onWikiLink, onWikiCreate, onSaveNot
 
   if (editing) {
     return (
+      <>
+      {/* 保存反馈编辑态也可见（T51 收尾修复：原实现只在只读视图渲染，
+          保存后仍处编辑态 → 提示永远不出现） */}
+      {savedMsg && <div style={{ fontSize: 12, color: 'var(--success)', marginBottom: 6 }}>{savedMsg}</div>}
       <NoteEditor initial={note.content}
         wikiTitles={wikiTitles} onWikiLink={onWikiLink} onWikiCreate={onWikiCreate}
         onSave={async (content) => {
@@ -58,6 +62,7 @@ export function NotePane({ note, wikiTitles, onWikiLink, onWikiCreate, onSaveNot
           onNoteChanged()
         }}
         onCancel={() => setEditing(false)} />
+      </>
     )
   }
 

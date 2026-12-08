@@ -11,6 +11,9 @@
     "prerender": "node scripts/prerender.mjs"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@uiw/react-codemirror": "^4.25.14",
     "@volcengine/rtc": "^4.69.0",
     "katex": "^0.19.1",
     "mermaid": "^12.2.0",

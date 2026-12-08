@@ -76,4 +76,6 @@ downloads/versions/
 
 # 安装器协议页纯文本（build_agent.py 每次由 用户协议.md 生成，不入库）
 docs/agreements/用户协议.txt
-data/session-archive/
+# 会话存档（PreCompact 钩子，2026-12-08 实测 cwd 可能是 frontend/——
+# ** 全局匹配防漏网）
+**/data/session-archive/

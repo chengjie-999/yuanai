@@ -1,0 +1,96 @@
+/* T51（2026-12-08）笔记编辑器：工具栏 + CM6 装饰渲染样式。
+   纪律：颜色一律 CSS 变量（明暗自适应），零图标库（工具栏图标=内联 SVG）。 */
+
+.note-editor-bar {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.note-editor-bar .ne-btn {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 0;
+}
+
+.note-editor-bar .ne-btn:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.note-editor-bar .ne-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  margin: 0 4px;
+}
+
+.note-editor-shell {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-input);
+  overflow: hidden;
+  transition: border-color 0.15s;
+}
+
+.note-editor-shell:focus-within {
+  border-color: var(--accent);
+}
+
+/* ---- markdown 装饰渲染（编辑态即所见，Obsidian 同构） ---- */
+.cm-editor .cm-md-heading {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.cm-editor .cm-md-h1 { font-size: 1.5em; }
+.cm-editor .cm-md-h2 { font-size: 1.3em; }
+.cm-editor .cm-md-h3 { font-size: 1.15em; }
+.cm-editor .cm-md-h4, .cm-editor .cm-md-h5, .cm-editor .cm-md-h6 { font-size: 1em; }
+
+.cm-editor .cm-md-bold { font-weight: 700; }
+.cm-editor .cm-md-italic { font-style: italic; }
+.cm-editor .cm-md-strikethrough { text-decoration: line-through; color: var(--text-muted); }
+
+.cm-editor .cm-md-inline-code {
+  background: var(--bg-tertiary);
+  border-radius: 4px;
+  padding: 1px 4px;
+  font-family: ui-monospace, Consolas, "Courier New", monospace;
+  font-size: 0.92em;
+  color: var(--accent);
+}
+
+.cm-editor .cm-md-wiki {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: 4px;
+  padding: 0 3px;
+}
+
+.cm-editor .cm-md-link { color: var(--accent); text-decoration: underline dotted; }
+.cm-editor .cm-md-image { color: var(--success); text-decoration: underline dotted; }
+.cm-editor .cm-md-quote-mark { color: var(--text-muted); }
+.cm-editor .cm-md-list-mark { color: var(--accent); font-weight: 700; }
+.cm-editor .cm-md-hr { color: var(--text-muted); }
+
+.cm-editor .cm-md-codeblock {
+  background: var(--bg-secondary);
+}
+.cm-editor .cm-md-codeblock, .cm-editor .cm-md-codeblock span {
+  font-family: ui-monospace, Consolas, "Courier New", monospace;
+  font-size: 0.92em;
+}
+
+/* 移动端：工具栏换行即可（flex-wrap），按钮尺寸不变保证点按区域 */
+@media (max-width: 600px) {
+  .note-editor-bar .btn-sm { padding: 4px 8px; }
+}

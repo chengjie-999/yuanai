@@ -142,6 +142,7 @@
 - **视觉**：Canvas 星野背景（Starfield.tsx）+ 天体图标（银河=星球、恒星=导图、行星/卫星=笔记）
 - **架构图/ER 图**：`api/v1/monitor/diagrams.py` 请求时实时生成（ER 图 ast 解析 db/session.py）；端点 `/monitor/arch-diagram`、`/er-diagram`（admin）；后台「代码监控」页卡片 + README 嵌入（`python scripts/gen_diagrams.py` 刷新）
 - **wiki 化（T37-C5，2026-12-04）**：`[[笔记名]]`/`[[笔记名|别名]]` 网页端渲染为站内跳转（Obsidian 惯例，不发明新语法）——MarkdownContent 加 wiki 三件套（fence 掩码替换防代码块误伤/WikiLinkChip/WikiInline 表格单元格），**回调存在才启用**（聊天气泡不传回调=纯文本零影响）；PlanetPage 挂载拉全量笔记标题集客户端解析，命中→jumpNote 分流（导图笔记切导图/自由笔记开面板），无匹配→「创建」胶囊（收件箱建同名笔记自动打开）；NotePane 从 PlanetReader 抽出（阅读器/自由笔记面板共用）+ 底部反向链接面板（「反向链接 · N 条笔记引用本文」）；后端 GET /notes/lookup + /notes/{nid}/backlinks（LIKE `%[[esc]]%` 转义 `\%_` + 越权隔离 + 同名取最新）；PlanetTree 列出自由笔记行（「自由」小标）——wiki「创建」产物树中可见
+- **T51 笔记编辑器换芯（2026-12-08，CM6 + @uiw/react-codemirror，Obsidian 同路线）**：NoteEditor 从 textarea+预览切换升级为 CM6 实时装饰渲染（markdown 原文权威零转换）——装饰模块 `planet/markdownEdit.ts`（纯函数区：标题/分割线/引用/列表/代码围栏/行内代码/wiki/图片/链接/粗体/删除线/斜体按优先级链 + CM6 ViewPlugin 可见区重建，样式类全 CSS 变量）；工具栏 10 内联 SVG（加粗/斜体/标题/列表/引用/代码块/链接/双链/图片 + 预览切换/取消/保存）；`[[wiki]]` 自动补全（wikiTitles 过滤 + 「创建笔记」项，closeBrackets 双尾吞并防 `]]]]`）；图片粘贴/拖入走 compressImage 单点；预览仍走 DiagramMdContent（mermaid/svg/html 图表直渲不变）；存储仍纯 markdown（换芯不动两端）。AI 辅助写作挂账另立项。
 
 ## Obsidian vault 双向同步（2026-09-25 落地）
 

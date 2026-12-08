@@ -12,7 +12,8 @@
 看浏览器执行：E2E_HEADLESS=0 pytest test/e2e -m e2e -v（弹出真实窗口）。
 覆盖：登录/顶栏入口/设置持久化/知识星球/后台验收与版本发布/空态推荐/
 重新生成按钮/工作台入口/手机视口基础布局/按住说话浮层生命周期与取消/
-直接命令回答不空白/拿全后重放（done 后内容才出现）。
+直接命令回答不空白/拿全后重放（done 后内容才出现）/
+账号切换/笔记编辑器 CM6（T51 装饰渲染·[[ 补全·预览·保存，无真实 LLM）。
 
 架构教训（2026-11-28 首跑 9 连败后实测定版）：
 ① 登录按钮文本带字距空格「登  录」，textContent 匹配 '登录' 必失败——按类名 .login-btn 点；
@@ -735,6 +736,92 @@ def test_account_switch(browser):
     豁免限流（模块注释⑧口径），四次登录不撞 429。无真实 LLM 调用。"""
     _account_switch_flow(browser, None)                             # 桌面 1280
     _account_switch_flow(browser, {"width": 390, "height": 844})    # 手机 390 触屏
+
+
+def test_t51_note_editor_codemirror(user_page):
+    """T19 笔记编辑器 CM6 换芯（T51 2026-12-08 用户拍板「写笔记的体验会很初级」）：
+    装饰渲染（标题/粗体/斜体/列表标记即时生效）→ [[ 自动弹补全 → 预览切换
+    （DiagramMdContent 管道保留）→ 保存。数据准备走 API（建星球+自由笔记），
+    UI 只断编辑器行为；收尾删星球（无真实 LLM 调用，不标 slow）。"""
+    import requests
+
+    page = user_page
+    token = page.evaluate(
+        "() => sessionStorage.getItem('token') || localStorage.getItem('token')")
+    assert token, "登录态 token 缺失"
+    api = "http://localhost:8000/api/v1"
+    h = {"Authorization": f"Bearer {token}"}
+
+    # 幂等准备：清同名残留（上次失败泄漏的星球会让 text= 定位命中两个）
+    for p in requests.get(f"{api}/planet/list", headers=h, timeout=10).json().get("planets", []):
+        if p.get("name") == "T51E2E编辑器":
+            requests.delete(f"{api}/planet/{p['id']}", headers=h, timeout=10)
+    r = requests.post(f"{api}/planet", json={"name": "T51E2E编辑器", "description": ""},
+                      headers=h, timeout=10)
+    assert r.status_code == 200, r.text
+    pid = r.json()["planet"]["id"]
+    try:
+        # 导入最小 OPML 建导图（星球零导图时无树、笔记不可达）→ 轮询 job。
+        # 导图标题取文件名——文件名即断言的唯一锚点。
+        opml = ('<?xml version="1.0" encoding="UTF-8"?>'
+                '<opml version="2.0"><head><title>T51E2E导图</title></head><body>'
+                '<outline text="根节点"><outline text="子节点1"/></outline></body></opml>').encode('utf-8')
+        r = requests.post(f"{api}/planet/{pid}/import",
+                          files=[("files", ("T51E2E导图.opml", opml, "text/x-opml"))],
+                          headers=h, timeout=10)
+        assert r.status_code == 200, r.text
+        job_id = r.json()["job_id"]
+        for _ in range(40):
+            j = requests.get(f"{api}/planet/jobs/{job_id}", headers=h, timeout=10).json()
+            if j.get("status") == "done":
+                break
+            time.sleep(0.5)
+        assert j.get("status") == "done", f"导入 job 未完成：{j}"
+        maps = requests.get(f"{api}/planet/{pid}/maps", headers=h, timeout=10).json()["maps"]
+        assert maps, "导入后应有导图"
+        mid = maps[0]["id"]
+        r = requests.post(f"{api}/planet/notes",
+                          json={"planet_id": pid, "map_id": mid, "title": "T51E2E笔记",
+                                "content": "# 一级标题\n\n**粗体字**和*斜体字*\n\n- 列表项"},
+                          headers=h, timeout=10)
+        assert r.status_code == 200, r.text
+
+        # 进入星球 → 点导图 → 树中点笔记 → 编辑
+        page.locator('a[href="/chat/planet"]').first.click()
+        page.wait_for_selector("text=T51E2E编辑器", timeout=10000)
+        page.locator("text=T51E2E编辑器").first.click()
+        page.wait_for_selector("text=T51E2E导图", timeout=10000)
+        page.locator("text=T51E2E导图").first.click()
+        page.wait_for_selector("text=T51E2E笔记", timeout=10000)
+        page.locator("text=T51E2E笔记").first.click()
+        page.wait_for_selector('button:has-text("编辑")', timeout=10000)
+        page.locator('button:has-text("编辑")').first.click()
+
+        # CM6 实例 + 装饰渲染（标题/粗体/斜体/列表标记）
+        page.wait_for_selector(".cm-editor", timeout=10000)
+        assert page.locator(".cm-md-heading").count() >= 1, "标题装饰未渲染"
+        assert page.locator(".cm-md-bold").count() >= 1, "粗体装饰未渲染"
+        assert page.locator(".cm-md-italic").count() >= 1, "斜体装饰未渲染"
+        assert page.locator(".cm-md-list-mark").count() >= 1, "列表标记装饰未渲染"
+
+        # [[ 自动弹补全（两字符照常输入，第二下 [ 弹列表）
+        cm = page.locator(".cm-content").first
+        cm.click()
+        page.keyboard.type("[[")
+        page.wait_for_selector(".cm-tooltip-autocomplete", timeout=5000)
+        page.keyboard.press("Escape")
+
+        # 预览切换：编辑实例卸载、渲染管道接管（DiagramMdContent 口径不变）
+        page.locator('button:has-text("预览")').first.click()
+        page.wait_for_selector(".cm-editor", state="detached", timeout=5000)
+        assert page.locator("text=一级标题").count() >= 1, "预览未渲染标题"
+        page.locator('button:has-text("编辑")').first.click()
+
+        # 保存走原链路（onSave → API PUT → 「已保存」）
+        page.locator('button:has-text("保存")').first.click()
+        page.wait_for_selector("text=已保存", timeout=5000)
+    finally:
+        requests.delete(f"{api}/planet/{pid}", headers=h, timeout=10)
 
 
 if __name__ == "__main__":

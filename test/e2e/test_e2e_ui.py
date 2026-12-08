@@ -57,10 +57,13 @@ def browser():
         b.close()
 
 
-def _login_page(browser, user, pwd):
+def _login_page(browser, user, pwd, viewport=None):
     """登录并落主对话（返回 context + page）。每个账号全程只登录一次——
-    见模块注释③限流坑；坑①②的规避写死在实现里。"""
-    ctx = browser.new_context(viewport={"width": 1280, "height": 900})
+    见模块注释③限流坑；坑①②的规避写死在实现里。
+    viewport 传 dict 时创建移动端 context（is_mobile + has_touch，390 触屏口径），
+    否则桌面 1280。"""
+    ctx = browser.new_context(viewport=viewport or {"width": 1280, "height": 900},
+                              is_mobile=bool(viewport), has_touch=bool(viewport))
     pg = ctx.new_page()
     pg.set_default_timeout(15000)
     pg.goto(f"{BASE}/login")
@@ -660,21 +663,25 @@ def test_user_bubble_align_setting(user_page):
     assert bubble_center() > 640, "切回「靠右」后用户气泡应回到视口右半侧"
 
 
-def test_account_switch(browser):
-    """T18 账号切换（T48 2026-12-08 用户立项「加个可切换账号的功能」）：
-    TEST_USER 登录 → 顶栏切换器「添加账号」→ ADMIN_USER 密码登录（激活新账号、
-    旧账号保留）→ 切回 TEST_USER（免密——首次登录后信任本机）→ 断言顶栏昵称
-    随切换变化、切换器列表两账号俱在、savedAccounts 落两行。
-    独立 context（不依赖 module 共享 fixture）——切换=整页刷新式状态替换，
-    会破坏共享 page 的登录态，必须自己登录；后端 RATE_LIMIT_DISABLED=1
-    豁免限流（模块注释⑧口径），两次登录不撞 429。无真实 LLM 调用。"""
-    ctx, pg = _login_page(browser, TEST_USER, TEST_PASS)
+def _account_switch_flow(browser, viewport):
+    """T18 核心流程（桌面/移动双视口共用）：添加账号 → 激活新账号 → 免密切回 →
+    两账号俱在 + savedAccounts 落两行。移动视口额外断言：顶栏触发按钮（只留
+    头像）在视口内、下拉菜单右锚定不超出视口右缘；昵称断言移动端不可用
+    （顶栏无昵称文本、头像首字可能相同），改用 currentUser 存储快照断言。"""
+    ctx, pg = _login_page(browser, TEST_USER, TEST_PASS, viewport=viewport)
     try:
         trigger = pg.locator('button[aria-label="账号"]')
         name_before = trigger.text_content().strip()
+        if viewport:
+            tbox = trigger.bounding_box()
+            assert tbox and tbox["x"] >= 0 and tbox["y"] >= 0, "移动端顶栏账号按钮不在视口内"
 
         # 顶栏切换器 → 添加账号（add 模式：已登录不重定向，留在登录页填新账号）
         trigger.click()
+        if viewport:
+            mbox = pg.locator('div[role="menu"]').bounding_box()
+            assert mbox and mbox["x"] >= 0 and mbox["x"] + mbox["width"] <= viewport["width"] + 5, \
+                f"移动端账号菜单超出视口右缘：{mbox}"
         pg.locator('button[aria-label="添加账号"]').click()
         pg.wait_for_selector('input[placeholder="用户名"]', state="visible", timeout=10000)
         # add 模式提示 + 已存账号选择器（登录页=切换第二入口）俱在
@@ -686,15 +693,22 @@ def test_account_switch(browser):
         pg.fill('input[placeholder="密码"]', TEST_PASS)
         pg.locator(".login-btn").click()
         pg.wait_for_selector("textarea", state="visible", timeout=20000)
-        name_admin = pg.locator('button[aria-label="账号"]').text_content().strip()
-        assert name_admin and name_admin != name_before, "登录新账号后顶栏昵称应变化"
+        if viewport:
+            cur = pg.evaluate("JSON.parse(localStorage.getItem('currentUser') || 'null')")
+            assert cur and cur.get("username") == ADMIN_USER, "登录后 currentUser 快照应为 ADMIN_USER"
+        else:
+            name_admin = pg.locator('button[aria-label="账号"]').text_content().strip()
+            assert name_admin and name_admin != name_before, "登录新账号后顶栏昵称应变化"
 
         # 切回 TEST_USER：免密切换（整页刷新，token/currentUser 快照替换）
         pg.locator('button[aria-label="账号"]').click()
         pg.locator(f'button[aria-label="切换账号 {TEST_USER}"]').click()
         pg.wait_for_selector("textarea", state="visible", timeout=20000)
-        name_back = pg.locator('button[aria-label="账号"]').text_content().strip()
-        assert name_back == name_before, "免密切换回原账号后顶栏昵称应复原"
+        cur = pg.evaluate("JSON.parse(localStorage.getItem('currentUser') || 'null')")
+        assert cur and cur.get("username") == TEST_USER, "免密切回后 currentUser 快照应为 TEST_USER"
+        if not viewport:
+            name_back = pg.locator('button[aria-label="账号"]').text_content().strip()
+            assert name_back == name_before, "免密切换回原账号后顶栏昵称应复原"
 
         # 切换器列表两账号俱在（TEST_USER=当前账号行，ADMIN=可切换行）+ 本机存储落两行
         pg.locator('button[aria-label="账号"]').click()
@@ -705,6 +719,22 @@ def test_account_switch(browser):
         assert sorted(names) == sorted([TEST_USER, ADMIN_USER]), f"savedAccounts 应含两账号，实际 {names}"
     finally:
         ctx.close()
+
+
+def test_account_switch(browser):
+    """T18 账号切换（T48 2026-12-08 用户立项「加个可切换账号的功能」）：
+    桌面 1280 + 手机 390 触屏双视口各跑一遍核心流程（T40 双端功能一致——
+    同一套切换器组件按端形态适配）。核心流程：TEST_USER 登录 → 顶栏切换器
+    「添加账号」→ ADMIN_USER 密码登录（激活新账号、旧账号保留）→ 切回
+    TEST_USER（免密——首次登录后信任本机）→ 断言顶栏昵称随切换变化（桌面；
+    移动端顶栏只留头像无昵称文本，改断 currentUser 存储快照）、切换器列表
+    两账号俱在、savedAccounts 落两行；移动端额外断言触发按钮在视口内 +
+    菜单右锚定不出屏。
+    独立 context（不依赖 module 共享 fixture）——切换=整页刷新式状态替换，
+    会破坏共享 page 的登录态，必须自己登录；后端 RATE_LIMIT_DISABLED=1
+    豁免限流（模块注释⑧口径），四次登录不撞 429。无真实 LLM 调用。"""
+    _account_switch_flow(browser, None)                             # 桌面 1280
+    _account_switch_flow(browser, {"width": 390, "height": 844})    # 手机 390 触屏
 
 
 if __name__ == "__main__":

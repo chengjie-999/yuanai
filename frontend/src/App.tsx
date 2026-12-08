@@ -6,7 +6,7 @@ import { ThemeProvider } from './contexts/ThemeContext'
 import AgentStatus from './components/AgentStatus'
 import AnnouncementBar from './components/AnnouncementBar'
 import ContextUsageBadge from './components/chat/ContextUsageBadge'
-import { UserAvatar } from './components/chat/Avatars'
+import AccountSwitcher from './components/AccountSwitcher'  // T48 账号切换器（2026-12-08）
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { useAutoRead, toggleAutoRead } from './hooks/useAutoRead'
 import { useIsMobile } from './hooks/useIsMobile'
@@ -167,17 +167,10 @@ function AppLayout() {
               <AgentStatus userId={user?.id} />
             </Link>
           )}
-          <Link to="/chat/user" style={{
-            fontSize: 13, color: 'var(--accent)', cursor: 'pointer', textDecoration: 'none',
-            whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 6,
-            borderBottom: location.pathname === '/chat/user' ? '1px solid var(--accent)' : '1px solid transparent',
-          }}>
-            {/* T33-C1：复用 UserAvatar（img onError 回退首字圆；R2 无头像账号
-                默认首字圆口径收敛到 Avatars.tsx 单一实现点） */}
-            <UserAvatar avatar={user?.avatar} name={user?.display_name || user?.username} size={22} />
-            {/* 移动端只留头像（2026-11-08 顶栏压缩） */}
-            {!isMobile && (user?.display_name || user?.username)}
-          </Link>
+          {/* T48（2026-12-08）：顶栏头像改为账号切换器下拉（Google/淘宝式
+              双入口之一）——头像+昵称点开：当前账号进用户页、已存账号免密切换、
+              添加账号、退出登录（原「头像=用户页入口」语义保留在菜单首行） */}
+          <AccountSwitcher />
           <Link to="/chat/settings" style={{
             fontSize: 13, color: location.pathname === '/chat/settings' ? 'var(--text-primary)' : 'var(--text-secondary)',
             cursor: 'pointer', textDecoration: 'none', whiteSpace: 'nowrap',

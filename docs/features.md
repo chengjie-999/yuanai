@@ -375,3 +375,13 @@ skills/
   - `run_ecosim` 工具（TOOL_CATEGORY=general，gate L0）——对话预览强制 ≤200 步 / 时序降采样 ≤60 点 / 不回帧 / 超时 8s（工具无 uid 不走计费，靠上限兜底）；返回 JSON 结论卡（ToolCallCard EcoSummary 专用渲染：终值/峰值/灭绝 + 模拟页引导，替代原始 JSON）；统筹气泡挂「打开面板」直达模拟页
   - 模拟页 `/chat/agent/eco`（AppLayout 路由 + resolvePanel 浮窗双形态，首页入口卡）：参数面板（模型 Select + 白名单参数镜像 + seed，深链 `?model=/?seed=/?参数` 预填）→ 结果区（SVG 字符网格动画回放播放/暂停/进度条 + 种群时序折线图草右轴 + LV 相图散点 + 结论卡 chips 含灭绝红标/守恒量误差）+ **存为数据集**（series→CSV→前端上传单点 uploadDataset 落 datasets 表，接 script_timeseries 分析闭环）+ 「问一问小元」带结果摘要深链 `/chat?ask=`
 - 测试：test_ecosim 20 项（引擎行为/相移滞后/帧采样/护栏/端点计费 402）；前端 Playwright 24 项 DOM 断言（双模型跑通/动画切换/落库/深链预填/人话报错）
+
+## 账号切换（2026-12-08，T48 用户立项「加个可切换账号的功能」，方案 plans/account-switching-2026-12.md）
+
+本机多账号免密切换，业界基准=Google/淘宝式双入口，后端零改动（纯客户端会话快照）：
+
+- **顶栏切换器**（AccountSwitcher，顶栏头像/昵称点开下拉）：当前账号行（点击进用户页，原「头像=用户页入口」语义保留）→ 其他已存账号行（点击即切，**免密**——首次密码登录后信任本机，与本机 token 存储同信任级，密码门不增安全只增摩擦）→「添加账号」→「退出登录」（退出=**从本机移除该账号**，Google/Discord 同款，再登录需密码）
+- **登录页账号选择器**（Google 登录页式）：已存账号列表置顶点选即切 +「使用其他账号」分割线 → 原登录表单；`/login?add=1` 添加账号模式（已登录不重定向，登录成功后激活新账号、旧账号留在列表仍可切回）
+- **存储**（api/index.ts）：localStorage `savedAccounts`（`{username, user, token, lastUsed}`，**上限 5** 超出按最后使用淘汰，只存账号标识+会话令牌**绝不存密码**）；登录勾「记住我」写入、不勾=仅本会话不进列表
+- **切换语义**：token/currentUser 快照替换 + 整页刷新（SSE/会话/上下文全重置，状态零残留）；401 自动登出同样从列表移除（token 已失效）
+- 测试：E2E T18（添加账号→登录激活新账号→免密切回原账号→顶栏昵称随切换变化 + 切换器两账号俱在 + savedAccounts 落两行）

@@ -62,6 +62,7 @@ python -m agent.main        # 或 --tray 托盘模式；exe 双击自动引导�
 10. **余额/欠费口径单点**：`db.get_user_balance`（事务内 `_money_in_session`）；Agent→云端 HTTP 统一 `yuanai_core/pure/agent_remote.py` 单点
 11. **提交前**：本地全量测试过 + 前端 tsc/build 过（部署前另跑 scripts/predeploy_check.py）；每次 commit 同步更新 `plans/current-session.md` 交接单（SessionStart 钩子自动注入）
 12. **push/部署由用户执行**——AI 不提醒不代做；交付按普通用户路径写（点哪里/出现什么），命令行形态标「开发者」
+13. **做功能先调研成熟方案**（2026-12-08 用户立规「以后做功能不要让我再说了」）：动手前先查业界基准产品怎么做的（入口/交互/边界/安全共识），结论+拍板点写进方案文件对照表，按业界推荐直接执行，不等用户提醒
 
 ## 细节文档指针（T24 拆分，改功能同步改对应文档）
 

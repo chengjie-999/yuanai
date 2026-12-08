@@ -660,5 +660,52 @@ def test_user_bubble_align_setting(user_page):
     assert bubble_center() > 640, "切回「靠右」后用户气泡应回到视口右半侧"
 
 
+def test_account_switch(browser):
+    """T18 账号切换（T48 2026-12-08 用户立项「加个可切换账号的功能」）：
+    TEST_USER 登录 → 顶栏切换器「添加账号」→ ADMIN_USER 密码登录（激活新账号、
+    旧账号保留）→ 切回 TEST_USER（免密——首次登录后信任本机）→ 断言顶栏昵称
+    随切换变化、切换器列表两账号俱在、savedAccounts 落两行。
+    独立 context（不依赖 module 共享 fixture）——切换=整页刷新式状态替换，
+    会破坏共享 page 的登录态，必须自己登录；后端 RATE_LIMIT_DISABLED=1
+    豁免限流（模块注释⑧口径），两次登录不撞 429。无真实 LLM 调用。"""
+    ctx, pg = _login_page(browser, TEST_USER, TEST_PASS)
+    try:
+        trigger = pg.locator('button[aria-label="账号"]')
+        name_before = trigger.text_content().strip()
+
+        # 顶栏切换器 → 添加账号（add 模式：已登录不重定向，留在登录页填新账号）
+        trigger.click()
+        pg.locator('button[aria-label="添加账号"]').click()
+        pg.wait_for_selector('input[placeholder="用户名"]', state="visible", timeout=10000)
+        # add 模式提示 + 已存账号选择器（登录页=切换第二入口）俱在
+        assert pg.locator('text=登录后将切换为新账号').count() >= 1, "add 模式提示缺失"
+        assert pg.locator(f'button[aria-label="切换账号 {TEST_USER}"]').count() >= 1, "登录页已存账号选择器缺失"
+
+        # 登录 ADMIN_USER：激活新账号，原账号保留在本机列表
+        pg.fill('input[placeholder="用户名"]', ADMIN_USER)
+        pg.fill('input[placeholder="密码"]', TEST_PASS)
+        pg.locator(".login-btn").click()
+        pg.wait_for_selector("textarea", state="visible", timeout=20000)
+        name_admin = pg.locator('button[aria-label="账号"]').text_content().strip()
+        assert name_admin and name_admin != name_before, "登录新账号后顶栏昵称应变化"
+
+        # 切回 TEST_USER：免密切换（整页刷新，token/currentUser 快照替换）
+        pg.locator('button[aria-label="账号"]').click()
+        pg.locator(f'button[aria-label="切换账号 {TEST_USER}"]').click()
+        pg.wait_for_selector("textarea", state="visible", timeout=20000)
+        name_back = pg.locator('button[aria-label="账号"]').text_content().strip()
+        assert name_back == name_before, "免密切换回原账号后顶栏昵称应复原"
+
+        # 切换器列表两账号俱在（TEST_USER=当前账号行，ADMIN=可切换行）+ 本机存储落两行
+        pg.locator('button[aria-label="账号"]').click()
+        assert pg.locator('button[aria-label="账号信息"]').count() >= 1, "当前账号行缺失"
+        assert pg.locator(f'button[aria-label="切换账号 {ADMIN_USER}"]').count() >= 1, "另一账号行缺失"
+        accs = pg.evaluate("JSON.parse(localStorage.getItem('savedAccounts') || '[]')")
+        names = [a["username"] for a in accs]
+        assert sorted(names) == sorted([TEST_USER, ADMIN_USER]), f"savedAccounts 应含两账号，实际 {names}"
+    finally:
+        ctx.close()
+
+
 if __name__ == "__main__":
     print("跑法：pytest test/e2e -m e2e -v（前置：本地三服务运行中）")

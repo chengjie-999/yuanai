@@ -194,6 +194,15 @@ input, textarea, select {
   to { transform: translateX(0); }
 }
 
+/* ---- 账号切换器菜单项（T48 2026-12-08）---- */
+/* hover 态用 CSS 类（菜单项动态渲染，inline onMouseEnter 不便逐行维护） */
+.account-menu-item:hover {
+  background: var(--bg-tertiary);
+}
+.account-menu-item:active {
+  background: var(--hover-bg);
+}
+
 /* ---- Tooltip 悬浮提示 ---- */
 /* 统一风格替代原生 title：主题色反相气泡 + 阴影，随明暗主题自适应。
    用法：className="yuan-tip" data-tip="提示文字"（配 aria-label）。

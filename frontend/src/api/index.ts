@@ -149,6 +149,65 @@ export function setStoredBubbleAlign(align: 'right' | 'left') {
   localStorage.setItem(BUBBLE_ALIGN_KEY, align)
 }
 
+// ---- 本机账号列表（T48 账号切换 2026-12-08，Google/淘宝式：免密切换=首次登录后信任本机） ----
+// 业界共识：本地只存账号标识+会话令牌，绝不存密码；退出登录=从本机移除该账号。
+// 与现有 token 存储同信任级（有设备访问权者本就能用当前 token），免密门不增安全只增摩擦。
+const ACCOUNTS_KEY = 'savedAccounts'
+const ACCOUNTS_MAX = 5
+
+export interface SavedAccount { username: string; user: any; token: string; lastUsed: number }
+
+export function getSavedAccounts(): SavedAccount[] {
+  try {
+    const raw = localStorage.getItem(ACCOUNTS_KEY)
+    if (!raw) return []
+    const arr = JSON.parse(raw)
+    return Array.isArray(arr) ? arr : []
+  } catch { return [] }
+}
+
+// 登录成功（记住我）时写入/上浮到首位；上限 5，超出按 lastUsed 淘汰最久未用
+export function upsertSavedAccount(user: any, token: string) {
+  try {
+    if (!user?.username || !token) return
+    const list = getSavedAccounts().filter((a) => a.username !== user.username)
+    list.unshift({ username: user.username, user, token, lastUsed: Date.now() })
+    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(list.slice(0, ACCOUNTS_MAX)))
+  } catch { /* 存储受限 */ }
+}
+
+export function removeSavedAccount(username?: string) {
+  try {
+    if (!username) return
+    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(getSavedAccounts().filter((a) => a.username !== username)))
+  } catch { /* 存储受限 */ }
+}
+
+// 服务端用户信息刷新（改昵称/头像）后同步切换列表里的展示字段（不动 token/排序）
+export function refreshSavedAccountUser(user: any) {
+  try {
+    if (!user?.username) return
+    const list = getSavedAccounts()
+    const i = list.findIndex((a) => a.username === user.username)
+    if (i >= 0) {
+      list[i].user = user
+      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(list))
+    }
+  } catch { /* 存储受限 */ }
+}
+
+// 切换账号=登录状态整体快照替换（token+currentUser 落 localStorage）；调用方随后整页刷新
+export function switchAccount(username: string): boolean {
+  try {
+    const acc = getSavedAccounts().find((a) => a.username === username)
+    if (!acc) return false
+    localStorage.setItem('token', acc.token)
+    sessionStorage.removeItem('token')
+    setStoredUser(acc.user)
+    return true
+  } catch { return false }
+}
+
 const USER_KEY = 'currentUser'
 
 export function setStoredUser(user: any) {

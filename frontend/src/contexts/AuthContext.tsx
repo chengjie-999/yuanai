@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react'
-import { checkToken, getToken, getStoredUser, setStoredUser, setAuthFailedHandler } from '../api'
+import { checkToken, getToken, getStoredUser, setStoredUser, setAuthFailedHandler, upsertSavedAccount, removeSavedAccount, refreshSavedAccountUser } from '../api'
 
 interface AuthState {
   token: string | null
@@ -36,6 +36,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (data.valid && data.user) {
           setUser(data.user)
           setStoredUser(data.user)  // 服务端用户信息更新本地缓存
+          refreshSavedAccountUser(data.user)  // T48：切换列表里的展示字段同步刷新
         } else if (!data.transient) {
           // 明确鉴权拒绝（401/403）：清 token 提示重新登录
           if (data.detail) {
@@ -60,9 +61,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (rememberMe) {
       try { localStorage.setItem('token', newToken) } catch { /* 存储受限 */ }
       try { sessionStorage.removeItem('token') } catch { /* 存储受限 */ }
+      upsertSavedAccount(newUser, newToken)  // T48：进本机切换列表（免密切换=信任本机）
     } else {
       try { sessionStorage.setItem('token', newToken) } catch { /* 存储受限 */ }
       try { localStorage.removeItem('token') } catch { /* 存储受限 */ }
+      removeSavedAccount(newUser?.username)  // 不记住=不留本机（旧残留一并清）
     }
     setStoredUser(newUser)
     setToken(newToken)
@@ -70,6 +73,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const logout = useCallback(() => {
+    // T48：退出=从本机移除该账号（Google/Discord 同款——清除会话令牌，再登录需密码）
+    removeSavedAccount(getStoredUser()?.username)
     try { localStorage.removeItem('token') } catch { /* 存储受限 */ }
     try { sessionStorage.removeItem('token') } catch { /* 存储受限 */ }
     setStoredUser(null)
@@ -82,6 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (data.valid && data.user) {
         setUser(data.user)
         setStoredUser(data.user)
+        refreshSavedAccountUser(data.user)
       }
     })
   }, [])

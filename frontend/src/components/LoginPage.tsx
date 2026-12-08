@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate, Navigate, Link } from 'react-router-dom'
-import { login, submitAppeal, agreeTerms, register, sendEmailCode, emailLogin } from '../api'
+import { login, submitAppeal, agreeTerms, register, sendEmailCode, emailLogin, getSavedAccounts, switchAccount, type SavedAccount } from '../api'
 import { useAuth } from '../contexts/AuthContext'
 import { useTheme } from '../contexts/ThemeContext'
 import Mascot from './Mascot'
+import { UserAvatar } from './chat/Avatars'  // T48 已存账号选择器头像（复用 T33-C1 单点实现）
 import { ArrowLeftIcon, XIcon } from './icons'
 
 /* ============================================================
@@ -14,6 +15,15 @@ export default function LoginPage() {
   const { login: handleLogin, token } = useAuth()
   const { theme, setTheme } = useTheme()
   const navigate = useNavigate()
+
+  // T48（2026-12-08）账号切换：add 模式（/login?add=1）——已登录不重定向，
+  // 登录新账号后激活新账号，原账号留在本机列表仍可切回（Google「添加其他账号」同款）
+  const addMode = new URLSearchParams(window.location.search).get('add') === '1'
+  // 已存账号选择器：登录页=切换第二入口（挂载时读一次，整页刷新式切换无需响应式）
+  const [savedAccounts] = useState<SavedAccount[]>(() => getSavedAccounts())
+  const handleAccountSwitch = (u: string) => {
+    if (switchAccount(u)) window.location.href = '/chat'
+  }
 
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -182,7 +192,8 @@ export default function LoginPage() {
     setAppealLoading(false)
   }
 
-  if (token) return <Navigate to="/chat" replace />
+  // T48：add 模式下跳过重定向（已登录也留在登录页填新账号）；常规访问已登录直接进主界面
+  if (token && !addMode) return <Navigate to="/chat" replace />
 
   const BrandPanel = (
     <div className="login-brand">
@@ -232,6 +243,39 @@ export default function LoginPage() {
           <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-primary)', margin: '0 0 4px' }}>{mode === 'register' ? '创建账号' : '欢迎回来'}</h1>
           <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: 0 }}>{mode === 'register' ? '注册后即可使用全部功能' : '登录小元AI账号以继续'}</p>
         </div>
+
+        {/* T48（2026-12-08）已存账号选择器（Google 登录页式：点选即切、免密）——
+            切换第二入口；注册模式下不显示 */}
+        {mode !== 'register' && savedAccounts.length > 0 && (
+          <>
+            <div className="login-accounts">
+              <p className="login-accounts-title">选择账号</p>
+              {savedAccounts.map((a) => (
+                <button key={a.username} className="login-account-row"
+                  aria-label={`切换账号 ${a.username}`}
+                  onClick={() => handleAccountSwitch(a.username)}>
+                  {/* T33-C1：复用 UserAvatar（img onError 回退首字圆） */}
+                  <UserAvatar avatar={a.user?.avatar} name={a.user?.display_name || a.user?.username} size={30} />
+                  <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
+                    <span className="login-account-name" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
+                      {a.user?.display_name || a.user?.username}
+                    </span>
+                    <span className="login-account-user">{a.user?.username}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+            {/* Google 同款「使用其他账号」分割线：下面才是登录表单 */}
+            <div className="login-accounts-divider"><span>使用其他账号</span></div>
+          </>
+        )}
+
+        {/* T48 添加账号模式提示（/login?add=1） */}
+        {addMode && mode !== 'register' && (
+          <p className="login-field-hint" style={{ marginTop: -6 }}>
+            登录后将切换为新账号，原账号保留在账号列表，可随时切回
+          </p>
+        )}
 
         {/* 登录方式双 tab（R1' 2026-11-05）：密码登录 / 验证码登录 */}
         {mode !== 'register' && (
@@ -691,6 +735,60 @@ export default function LoginPage() {
           color: var(--text-primary);
           font-weight: 600;
           box-shadow: 0 1px 4px var(--shadow-sm);
+        }
+
+        /* T48（2026-12-08）已存账号选择器（Google 登录页式） */
+        .login-accounts {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          margin-bottom: 16px;
+        }
+        .login-accounts-title {
+          margin: 0 2px 2px;
+          font-size: 12px;
+          color: var(--text-muted);
+        }
+        .login-account-row {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          width: 100%;
+          padding: 10px 12px;
+          border-radius: 10px;
+          border: 1.5px solid var(--border);
+          background: var(--bg-input, var(--bg-primary));
+          cursor: pointer;
+          text-align: left;
+          transition: border-color 0.15s, background 0.15s;
+        }
+        .login-account-row:hover {
+          border-color: var(--accent);
+          background: var(--bg-tertiary);
+        }
+        .login-account-name {
+          font-size: 14px;
+          font-weight: 600;
+          color: var(--text-primary);
+        }
+        .login-account-user {
+          font-size: 12px;
+          color: var(--text-muted);
+        }
+        .login-accounts-divider {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          margin: 18px 0 16px;
+          color: var(--text-muted);
+          font-size: 12px;
+        }
+        .login-accounts-divider::before,
+        .login-accounts-divider::after {
+          content: '';
+          flex: 1;
+          height: 1px;
+          background: var(--border);
         }
 
         /* 验证码发送按钮 */

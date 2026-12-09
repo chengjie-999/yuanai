@@ -84,7 +84,22 @@ python -m agent.claude_bridge --server-url wss://cjyuanai.cn --agent-id <用户i
 - **托盘单实例保护 + 启动反馈（2026-11-09 用户实测多开后修复，8846bdb）**：双击 exe 启动无动静（解压加载数秒）→ 误判未启动连点 → 多实例。① Windows 命名互斥体单实例（内核对象退出自动释放；第二实例 MessageBox「已在运行，看托盘图标」即退；位置在 --run-script 与安装引导之后防误拦脚本子进程；0.5s 交接窗口重试；非 Windows 放行）② 托盘就绪 1.5s 后启动气泡确认。注意：任务管理器看到 2 条「小元AI Agent」进程 = PyInstaller 单文件模式一次正常启动（引导器+主进程），不是多开
 - **T3 注销/停用兜底引导（2026-11-09，249aa80）**：ws_client 握手 401/403（账号注销/设备解绑/冻结）不再盲重连——`on_auth_rejected` 回调托盘：气泡通知「已与账号解除关联」+ 自动弹重新注册（每进程一次，注册成功复位）；注册成功后整循环重建（plan/vault 线程持旧 secret 同换）。5xx/网络问题仍通用重连。**重新注册弹窗线程 bug 修复**：菜单「重新注册」原在 pystray 回调线程跑 tkinter 无焦点不可用（vault 教训同款）——改 `_inputbox_ps` 独立进程输入框（PowerShell VB InputBox + UTF-8 临时文件传回），与注销兜底共用 `_reinstall_flow`。首启安装码弹窗（主线程 tkinter）不变
 - **发布版 exe 内置终端（2026-11-11，11c2050）**：此前发布版无控制台、托盘「终端对话」只能提示无源码环境——现 spec 打包 agent.terminal + rich/prompt_toolkit；exe 加 `--run-terminal` 入口（窗口化程序 AllocConsole 自建控制台 + stdio 重指 CONIN$/CONOUT$，位置在单实例保护之前）；托盘菜单冻结模式 spawn 自身 `--run-terminal --no-agent`（--no-agent 跳过内嵌 Agent，托盘进程已持云端连接防双连互踢）；源码模式沿用解释器探测
-- **本地设置面板网页化（2026-11-11 用户拍板，b3d8ab7）**：托盘原生弹窗老旧——`agent/panel.py` 内置本地 HTTP 服务（127.0.0.1 随机端口，stdlib 零新依赖），网页面板复用网站配色变量/圆角/吉祥物呼吸球（明暗自适应）：状态卡/能力开关（网页 toggle）/选择 CC 工作目录（网页按钮→托盘跑原生目录选择器的唯一例外）/重新注册（网页输码替代 InputBox）/检查更新+立即更新/退出。菜单「设置 Claude 工作目录…」→「打开设置面板…」；重新注册与注销兜底改开面板 `?reinstall`。右键菜单本身保持原生（Windows 系统渲染无法换肤）
+- **本地设置面板网页化（2026-11-11 用户拍板，b3d8ab7）**：托盘原生弹窗老旧——`agent/panel.py` 内置本地 HTTP 服务（127.0.0.1 随机端口，stdlib 零新依赖），网页面板复用网站配色变量/圆角/吉祥物呼吸球（明暗自适应）：状态卡/能力开关（网页 toggle）/选择 CC 工作目录（网页按钮→托盘跑原生目录选择器的唯一例外）/重新注册（网页输码替代 InputBox）/检查更新+立即更新/退出。菜单「设置 Claude 工作目录…」→「打开设置面板…」；重新注册与注销兜底改开面板 `?reinstall`。右键菜单本身保持原生（Windows 系统渲染无法换膝）
+
+### 项目工作台 + 一步安装（2026-12-09 T56，方案 plans/cc-workflow-workspace-2026-12.md）
+
+项目=文件夹路径（业界口径）；云端 DB 项目注册表权威（迁移 0044），本机只存 projects_root 组合绝对路径：
+
+- **端点** `/api/v1/agent/projects`（T55 起普通用户可用；守卫口径：列表/创建/更新=登录，切换=登录+设备绑定同 /agent/cwd）：
+  - GET 列表（默认只出 active，按创建倒序）
+  - POST 创建：`validate_project_name` 400 → `db.create_project`（同用户同名=幂等 duplicate）→ 本机在线则 WS `create_project` best-effort（`_ws_project_call` rid=`proj-{uuid}`、超时 20s、finally cleanup_pending），离线/失败也成功——`machine.ready=false` + 人话「本机 Agent 离线，首次使用项目时自动创建文件夹」
+  - POST /{pid}/switch：`_require_bound_agent` → `db.get_project(pid, uid)`（404 / 归档 400）→ `get_agent` 离线 503 → WS `switch_project` 失败 502（detail 人话）
+  - PATCH /{pid}：简介 / status=archived（软归档，列表默认隐藏；名称不可改——机器文件夹名=项目名，改名需迁移文件夹，挂账）
+- **WS 消息约定**：机器回 `{"type": "create_project_response"/"switch_project_response", "request_id": rid, "data": {ok,path,created,detail}}`——云端 pending 队列按 request_id 匹配（同 workspace/cwd 机制）；机器侧 `handle_project_request`：create=仅 ensure_project；switch=ensure + set_project_dir（全局 cwd 跟随）
+- **本机幂等**（agent/cc_workspace.py `ensure_project`）：mkdir + guard 三件套 + 项目 CLAUDE.md 模板 + git init；重复调用 created=False 绝不覆盖用户已写内容；项目名云边双守（yuanai_core/pure/project_name.py，与 agent_remote 同源随包分发）
+- **CC 桥接按项目 cwd**：`POST /chat/claude-stream` 收 project_id → `db.get_project(project_id, user_id)` 解析 name（active 校验）→ WS 下发 project_id+project_name → 机器 `_cwd_for(req)`=ensure_project 失败/无项目回落全局目录；`/session/new` 收 project_id（404/归档 400 守卫）→ chat_session.project_id 落库；SessionStore 本机镜像 project_id/project_name（云端权威）
+- **安装说明书注入**（C6，chat/router.py）：`_install_guide_snippet` 锚点截段（`## 1. 一步安装`→`## 2. 项目工作台`）+ 文件 mtime 缓存；/stream 离线分支与 /claude-stream 回退分支在「安装/环境/配置类提问」命中时把说明书段拼到首条消息，前缀声明「以官方说明书为准」——改 docs/terminal-guide.md 即改注入，零漂移
+- **测试打桩**（test_projects_api.py）：端点测试 monkeypatch `get_agent`/`_require_bound_agent`/`_ws_project_call`（记录 msg 断言转发字段），零 WS 网络；DB 走本地真实库，项目名带前缀 teardown 统一清
 
 ## 权限
 

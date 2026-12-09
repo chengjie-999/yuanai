@@ -618,14 +618,54 @@ export async function shareCodeBlock(session_id: string, msg_id: string, index: 
 // ---- Sessions ----
 // 多窗口 P1（2026-11-13）：agentKind 打标（chat/claude/automation）——
 // 执行窗口会话由后端按 kind 隔离（过滤/记忆折叠/分享收口）
-export async function createSession(title?: string, agentKind?: string): Promise<string> {
+export async function createSession(title?: string, agentKind?: string, projectId?: number): Promise<string> {
   const res = await fetch(`${API_BASE}/chat/session/new`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify({ title: title || '新对话', agent_kind: agentKind || 'chat' }),
+    // T56（2026-12-09）：CC 会话归属项目（后端校验归属/归档，防脏值）
+    body: JSON.stringify({ title: title || '新对话', agent_kind: agentKind || 'chat',
+      ...(projectId ? { project_id: projectId } : {}) }),
   })
   const data = await res.json()
   return data.session_id
+}
+
+// ---- 项目工作台（T56，2026-12-09）----
+export interface ProjectItem {
+  id: number
+  name: string
+  description: string
+  status: string
+  create_time?: string
+  update_time?: string
+}
+
+export async function listProjects(): Promise<ProjectItem[]> {
+  try {
+    const res = await fetch(`${API_BASE}/agent/projects`, { headers: authHeaders() })
+    if (!res.ok) return []
+    const data = await res.json()
+    return Array.isArray(data?.projects) ? data.projects : []
+  } catch { return [] }
+}
+
+export async function createProject(name: string, description?: string):
+  Promise<{ project: ProjectItem; duplicate: boolean; machine: { ready: boolean; path: string; detail: string } }> {
+  const res = await fetch(`${API_BASE}/agent/projects`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ name, description: description || '' }),
+  })
+  if (!res.ok) throw new Error(await _errorDetail(res))
+  return res.json()
+}
+
+export async function switchProject(id: number): Promise<{ ok: boolean; path: string; detail: string }> {
+  const res = await fetch(`${API_BASE}/agent/projects/${id}/switch`, {
+    method: 'POST', headers: authHeaders(),
+  })
+  if (!res.ok) throw new Error(await _errorDetail(res))
+  return res.json()
 }
 
 export async function listSessions(agentKind?: string): Promise<any[]> {
@@ -936,6 +976,7 @@ export function streamChat(
     target_agent?: string
     chat_mode?: 'work' | 'entertainment'
     chat_backend?: 'auto' | 'cloud' | 'local'  // N3 执行后端三态
+    project_id?: number  // T56（2026-12-09）：CC 请求所属项目（云端解析目录下发本机）
   },
   onEvent: (event: any) => void,
   onError: (error: string, controller: AbortController) => void,

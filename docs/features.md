@@ -407,3 +407,16 @@ skills/
 - **存储**（api/index.ts）：localStorage `savedAccounts`（`{username, user, token, lastUsed}`，**上限 5** 超出按最后使用淘汰，只存账号标识+会话令牌**绝不存密码**）；登录勾「记住我」写入、不勾=仅本会话不进列表
 - **切换语义**：token/currentUser 快照替换 + 整页刷新（SSE/会话/上下文全重置，状态零残留）；401 自动登出同样从列表移除（token 已失效）
 - 测试：E2E T18（添加账号→登录激活新账号→免密切回原账号→顶栏昵称随切换变化 + 切换器两账号俱在 + savedAccounts 落两行）
+
+## 项目工作台 + CC 一步安装（2026-12-09，T56 用户立项，方案 plans/cc-workflow-workspace-2026-12.md）
+
+业界口径定版：**项目 = 文件夹路径**（VS Code/Cursor/CC 共识），新建项目 = 统一工作台根目录下建一个文件夹并进入它，会话按项目归属，项目级 CLAUDE.md 自动加载（CC 原生能力）。云端 DB 项目注册表权威、本机幂等惰性补齐。
+
+- **数据模型**（迁移 0044，inspect 幂等）：`projects` 表（name/user_id/description/status active|archived/creat_time + 同用户同名唯一索引）；`chat_session.project_id` 可空列。名称创建后不可改（机器文件夹名=项目名，改名需迁移文件夹——挂账）
+- **云端端点** `/api/v1/agent/projects`（T55 起普通用户可用）：GET 列表（默认只出 active，最近项目在前）；POST 创建（名校验 400 → 云端建行 → 本机在线则 WS best-effort 建文件夹、离线/失败也成功，machine.ready=false + 人话「首次使用项目时自动创建文件夹」；同名=幂等返回已有 duplicate=true）；POST /{pid}/switch（登录+设备绑定守卫 → 404/归档 400/离线 503/失败 502）；PATCH /{pid}（简介/归档）
+- **本机**（agent/cc_workspace.py）：`ensure_project(name)` 幂等就绪——mkdir + guard 三件套（钩子脚本+.claude/settings.json）+ 项目 CLAUDE.md 模板 + git init；项目名云边双守（yuanai_core/pure/project_name.py 共用口径：非法字符/保留设备名/≤64/不能以空格点结尾）；switch=set_project_dir 落盘（全局 cwd 跟随）
+- **桥接按项目 cwd**（C4）：claude-stream 带 project_id → 云端按注册表解析 project_name → WS 下发 → 机器 `_cwd_for(req)`=ensure_project(name) 失败/无项目一律回落全局目录，绝不阻断对话；`_cwd_snapshot(req)` 每请求解析（CC 窗口切换项目后下一条消息即生效）；SessionStore 镜像 project_id/project_name；claude_loop 的 `_work_root()` 每调用解析（修 POLICY_ROOT 导入时快照不一致）
+- **前端项目选择器**（ChatPage CC 窗口）：身份卡行「项目」chip（FolderIcon+当前项目名/全部项目）→ 下拉（切换/新建项目）；会话按项目过滤（无归属会话兼容显示）；新建项目弹窗 → 创建后自动切换 + cwd 条刷新
+- **安装一步化**（C6）：一步安装口诀「点一下，装全部；只缺一个 DeepSeek key」——托盘「打开终端」智能路由（CC 就绪直开 / 环境不完整自动跳「Claude Code 环境」一键补全）；唯一不可省略=DeepSeek key 用户自持（官方集成指南链接）；无 key 自动落 yuan 终端。`docs/terminal-guide.md` 按普通用户路径重写；**云端检索式说明书**——claude-stream/stream 离线分支检测「安装/环境/配置类提问」自动注入说明书「一步安装」段（锚点截段 + mtime 缓存，改文档即生效）
+- 测试：test_projects_api 18 项（端点守卫/CRUD/幂等/降级人话）+ test_cc_workspace 17 项 + test_cc_bridge_cwd 6 项；C4 端到端已验证（云端解析→WS→机器 ensure→spawn cwd 全链，首帧 cwd=项目文件夹且 is_git:true）
+- 挂账：本地 CC 会话回传（~/.claude/projects jsonl→云端）、项目级上下文检索索引、多设备路径漂移治理、项目改名（文件夹迁移）

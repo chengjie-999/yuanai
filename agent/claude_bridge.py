@@ -31,6 +31,7 @@ import subprocess
 import sys
 import time
 import uuid
+from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -67,10 +68,25 @@ def _project_root() -> str:
     return resolve_project_dir()
 
 
-def _cwd_snapshot() -> dict:
+def _cwd_for(req) -> str:
+    """T56 C4（2026-12-09）：按请求所属项目解析工作目录——云端已按注册表
+    解析好 project_name，机器侧 ensure_project 幂等就绪（机器侧再校验一次
+    项目名，云边双守）；无项目 / 初始化失败一律回落全局目录，绝不阻断对话。"""
+    name = getattr(req, "project_name", "") or ""
+    if name:
+        from agent.cc_workspace import ensure_project
+        r = ensure_project(name)
+        if r.get("ok") and r.get("path"):
+            return r["path"]
+        logger.warning("项目目录初始化失败，回落全局目录: %s", r.get("detail"))
+    return _project_root()
+
+
+def _cwd_snapshot(req=None) -> dict:
     """T37 C1（2026-12-04）：当前工作目录快照（cwd + 是否 git 仓库 + 分支）。
+    T56：带请求时按请求所属项目解析（CC 窗口项目切换下一条消息即生效）。
     git 探测容错：无 .git / git 不可用一律按非仓库处理，绝不拖垮对话流。"""
-    cwd = _project_root()
+    cwd = _cwd_for(req) if req is not None else _project_root()
     is_git = os.path.isdir(os.path.join(cwd, ".git"))
     branch = ""
     if is_git:
@@ -122,11 +138,17 @@ class SessionStore:
         entry = self._data.get(cloud_sid)
         return entry.get("claude_session_id") if entry else None
 
-    def put(self, cloud_sid: str, claude_sid: str):
+    def put(self, cloud_sid: str, claude_sid: str, project: Optional[dict] = None):
         if not cloud_sid or not claude_sid:
             return
         now = time.time()
-        self._data[cloud_sid] = {"claude_session_id": claude_sid, "created": now, "updated": now}
+        entry = {"claude_session_id": claude_sid, "created": now, "updated": now}
+        # T56 C4（2026-12-09）：会话↔项目映射落档（供本地会话回传/调试；
+        # 云端 DB 注册表仍是唯一权威，此处只是镜像）
+        if project and (project.get("project_id") or project.get("project_name")):
+            entry["project_id"] = project.get("project_id")
+            entry["project_name"] = project.get("project_name")
+        self._data[cloud_sid] = entry
         # 清理：>30 天未更新或超过 200 条
         self._data = {
             k: v for k, v in self._data.items()
@@ -216,8 +238,9 @@ class ClaudeBridgeHandler:
         rid = req.request_id
 
         # T37 C1（2026-12-04）：每轮会话开始上报当前工作目录（cwd 条数据源；
-        # 切换目录后下一条消息即带新值——前端无需额外刷新通道）
-        snap = _cwd_snapshot()
+        # 切换目录后下一条消息即带新值——前端无需额外刷新通道）。
+        # T56：带请求按请求所属项目解析（CC 窗口切项目下一条消息即生效）
+        snap = _cwd_snapshot(req)
         yield cwd_event(snap["cwd"], rid, is_git=snap["is_git"],
                         branch=snap["branch"], sender="claude")
 
@@ -245,7 +268,7 @@ class ClaudeBridgeHandler:
             self._sessions.clear(req.session_id)
             yield ev_done("已开启新会话：与本机的上下文已清空，接下来是新话题。", "", rid)
             return
-        expanded, expand_err = expand_slash_command(prompt, _project_root())
+        expanded, expand_err = expand_slash_command(prompt, _cwd_for(req))
         if expand_err:
             yield error_event(expand_err, rid)
             return
@@ -449,7 +472,9 @@ class ClaudeBridgeHandler:
             return
 
         # fail-closed 门禁：安全钩子未就绪绝不 spawn 子进程（S0.1 C1 修复）
-        root = _project_root()
+        # T56：按请求所属项目解析 cwd（项目文件夹 ensure_project 已落地
+        # guard 三件套，门禁同口径）
+        root = _cwd_for(req)
         ok, reason = guard_ready(root)
         if not ok:
             logger.error("拒绝启动 Claude Code：%s", reason)
@@ -618,7 +643,10 @@ class ClaudeBridgeHandler:
         if is_error or "error" in str((result_obj or {}).get("subtype", "")).lower():
             self._sessions.clear(req.session_id)
         else:
-            self._sessions.put(req.session_id, final_session_id)
+            # T56 C4：会话落档带上项目信息（本机镜像，云端注册表仍是权威）
+            self._sessions.put(req.session_id, final_session_id,
+                               project={"project_id": getattr(req, "project_id", None),
+                                        "project_name": getattr(req, "project_name", "")})
 
         if is_error:
             # 委派静默化：失败带回 stderr 尾部（人话可行动，不再只有一句 code）

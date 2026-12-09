@@ -21,6 +21,9 @@ class ChatRequest(BaseModel):
     # N3（2026-11-06）：云端/本地三态——auto=现状（桥接优先离线回退）/ cloud=强制云端 /
     # local=强制本机（Agent 离线报错不回退）；娱乐模式强制 cloud；与 chat_mode 正交
     chat_backend: str = Field("auto", description="执行后端：auto / cloud / local")
+    # T56（2026-12-09）：项目工作台——请求所属项目 id（云端校验归属后解析
+    # 文件夹名一并下发本机；不合法/未归属则忽略，回落全局目录）
+    project_id: Optional[int] = Field(None, description="项目ID（CC 桥接用于按项目目录执行）")
 
 
 class ToolRequest(BaseModel):

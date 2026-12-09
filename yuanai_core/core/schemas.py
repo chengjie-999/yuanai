@@ -31,6 +31,11 @@ class ChatRequest:
     # 消息信封（与 messages 等长对齐，i 位置 = 第 i 条消息的身份元数据）：
     # {"sender","recipient","turn","type"}；空 list = 旧前端无信封（视图滤波退化直通）
     envelopes: List[Dict[str, Any]] = field(default_factory=list)
+    # T56 项目工作台（2026-12-09）：请求所属项目。project_name 由云端按
+    # project_id 查注册表解析后一并下发——机器侧只做 ensure_project 幂等
+    # 就绪 + 名校验（云边双守），不持有 DB。无项目请求两项为空 → 回落全局目录
+    project_id: Optional[int] = None
+    project_name: str = ""
 
     def __post_init__(self):
         if not self.request_id:

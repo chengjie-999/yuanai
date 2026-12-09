@@ -34,6 +34,9 @@ def test_classify_sdk_builtin_names():
 @pytest.fixture
 def sandbox_root(tmp_path, monkeypatch):
     monkeypatch.setattr(claude_loop, "POLICY_ROOT", tmp_path)
+    # T56 C4：执行器改走 _work_root() 每调用解析（运行期切项目下一轮生效），
+    # 测试 seam 同步换——直接打桩 _work_root 指向沙箱根
+    monkeypatch.setattr(claude_loop, "_work_root", lambda: tmp_path)
     # 路径校验走 bridge_policy 的 POLICY_ROOT（claude_loop 从那里 import），同步换
     import agent.bridge_policy as bp
     monkeypatch.setattr(bp, "PROJECT_ROOT", tmp_path)
@@ -250,6 +253,7 @@ def test_sdk_tools_deepseek_gateway(monkeypatch):
 
 def test_gateway_bash_edit_executors(tmp_path, monkeypatch):
     monkeypatch.setattr(claude_loop, "POLICY_ROOT", tmp_path)
+    monkeypatch.setattr(claude_loop, "_work_root", lambda: tmp_path)  # T56 C4 seam
     import agent.bridge_policy as bp
     monkeypatch.setattr(bp, "PROJECT_ROOT", tmp_path)
     out = claude_loop.execute_tool("Bash", {"command": "echo hi"})

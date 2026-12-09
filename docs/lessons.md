@@ -57,3 +57,9 @@
 42. **执行窗口判定显式枚举允许值，不用否定式**（T53 feedback 窗口）：agentKind 新增 'feedback' 后，凡「是执行窗口吗」类判定必须显式写 `(kind === 'claude' || kind === 'automation')`——否定式 `kind !== 'chat'` 在新 kind 加入的当天就过期（feedback 语义≈chat 云端流式，否定式会把反馈窗口误判成执行窗口）。T39 撤销时删的 `kind !== 'chat' && !hasLocalAccess` 正是此类否定式的残留。
 43. **新增业务层守卫前先查 middleware 是否已拦——叠加守卫会产生「更早的诡异错误码」**（T54 冒烟）：_preflight 加的冻结检查是死代码——middleware 全局冻结 403（Redis 60s 缓存，T23-P2）先于业务代码执行，冒烟时「账号已被冻结」403 先于预期 400 输入拦截出现，两层检查叠加使诊断多绕一圈。定稿：加守卫前 grep middleware 的全局检查清单；冻结类状态有 Redis 缓存窗口（解冻 ≤60s 才放行），冒烟脚本断言「恢复」前 sleep 62 等缓存过期。
 44. **MySQL REPEATABLE READ 快照：跨 HTTP 断言前先收掉旧会话事务**（T54 HTTP 测试）：module 级 sess 在 HTTP 调用前已 SELECT 开启快照事务——HTTP 请求内部 get_db 走新连接提交解冻后，同一 sess 再 SELECT 仍读旧快照（unfrozen 断言「看似失败」但另一短会话查询正常）。定稿：测试里跨「新连接提交」断言一律用查完即关的短会话，或查询前显式 rollback；`session_id`/`message_id` 列是 String(36)——测试自造 sid 用前缀+hex 时别超过 36 字符（`uuid4().hex` 全 32 位 + 长前缀必炸 DataError 1406）。
+
+## 2026-12-09 批次教训（T56 CC 工作流 + 项目工作台）
+
+45. **「当前目录」这类易漂移状态必须每调用重解析——导入时快照是崩雷**（T56 C4 claude_loop）：POLICY_ROOT 是模块导入时快照，运行期切换工作目录后 env_hint 报告新目录、bash/文件边界却仍用旧目录，同一进程内两个口径不一致；同样 `_cwd_snapshot` 是按请求解析的（带请求走项目目录、不带走全局）。定稿：目录类状态一律函数每调用解析（`_work_root()`/`_cwd_for(req)`），快照只允许存在于明确的进程生命周期边界。另：改完函数先读一眼返回类型再写测试断言——`_cwd_snapshot` 返回 dict（cwd/is_git/branch）而非 str，凭印象写断言必 TypeError。
+46. **云端注册表权威 + 本机幂等惰性补齐的云边双守**（T56 项目工作台 D1/D2）：项目建行在云端 DB（重请求靠唯一索引幂等，duplicate 标记返回已有），文件夹在本机 ensure_project 惰性补齐（mkdir+guard+模板+git init 全程绝不覆盖用户已写内容）；WS 建文件夹 best-effort——离线/失败也建行成功，detail 说人话「首次使用项目时自动创建文件夹」，下次 spawn 兜底补齐。凡是「云端想见、本机想建」的实体都该这么切：权威写一次、补齐幂等、失败不阻断。名校验云边各拦一道（yuanai_core.pure 共用口径），远程可触达通道不依赖云端拦截。
+47. **说明书注入用锚点截段 + mtime 缓存——文档即事实源**（T56 C6 安装说明书）：LLM 检索式注入若手工维护第二份「说明书摘要」必然漂移；用起止锚点（「## 1. 一步安装」→「## 2. 项目工作台」）从 docs/terminal-guide.md 现截现注 + 文件 mtime 缓存，改文档即改注入内容。注入触发用关键词 AND 匹配（安装/环境/配置类 AND 小元/CC/终端类）并加「以官方说明书为准，不要凭印象编造」前缀——防止把别的主题对话误注入、也防 LLM 凭训练记忆编安装步骤。

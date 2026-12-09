@@ -35,9 +35,34 @@ class ChatSession(Base):
     # 主对话唯一性（迁移 0018）：is_main=1 时等于 user_id，否则 NULL——唯一索引在
     # NULL 上不冲突，相当于 MySQL 版的部分唯一索引（MySQL 不支持 WHERE 过滤索引）
     main_uid = Column(BigInteger, Computed("CASE WHEN is_main = 1 THEN user_id END", persisted=True))
+    # T56 项目工作台（2026-12-09，迁移 0044）：会话按项目归属（可空=无项目，
+    # 旧数据与「全部项目」视图）；CC 窗口按此过滤会话、切换项目=切换对话集合
+    project_id = Column(Integer, nullable=True, index=True)
     create_time = Column(TIMESTAMP, server_default=func.now())
     update_time = Column(TIMESTAMP, server_default=func.now(), onupdate=func.now())
     deleted_at = Column(TIMESTAMP, nullable=True)  # 回收站软删除（2026-10-30，迁移 0024）
+
+
+class Project(Base):
+    """项目工作台（T56，2026-12-09，迁移 0044）：云端项目注册表。
+
+    项目=统一工作台根目录下的一个文件夹（业界口径：VS Code/Cursor 的
+    workspace=打开的文件夹，CC 的项目边界=启动目录）。云端只存相对信息
+    （name/description/status），绝对路径由本机「统一工作台根目录」组合——
+    多设备同项目名一致，首版接受路径漂移。
+    status=active/archived（软归档，不物理删除）。"""
+    __tablename__ = 'projects'
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    name = Column(String(64), nullable=False)
+    # 项目简介：AI 按项目内容生成/维护，注入云端对话（「智能体根据工作台
+    # 获取完整项目信息」的云端层；本机层=项目级 CLAUDE.md，CC 原生自动加载）
+    description = Column(Text, nullable=False, default='')
+    status = Column(String(16), nullable=False, server_default='active')
+    create_time = Column(TIMESTAMP, server_default=func.now())
+    update_time = Column(TIMESTAMP, server_default=func.now(), onupdate=func.now())
+    # 同用户项目名唯一（跨用户可重名；唯一索引兜底并发同建）
+    __table_args__ = (UniqueConstraint('user_id', 'name', name='uq_projects_user_name'),)
 
 
 class AIChat(Base):
@@ -589,17 +614,20 @@ class AgentDatabase:
     # 会话操作
     # --------------------------------------------------------------------------
     def create_session(self, title: str = "新对话", model: str = DEFAULT_MODEL, user_id: int = None,
-                       agent_kind: str = "chat") -> dict:
+                       agent_kind: str = "chat", project_id: int = None) -> dict:
         """创建新会话（多窗口 P0：agent_kind 白名单外一律回落 chat，防脏值；
-        T53（2026-12-09）加 feedback=用户问题反馈窗口，普通对话语义）"""
+        T53（2026-12-09）加 feedback=用户问题反馈窗口，普通对话语义；
+        T56（2026-12-09）加 project_id=CC 会话归属项目（云端已校验）"""
         session = self.Session()
         try:
             sid = str(uuid.uuid4())
             cs = ChatSession(session_id=sid, title=title, model=model, user_id=user_id,
+                             project_id=project_id,
                              agent_kind=agent_kind if agent_kind in ("chat", "claude", "automation", "feedback") else "chat")
             session.add(cs)
             session.commit()
-            return {"session_id": sid, "title": title, "model": model, "agent_kind": cs.agent_kind}
+            return {"session_id": sid, "title": title, "model": model,
+                    "agent_kind": cs.agent_kind, "project_id": cs.project_id}
         finally:
             session.close()
 
@@ -617,7 +645,9 @@ class AgentDatabase:
             q = q.order_by(ChatSession.is_main.desc(), ChatSession.update_time.desc()).limit(limit).all()
             return [{"session_id": s.session_id, "title": s.title, "model": s.model,
                      "create_time": str(s.create_time), "update_time": str(s.update_time),
-                     "is_main": bool(s.is_main), "agent_kind": s.agent_kind or "chat"} for s in q]
+                     "is_main": bool(s.is_main), "agent_kind": s.agent_kind or "chat",
+                     # T56（2026-12-09）：CC 会话归属项目（前端按项目过滤）
+                     "project_id": s.project_id} for s in q]
         finally:
             session.close()
 
@@ -1610,6 +1640,107 @@ class AgentDatabase:
         summary["user_id"] = user_id
         return summary
 
+
+    # --------------------------------------------------------------------------
+    # 项目工作台（T56，2026-12-09，迁移 0044）
+    # --------------------------------------------------------------------------
+    def create_project(self, user_id: int, name: str, description: str = "") -> dict:
+        """创建项目（同用户同名=幂等返回已有，与机器侧 ensure_project 对齐——
+        云端先建行、机器 mkdir 失败也不残留孤儿行，重复请求不重复建）。
+        返回 {"ok": True, "project": {...}, "duplicate": bool} 或
+        {"ok": False, "detail": ...}。"""
+        name = (name or "").strip()[:64]
+        if not name:
+            return {"ok": False, "detail": "项目名不能为空"}
+        if not user_id or not self.get_user_by_id(user_id):
+            return {"ok": False, "detail": "用户不存在"}
+        sess = self.Session()
+        try:
+            dup = sess.query(Project).filter(Project.user_id == user_id,
+                                             Project.name == name).first()
+            if dup:
+                return {"ok": True, "project": _project_dict(dup), "duplicate": True}
+            p = Project(user_id=user_id, name=name,
+                        description=(description or "")[:2000])
+            sess.add(p)
+            sess.flush()
+            sess.refresh(p)  # 取回服务器生成的 create_time
+            result = {"ok": True, "project": _project_dict(p), "duplicate": False}
+            sess.commit()
+        except IntegrityError:
+            sess.rollback()
+            # 并发同建：唯一索引兜底，重复=幂等成功
+            dup = sess.query(Project).filter(Project.user_id == user_id,
+                                             Project.name == name).first()
+            if dup:
+                return {"ok": True, "project": _project_dict(dup), "duplicate": True}
+            raise
+        except Exception:
+            sess.rollback()
+            raise
+        finally:
+            sess.close()
+        return result
+
+    def list_projects(self, user_id: int, include_archived: bool = False) -> list:
+        """项目列表（默认只出 active；按创建倒序=最近项目在前）"""
+        sess = self.Session()
+        try:
+            q = sess.query(Project).filter(Project.user_id == user_id)
+            if not include_archived:
+                q = q.filter(Project.status == "active")
+            rows = q.order_by(Project.id.desc()).all()
+            return [_project_dict(r) for r in rows]
+        finally:
+            sess.close()
+
+    def get_project(self, project_id: int, user_id: int = None) -> dict:
+        """按 id 取项目（user_id 冗余校验防伪造他人 project_id）"""
+        sess = self.Session()
+        try:
+            q = sess.query(Project).filter(Project.id == project_id)
+            if user_id is not None:
+                q = q.filter(Project.user_id == user_id)
+            r = q.first()
+            return _project_dict(r) if r else None
+        finally:
+            sess.close()
+
+    def update_project(self, project_id: int, user_id: int, name: str = "",
+                       description: str = "", status: str = "") -> dict:
+        """更新项目（名称/简介/状态）；status 白名单 active/archived（软归档）。
+        名称空串=不改；description 传空串=不改（首版不支持清空简介）。
+        返回 {"ok": True, "project": {...}} 或 {"ok": False, "detail": ...}"""
+        sess = self.Session()
+        try:
+            p = sess.query(Project).filter(Project.id == project_id,
+                                           Project.user_id == user_id).first()
+            if not p:
+                return {"ok": False, "detail": "项目不存在"}
+            if status:
+                if status not in ("active", "archived"):
+                    return {"ok": False, "detail": "状态不合法"}
+                p.status = status
+            if name:
+                n = name.strip()[:64]
+                if not n:
+                    return {"ok": False, "detail": "项目名不能为空"}
+                dup = sess.query(Project).filter(Project.user_id == user_id,
+                                                 Project.name == n,
+                                                 Project.id != project_id).first()
+                if dup:
+                    return {"ok": False, "detail": "已有同名项目"}
+                p.name = n
+            if description:
+                p.description = description[:2000]
+            sess.commit()
+            result = {"ok": True, "project": _project_dict(p)}
+        except Exception:
+            sess.rollback()
+            raise
+        finally:
+            sess.close()
+        return result
 
     # --------------------------------------------------------------------------
     # 计划闭环（plans / plan_steps / plan_runs 事件溯源；2026-10-12）
@@ -4203,6 +4334,17 @@ def _plan_step_dict(r) -> dict:
         "claimed_at": str(r.claimed_at)[:19] if r.claimed_at else "",
         "started_at": str(r.started_at)[:19] if r.started_at else "",
         "finished_at": str(r.finished_at)[:19] if r.finished_at else "",
+    }
+
+
+def _project_dict(r) -> dict:
+    """Project ORM 行 → dict（T56 项目 CRUD 共用）"""
+    return {
+        "id": r.id, "name": r.name or "",
+        "description": r.description or "",
+        "status": r.status or "active",
+        "create_time": str(r.create_time)[:19] if r.create_time else "",
+        "update_time": str(r.update_time)[:19] if r.update_time else "",
     }
 
 

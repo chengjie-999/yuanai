@@ -103,6 +103,12 @@ class AgentWSClient:
         ——云端凭据永久失效，盲重连无意义：通知托盘引导重新注册并停止连接循环"""
         self._on_auth_rejected = handler
 
+    def on_project_request(self, handler):
+        """注册项目工作台请求回调（T56 2026-12-09：create_project/switch_project
+        ——云端 POST /agent/projects → 本机 ensure_project 建文件夹 / 切目录；
+        handler(kind, project_id, name) → {"ok","path","created","detail"}）"""
+        self._on_project_request = handler
+
     def on_chat_request(
         self, handler: Callable[[ChatRequest], AsyncGenerator[AgentEvent, None]]
     ):
@@ -208,6 +214,9 @@ class AgentWSClient:
                     elif msg_type == "take_screenshot":
                         # T41（2026-12-05）：屏幕截图——回 screenshot_response
                         await self._handle_screenshot(msg)
+                    elif msg_type in ("create_project", "switch_project"):
+                        # T56（2026-12-09）：项目工作台——建文件夹/切目录，回 project_response
+                        await self._handle_project(msg)
                     else:
                         logger.debug("未知消息类型: %s", msg_type)
 
@@ -335,6 +344,37 @@ class AgentWSClient:
             except Exception:
                 pass
 
+    async def _handle_project(self, msg: dict):
+        """T56（2026-12-09）：create_project/switch_project——回 project_response
+        事件（request_id 关联，云端 pending 队列收）。回调未注册/异常 →
+        ok=False + 人话 detail（云端创建降级 best-effort 提示），绝不拖垮
+        消息循环。"""
+        rid = msg.get("request_id", "")
+        result = {"ok": False, "path": "", "created": False,
+                  "detail": "本机未启用项目工作台能力"}
+        try:
+            handler = getattr(self, "_on_project_request", None)
+            if handler:
+                r = handler(msg.get("type", "create_project"),
+                            msg.get("project_id"), str(msg.get("name", ""))) or {}
+                result = {"ok": bool(r.get("ok")),
+                          "path": str(r.get("path") or ""),
+                          "created": bool(r.get("created")),
+                          "detail": str(r.get("detail") or "")}
+        except Exception as e:
+            logger.warning("项目请求回调异常: %s", e)
+            result = {"ok": False, "path": "", "created": False,
+                      "detail": f"处理失败：{type(e).__name__}"}
+        if self._ws:
+            try:
+                await self._ws.send(json.dumps({
+                    "type": "project_response",
+                    "request_id": rid,
+                    "data": result,
+                }, ensure_ascii=False))
+            except Exception:
+                pass
+
     async def _handle_chat_request(self, msg: dict):
         """处理云端发来的对话请求，将 Agent 事件逐个回传"""
         request_id = msg.get("request_id", "")
@@ -354,6 +394,9 @@ class AgentWSClient:
             # T30 P2-10 C4（2026-12-01）：云端第一跳意图决策透传
             # （易漏点同上；缺失 → None → 本地 legacy 分类逐字节等价）
             intent_decision=msg.get("intent_decision"),
+            # T56（2026-12-09）：项目工作台——请求所属项目（云端已解析 name）
+            project_id=msg.get("project_id"),
+            project_name=msg.get("project_name", ""),
         )
 
         # 设置当前用户，使 memory / knowledge 等工具能正确隔离用户数据

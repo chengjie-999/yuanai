@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, getStoredPaceMode, getStoredPaceSpeed, API_BASE, getToken, authHeaders, shareSession, shareMessage, shareCodeBlock, fetchUserPrefs, putUserPrefs, agentCalls as fetchAgentCalls, fetchFollowups, fetchAgentCwd, setAgentCwd, type AgentCwdInfo } from '../api'
+import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, getStoredPaceMode, getStoredPaceSpeed, API_BASE, getToken, authHeaders, shareSession, shareMessage, shareCodeBlock, fetchUserPrefs, putUserPrefs, agentCalls as fetchAgentCalls, fetchFollowups, fetchAgentCwd, setAgentCwd, type AgentCwdInfo, listProjects, createProject, switchProject, type ProjectItem } from '../api'
 import type { ChatMessage } from '../types'
 import { senderFromTool, AGENT_CONFIG, SCRIPT_LABELS } from '../config/agents'
 import { encodeMsg, newMsgId, buildHistoryWithToolContext, copyText, FENCE_OPEN_RE, FENCE_CLOSE_RE } from './chat/helpers'
@@ -17,7 +17,7 @@ import { useAutoRead, setAutoReadValue, wasAutoReadTouched } from '../hooks/useA
 import { useStreamingRead } from '../hooks/useStreamingRead'
 import { useAnswerTone, playAnswerTone } from '../hooks/useAnswerTone'
 import { useTheme } from '../contexts/ThemeContext'
-import { ChevronLeftIcon, ChevronRightIcon, ArrowLeftIcon, LinkIcon, SparklesIcon, ClipboardIcon, BookIcon, FolderIcon, EditIcon, CheckIcon, XIcon, LoaderIcon } from './icons'
+import { ChevronLeftIcon, ChevronRightIcon, ArrowLeftIcon, LinkIcon, SparklesIcon, ClipboardIcon, BookIcon, FolderIcon, EditIcon, CheckIcon, XIcon, LoaderIcon, PlusIcon, ChevronDownIcon } from './icons'
 
 // 子页面懒加载（对话内浮窗/浮层宿主，统一入口形态 2026-10-17）
 const PlanPageLazy = lazy(() => import('../pages/PlanPage'))
@@ -313,6 +313,63 @@ export default function ChatPage({ user }: { user?: any }) {
   const [cwdEditing, setCwdEditing] = useState(false)
   const [cwdInput, setCwdInput] = useState('')
   const [cwdBusy, setCwdBusy] = useState(false)
+  // T56（2026-12-09）：项目工作台——CC 窗口项目选择（当前项目 chip + 下拉 +
+  // 新建弹层；CC 会话按当前项目过滤）。currentProjectId 默认取最近项目；
+  // 打开属于其他项目的会话时自动跟随
+  const [projects, setProjects] = useState<ProjectItem[]>([])
+  const [currentProjectId, setCurrentProjectId] = useState<number | null>(null)
+  const currentProjectIdRef = useRef<number | null>(null)
+  currentProjectIdRef.current = currentProjectId
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false)
+  const [projectCreateOpen, setProjectCreateOpen] = useState(false)
+  const [newProjectName, setNewProjectName] = useState('')
+  const [projectBusy, setProjectBusy] = useState(false)
+  const currentProject = projects.find((p) => p.id === currentProjectId && p.status === 'active') || null
+  const activeProjects = projects.filter((p) => p.status === 'active')
+  const handleSelectProject = async (p: ProjectItem) => {
+    setProjectMenuOpen(false)
+    if (p.id === currentProjectIdRef.current) return
+    setProjectBusy(true)
+    try {
+      // 本机目录切换（WS）：Agent 离线时报错，本地选择仍生效——
+      // 发消息时由云端解析目录 + 本机 ensure_project 兜底
+      try {
+        const r = await switchProject(p.id)
+        if (r.ok) fetchAgentCwd().then((info) => setCcCwd(info))  // cwd 条跟随刷新
+      } catch (e: any) {
+        window.alert(`已选项目「${p.name}」，但本机目录切换未生效：${e.message || e}。本机 Agent 上线后发送消息时自动完成。`)
+      }
+      setCurrentProjectId(p.id)
+    } finally {
+      setProjectBusy(false)
+    }
+  }
+  const handleCreateProject = async () => {
+    const name = newProjectName.trim()
+    if (!name || projectBusy) return
+    setProjectBusy(true)
+    try {
+      const { project, duplicate, machine } = await createProject(name)
+      setProjects((prev) => [project, ...prev.filter((x) => x.id !== project.id)])
+      setProjectCreateOpen(false)
+      setNewProjectName('')
+      if (duplicate) {
+        window.alert(`项目「${project.name}」已存在，已为你选中。`)
+      } else if (!machine.ready) {
+        window.alert(`项目「${project.name}」已创建。本机 Agent 离线——首次在此项目发消息时自动创建文件夹。`)
+      } else {
+        window.alert(`项目「${project.name}」已创建，文件夹就绪：${machine.path}`)
+      }
+      // 自动切换：本机在线则 WS 切换；离线仅本地选中（消息时兜底）
+      try { await switchProject(project.id) } catch { /* 离线由消息兜底 */ }
+      fetchAgentCwd().then((info) => setCcCwd(info))
+      setCurrentProjectId(project.id)
+    } catch (e: any) {
+      window.alert(e.message || '创建失败，请重试')
+    } finally {
+      setProjectBusy(false)
+    }
+  }
   useEffect(() => {
     if (agentKind !== 'claude') return
     let alive = true
@@ -1122,20 +1179,44 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     setTargetAgent('')  // 切窗清定向（openSession 按 dmTargets 恢复）
     // T30 P1-7：切窗口重置通话 attach 过滤（过滤状态跟随窗口，不回 chat 不残留）
     setFilterTaskId(''); setFilterGoal('')
-    const list = await listSessions(kind)  // 显式 kind 过滤（chat 窗口不混入执行会话）
+    // T56（2026-12-09）：进入 CC 窗口拉取项目列表，确定当前项目
+    // （保持已选；未选/已归档则默认最近项目）
+    if (kind === 'claude') {
+      const ps = await listProjects()
+      if (seq !== switchSeqRef.current) return false
+      setProjects(ps)
+      const active = ps.filter((p) => p.status === 'active')
+      const cur = currentProjectIdRef.current
+      const nextCur = cur && active.some((p) => p.id === cur) ? cur : (active[0]?.id ?? null)
+      currentProjectIdRef.current = nextCur
+      setCurrentProjectId(nextCur)
+    }
+    const rawList = await listSessions(kind)  // 显式 kind 过滤（chat 窗口不混入执行会话）
     if (seq !== switchSeqRef.current) return false
+    // T56：CC 会话按当前项目过滤（无项目的历史会话仍可见，不误伤旧数据）
+    const list = (kind === 'claude' && currentProjectIdRef.current)
+      ? rawList.filter((s: any) => s.project_id === currentProjectIdRef.current || s.project_id == null)
+      : rawList
     setSessions(list)
     let sid = ''
     if (sidOverride && list.some((s) => s.session_id === sidOverride)) sid = sidOverride
     if (!sid) sid = lastSidByKindRef.current[kind]
     if (!sid || !list.some((s) => s.session_id === sid)) sid = list[0]?.session_id || ''
+    // T56：打开属于其他项目的会话 → 当前项目自动跟随该会话的项目
+    const chosen = list.find((s) => s.session_id === sid)
+    if (chosen && (chosen as any).project_id && (chosen as any).project_id !== currentProjectIdRef.current) {
+      currentProjectIdRef.current = (chosen as any).project_id
+      setCurrentProjectId((chosen as any).project_id)
+    }
     let created = false
     if (!sid) {
       // 审查修复②：AGENT_CONFIG 无 'chat'/'feedback' 键（chat 会话列表为空
       // 几乎不可能——主对话是锚点，但断网时 listSessions 静默返回 []，防御）
       const isExec = kind === 'claude' || kind === 'automation'
       const cfg = isExec ? AGENT_CONFIG[kind] : AGENT_CONFIG.orchestrator
-      sid = await createSession(kind === 'feedback' ? '问题反馈' : cfg.label, kind)
+      // T56：CC 新建会话归属当前项目
+      sid = await createSession(kind === 'feedback' ? '问题反馈' : cfg.label, kind,
+        kind === 'claude' ? (currentProjectIdRef.current ?? undefined) : undefined)
       if (seq !== switchSeqRef.current) return false
       if (isExec) saveDmTarget(sid, kind)
       created = true
@@ -1903,7 +1984,9 @@ ${full}
         reasoning_effort: effort, target_agent: target || undefined, chat_mode: entMode ? 'entertainment' : 'work',
         // 审查修复：执行窗口强制本机（local 语义=离线报错不回退）——用户在主对话
         // 把执行位置设为云端后，执行窗口发送不得被云端兜底冒充智能体
-        chat_backend: entMode ? 'cloud' : ((agentKindRef.current === 'claude' || agentKindRef.current === 'automation') ? 'local' : chatBackend) },
+        chat_backend: entMode ? 'cloud' : ((agentKindRef.current === 'claude' || agentKindRef.current === 'automation') ? 'local' : chatBackend),
+        // T56：CC 请求带上所属项目（云端解析目录下发本机，机器侧幂等就绪）
+        project_id: isClaude ? (currentProjectIdRef.current ?? undefined) : undefined },
       onEvent, onError,
       (ctrl: AbortController, displayContent?: string) => {
         const s = streamRef.current
@@ -2499,6 +2582,66 @@ ${full}
                 }}>
                 <BookIcon size={11} /> 记忆
               </a>
+              {/* T56（2026-12-09）：项目工作台——当前项目 chip + 下拉
+                  （切换项目 / 新建项目；CC 会话与请求按项目归属） */}
+              {agentKind === 'claude' && (
+                <div style={{ position: 'relative', flexShrink: 0 }}>
+                  <button onClick={() => setProjectMenuOpen((v) => !v)}
+                    className="yuan-tip" data-tip="项目工作台——切换或新建项目"
+                    aria-label="项目工作台"
+                    style={{
+                      flexShrink: 0, cursor: 'pointer', fontSize: 11.5,
+                      display: 'inline-flex', alignItems: 'center', gap: 4,
+                      padding: '2px 9px', borderRadius: 999, lineHeight: 1.6,
+                      border: `1px solid ${currentProject ? AGENT_CONFIG.claude.color : 'var(--border)'}`,
+                      color: currentProject ? 'var(--text-primary)' : 'var(--text-secondary)',
+                      background: 'var(--bg-input)', whiteSpace: 'nowrap', maxWidth: 180,
+                    }}>
+                    <FolderIcon size={11} style={{ flexShrink: 0, color: AGENT_CONFIG.claude.color }} />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {currentProject ? currentProject.name : '全部项目'}
+                    </span>
+                    <ChevronDownIcon size={10} style={{ flexShrink: 0 }} />
+                  </button>
+                  {projectMenuOpen && (
+                    <div style={{
+                      position: 'absolute', top: 'calc(100% + 4px)', right: 0, zIndex: 60,
+                      minWidth: 208, background: 'var(--bg-primary)',
+                      border: '1px solid var(--border)', borderRadius: 10,
+                      boxShadow: '0 8px 24px var(--shadow-md)', padding: 4,
+                    }}>
+                      {activeProjects.map((p) => (
+                        <button key={p.id} onClick={() => handleSelectProject(p)}
+                          disabled={projectBusy}
+                          style={{
+                            width: '100%', display: 'flex', alignItems: 'center', gap: 8,
+                            padding: '7px 10px', borderRadius: 8, cursor: 'pointer',
+                            background: p.id === currentProjectId ? 'var(--accent-soft)' : 'none',
+                            border: 'none', fontSize: 12.5, color: 'var(--text-primary)', textAlign: 'left',
+                          }}>
+                          <FolderIcon size={12} style={{ flexShrink: 0, color: 'var(--text-muted)' }} />
+                          <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
+                          {p.id === currentProjectId && <CheckIcon size={12} style={{ flexShrink: 0, color: 'var(--accent)' }} />}
+                        </button>
+                      ))}
+                      {activeProjects.length === 0 && (
+                        <div style={{ padding: '8px 10px', fontSize: 12, color: 'var(--text-muted)' }}>
+                          还没有项目——新建一个，开始你的项目工作台
+                        </div>
+                      )}
+                      <div style={{ height: 1, margin: '4px 6px', background: 'var(--border)' }} />
+                      <button onClick={() => { setProjectMenuOpen(false); setProjectCreateOpen(true) }}
+                        style={{
+                          width: '100%', display: 'flex', alignItems: 'center', gap: 8,
+                          padding: '7px 10px', borderRadius: 8, cursor: 'pointer',
+                          background: 'none', border: 'none', fontSize: 12.5, color: 'var(--accent)', textAlign: 'left',
+                        }}>
+                        <PlusIcon size={12} /> 新建项目
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
               {/* Agent View 任务列表开关（一行一个通话任务） */}
               <button onClick={() => setTaskPanelOpen((v) => !v)}
                 className="yuan-tip" data-tip="通话任务列表——一行一个任务，点击进入该通话日志"
@@ -2692,6 +2835,37 @@ ${full}
                 fontWeight: 600, opacity: cwdBusy ? 0.6 : 1,
               }}>
               {cwdBusy ? '切换中…' : '确认切换'}
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {/* T56（2026-12-09）：新建项目弹层——名称输入 → 云端创建 → 本机初始化 →
+          自动切换+提示（项目=统一工作台下的一个文件夹） */}
+      {projectCreateOpen && (
+        <Modal open title="新建项目" onClose={() => { if (!projectBusy) setProjectCreateOpen(false) }}>
+          <div style={{ minWidth: 280, maxWidth: '76vw' }}>
+            <input value={newProjectName}
+              onChange={(e) => setNewProjectName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') handleCreateProject() }}
+              placeholder="项目名称（如：官网改版）"
+              autoFocus
+              style={{
+                width: '100%', boxSizing: 'border-box', background: 'var(--bg-input)',
+                border: '1px solid var(--border)', borderRadius: 6, padding: '8px 10px',
+                fontSize: 13, color: 'var(--text-primary)', outline: 'none', marginBottom: 6,
+              }} />
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 12 }}>
+              创建后在工作台自动生成同名文件夹，CC 对话在该项目中工作
+            </div>
+            <button onClick={handleCreateProject}
+              disabled={projectBusy || !newProjectName.trim()}
+              style={{
+                width: '100%', background: 'var(--accent)', color: '#fff', border: 'none',
+                borderRadius: 6, padding: '9px 0', cursor: 'pointer', fontSize: 13.5,
+                fontWeight: 600, opacity: (projectBusy || !newProjectName.trim()) ? 0.6 : 1,
+              }}>
+              {projectBusy ? '创建中…' : '创建项目'}
             </button>
           </div>
         </Modal>

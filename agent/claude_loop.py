@@ -27,6 +27,17 @@ from agent.bridge_policy import classify, explain, PROJECT_ROOT as POLICY_ROOT
 
 logger = logging.getLogger("claude_loop")
 
+
+def _work_root() -> Path:
+    """T56 C4（2026-12-09）：工作目录每次调用重新解析——运行期切项目
+    （cc_workspace --set / 云端 switch_project）下一轮即生效；解析异常回落
+    导入时根（与 bridge_policy.current_project_root 同口径）。"""
+    try:
+        from agent.cc_workspace import resolve_project_dir
+        return Path(resolve_project_dir()).resolve()
+    except Exception:
+        return POLICY_ROOT
+
 MAX_TOOL_OUTPUT = 2000      # 工具结果回传模型的最大字符数（对齐 claude_bridge）
 MAX_READ_LINES = 2000       # Read 截断行数
 APPROVAL_TIMEOUT = 120      # 审批等待秒数；超时默认 deny（fail-closed）
@@ -90,7 +101,23 @@ def bridge_system_prompt() -> str:
     # 需要用户拍板时按约定输出标记行（云端桥接转问题卡；终端同源生效）
     from agent.bridge_interaction import question_convention_prompt
     return (BRIDGE_SYSTEM_PROMPT + (("\n\n" + _CC_DOC) if _CC_DOC else "")
-            + env_hint() + question_convention_prompt())
+            + env_hint() + question_convention_prompt() + _install_hint())
+
+
+def _install_hint() -> str:
+    """T56 C6（2026-12-09）：安装说明书速查——用户问「怎么安装/配置 Claude
+    Code 或小元AI 本地环境」时按官方口径回答（完整说明书在网站对话可
+    检索式完整呈现；CC 在线路径同款注入，两路径口径一致）"""
+    return (
+        "\n\n【安装说明速查】用户问「怎么安装/配置 Claude Code 或小元AI 本地环境」时按此回答："
+        "普通用户一步安装：网站「本地 Agent」页下载安装包 → 双击安装 → 右下角托盘图标"
+        "右键「打开终端」（智能路由自动补全 Claude Code 环境；不完整时设置面板"
+        "「Claude Code 环境」卡可一键补全）。唯一不可省略的一步：DeepSeek API key"
+        "（用户自持，配置方法见 "
+        "https://api-docs.deepseek.com/zh-cn/quick_start/agent_integrations/claude_code ）。"
+        "没有模型 key 的用户自动落到内置 yuan 终端（零配置可用）。"
+        "完整安装说明书可在小元AI 网站对话中直接提问获取（云端会完整呈现安装步骤）。"
+    )
 
 
 def env_hint() -> str:
@@ -217,9 +244,9 @@ def load_credentials() -> Optional[str]:
 # ==================== 工具执行器 ====================
 
 def _within_root(path: Path) -> bool:
-    """仓库内校验（与 bridge_policy 同口径）"""
+    """仓库内校验（与 bridge_policy 同口径；边界随当前工作目录动态解析）"""
     p = str(path.resolve()).replace("\\", "/").rstrip("/")
-    r = str(POLICY_ROOT).replace("\\", "/").rstrip("/")
+    r = str(_work_root()).replace("\\", "/").rstrip("/")
     return p.casefold() == r.casefold() or p.casefold().startswith(r.casefold() + "/")
 
 
@@ -229,7 +256,7 @@ def _resolve_path(tool_input: dict) -> Optional[Path]:
         return None
     p = Path(str(raw))
     if not p.is_absolute():
-        p = POLICY_ROOT / p
+        p = _work_root() / p
     return p
 
 
@@ -297,9 +324,10 @@ def _exec_glob(tool_input: dict) -> str:
     pattern = str(tool_input.get("pattern", ""))
     if not pattern or ".." in pattern:
         return "[拒绝] 非法 glob 模式"
+    root = _work_root()
     hits = []
-    for p in _glob.glob(str(POLICY_ROOT / pattern), recursive=True):
-        rel = Path(p).relative_to(POLICY_ROOT)
+    for p in _glob.glob(str(root / pattern), recursive=True):
+        rel = Path(p).relative_to(root)
         if any(part in _IGNORE_DIRS for part in rel.parts):
             continue
         hits.append(str(rel))
@@ -321,11 +349,12 @@ def _exec_grep(tool_input: dict) -> str:
     except re.error as e:
         return f"[错误] 正则无效: {e}"
     gpat = str(tool_input.get("glob") or "**/*")
+    root = _work_root()
     results: List[str] = []
     scanned = 0
-    for p in _glob.glob(str(POLICY_ROOT / gpat), recursive=True):
+    for p in _glob.glob(str(root / gpat), recursive=True):
         path = Path(p)
-        if not path.is_file() or any(part in _IGNORE_DIRS for part in path.relative_to(POLICY_ROOT).parts):
+        if not path.is_file() or any(part in _IGNORE_DIRS for part in path.relative_to(root).parts):
             continue
         if path.stat().st_size > 512 * 1024:
             continue  # 跳过超大文件
@@ -338,7 +367,7 @@ def _exec_grep(tool_input: dict) -> str:
             continue
         for i, line in enumerate(text.splitlines(), 1):
             if rx.search(line):
-                rel = path.relative_to(POLICY_ROOT)
+                rel = path.relative_to(root)
                 results.append(f"{rel}:{i}: {line.strip()[:200]}")
                 if len(results) >= 50:
                     return "\n".join(results) + "\n...（已截断）"
@@ -355,7 +384,7 @@ def _exec_bash(tool_input: dict) -> str:
         return "[错误] 空命令"
     try:
         proc = subprocess.run(
-            command, shell=True, cwd=str(POLICY_ROOT), capture_output=True,
+            command, shell=True, cwd=str(_work_root()), capture_output=True,
             text=True, encoding="utf-8", errors="replace", timeout=120,
         )
     except subprocess.TimeoutExpired:

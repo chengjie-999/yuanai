@@ -1285,6 +1285,9 @@ class AgentTray:
                     {"name": c["name"], "description": c["description"]}
                     for c in command_entries(resolve_project_dir())
                 ])
+                # T56（2026-12-09）：项目工作台（同 main.py 口径）
+                from agent.cc_workspace import handle_project_request
+                self._client.on_project_request(handle_project_request)
                 # T3 注销兜底：凭据被拒（注销/解绑/冻结）→ 通知 + 引导重新注册
                 self._client.on_auth_rejected(self._on_auth_rejected)
                 orchestrator._on_activity = lambda ev: self._set_status("working") or (

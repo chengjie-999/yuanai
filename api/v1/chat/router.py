@@ -113,6 +113,46 @@ def _gate_audit(user_id, mark: str, data: dict) -> None:
         pass
 _CHAT_IMG_DIR = os.path.join(root_path(), "data", "chat_images")
 
+# T56 C6（2026-12-09）：安装说明书检索式注入——用户问题命中「小元AI 本地终端
+# 安装/环境」关键词时，把 terminal-guide 一步安装段完整注入（单事实源=仓库文件，
+# mtime 缓存；失败静默回落，绝不拖垮对话流）
+_TERMINAL_GUIDE_PATH = os.path.join(root_path(), "docs", "terminal-guide.md")
+_GUIDE_CACHE: dict = {"sig": None, "text": ""}
+_GUIDE_SNIPPET_START = "## 1. 一步安装"
+_GUIDE_SNIPPET_END = "## 2. 项目工作台"
+
+
+def _install_guide_snippet(prompt: str) -> str:
+    """命中关键词 → 返回说明书「一步安装」段全文；未命中/读失败返回空串"""
+    text = (prompt or "").lower()
+    wants = any(k in text for k in ("安装", "环境", "配置", "怎么", "如何", "一步"))
+    product = any(k in text for k in ("claude code", "本地终端", "cc 终端", "小元", "yuan", "本地 agent"))
+    if not (product and wants):
+        return ""
+    try:
+        st = os.stat(_TERMINAL_GUIDE_PATH)
+        sig = (st.st_size, st.st_mtime_ns)
+        if _GUIDE_CACHE["sig"] != sig:
+            content = open(_TERMINAL_GUIDE_PATH, "r", encoding="utf-8").read()
+            start = content.find(_GUIDE_SNIPPET_START)
+            end = content.find(_GUIDE_SNIPPET_END)
+            if 0 <= start < end:
+                content = content[start:end].strip()
+            _GUIDE_CACHE["sig"] = sig
+            _GUIDE_CACHE["text"] = content
+    except Exception:
+        return ""
+    return _GUIDE_CACHE["text"]
+
+
+def _install_guide_injection(prompt: str) -> str:
+    snippet = _install_guide_snippet(prompt)
+    if not snippet:
+        return ""
+    return ("\n\n【用户问题涉及小元AI 本地终端安装/环境——以下为官方说明书「一步安装」段，"
+            "请以它为准完整呈现安装步骤，不要凭印象编造】\n" + snippet)
+
+
 # 云端直连（本地 Agent 离线）专用系统提示——整段重写、去委派化。
 # 教训（2026-10-12）：若沿用前端原提示（含「你可以委派的Agent：delegate_to_xxx」），
 # 那些工具只存在于本地 Agent 进程，云端回退里不存在——模型会反复发起不存在的
@@ -1211,6 +1251,11 @@ async def chat_stream(req: ChatRequest, request: Request):
             except Exception:
                 pass
         input_messages[0]["content"] = offline_prompt
+        # T56 C6（2026-12-09）：安装说明书检索式注入（放记忆后、赋值前——命中
+        # 时完整呈现官方安装步骤，不凭印象编造）
+        _guide = _install_guide_injection(req.prompt or "")
+        if _guide:
+            input_messages[0]["content"] = input_messages[0]["content"] + _guide
         effort = req.reasoning_effort if req.reasoning_effort in ("low", "medium", "high") else "low"
         llm = get_llm(model, temperature=req.temperature, verbose=False, streaming=True,
                       reasoning_effort=effort)
@@ -1413,6 +1458,17 @@ async def claude_stream(req: ChatRequest, request: Request):
             "decision": req.decision,  # 审批决议原样转发（无则 None）
             "envelopes": envelopes,
         }
+        # T56 C4（2026-12-09）：请求带 project_id → 云端按注册表解析文件夹名
+        # 一并下发本机（机器侧 ensure_project 幂等就绪 + 再校验，云边双守）。
+        # 查不到/已归档/不归属当前用户 → 不下发，本机回落全局目录，不阻断对话
+        if req.project_id:
+            try:
+                _proj = _get_db().get_project(req.project_id, user_id)
+                if _proj and _proj.get("status") == "active":
+                    agent_chat_request["project_id"] = _proj["id"]
+                    agent_chat_request["project_name"] = _proj["name"]
+            except Exception:
+                pass
         bridged_request_id = await forward_to_agent(user_id, agent_chat_request)
         target_agent_id = user_id
         if not bridged_request_id and CLAUDE_BRIDGE_AGENT_ID > 0 and CLAUDE_BRIDGE_AGENT_ID != user_id:
@@ -1467,6 +1523,11 @@ async def claude_stream(req: ChatRequest, request: Request):
         from config.settings import self_report_text
         offline_prompt += "\n\n" + self_report_text(resolve_model_id(model))
         input_messages[0]["content"] = offline_prompt
+        # T56 C6（2026-12-09）：安装说明书检索式注入（CC 离线时问安装/环境
+        # 同样完整呈现官方步骤）
+        _guide = _install_guide_injection(req.prompt or "")
+        if _guide:
+            input_messages[0]["content"] = input_messages[0]["content"] + _guide
         llm = get_llm(model, temperature=req.temperature, verbose=False, streaming=True)
 
         async def event_stream():
@@ -1733,6 +1794,9 @@ class NewSessionRequest(BaseModel):
     # 多窗口 P0（2026-11-13）：执行窗口会话创建时打标（claude/automation）；
     # T53 加 feedback=问题反馈；白名单校验防脏值（超范围一律回落 chat）
     agent_kind: str = Field("chat", description="会话类型 chat/claude/automation/feedback")
+    # T56（2026-12-09）：项目工作台——CC 会话归属项目（前端 CC 窗口按项目过滤；
+    # 不归属/已归档的项目一律拒绝创建，防脏值）
+    project_id: Optional[int] = Field(None, description="项目ID（CC 会话归属）")
 
 
 @router.post("/demote-main")
@@ -1798,7 +1862,16 @@ async def new_session(req: NewSessionRequest, request: Request):
         user_id = _get_user_id(request)
         if req.agent_kind not in ("chat", "claude", "automation", "feedback"):
             raise HTTPException(status_code=400, detail="会话类型不正确")
-        result = db.create_session(title=req.title, user_id=user_id, agent_kind=req.agent_kind)
+        # T56（2026-12-09）：CC 会话归属项目——项目必须存在、属于当前用户
+        # 且未归档，否则拒绝（防脏值/越权）
+        if req.project_id:
+            proj = db.get_project(req.project_id, user_id)
+            if not proj:
+                raise HTTPException(status_code=404, detail="项目不存在")
+            if proj.get("status") != "active":
+                raise HTTPException(status_code=400, detail="项目已归档，无法在其下创建会话")
+        result = db.create_session(title=req.title, user_id=user_id, agent_kind=req.agent_kind,
+                                   project_id=req.project_id)
         return result
     except HTTPException:
         raise

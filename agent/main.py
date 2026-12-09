@@ -350,6 +350,9 @@ async def run_agent(*, server_url: str, agent_id: str, agent_token: str,
         {"name": c["name"], "description": c["description"]}
         for c in command_entries(resolve_project_dir())
     ])
+    # T56（2026-12-09）：项目工作台——云端 create/switch 项目 → 本机建文件夹/切目录
+    from agent.cc_workspace import handle_project_request
+    client.on_project_request(handle_project_request)
 
     # 把 orchestrator 的活动事件通过 WebSocket 实时上报
     orchestrator._on_activity = lambda ev: client.send_activity(ev)

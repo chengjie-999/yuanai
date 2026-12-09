@@ -472,6 +472,13 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   // 当前思考 / 当前工具卡，新段替换旧段；完成后全部收进折叠区
   const isStreaming = loading && isLast && msg.role === 'assistant'
   const runningCalls = isStreaming ? (msg.toolCalls || []).filter((tc) => tc.status === 'running') : []
+  // T58（2026-12-09）：折叠头总用时——已完成调用的时长求和（执行中不参与；
+  // 历史数据/旧链路无 duration 字段则维持原文案不显示）
+  const toolTotal = (msg.toolCalls || []).reduce((acc, tc) => acc + (typeof tc.duration === 'number' ? tc.duration : 0), 0)
+  const toolTotalText = (msg.toolCalls || []).some((tc) => typeof tc.duration === 'number')
+    ? (toolTotal >= 60
+      ? `${Math.floor(toolTotal / 60)}m${Math.round(toolTotal % 60)}s`
+      : `${Math.round(toolTotal * 10) / 10}s`) : ''
   // 当前思考：正在累积的 reasoning → 当前执行工具的快照思考 → 首 token 前的最终思考
   const liveReasoning = !isStreaming ? '' : (
     (msg.reasoning && msg.reasoning.trim()) ? msg.reasoning
@@ -1034,7 +1041,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
                 <details>
                 <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--text-secondary)', userSelect: 'none', outline: 'none' }}>
                   {msg.toolCalls?.length
-                    ? `${(msg.reasoning || msg.finalReasoning) ? `思考${msg.reasoningTime ? ` (${msg.reasoningTime}s)` : ''} · ` : ''}${msg.toolCalls.length} 次工具调用`
+                    ? `${(msg.reasoning || msg.finalReasoning) ? `思考${msg.reasoningTime ? ` (${msg.reasoningTime}s)` : ''} · ` : ''}${msg.toolCalls.length} 次工具调用${toolTotalText ? ` · 总用时 ${toolTotalText}` : ''}`
                     : `思考过程${msg.reasoningTime ? ` (${msg.reasoningTime}s)` : ''}`}
                 </summary>
                 {/* 旧消息：整段思考（时序交叉改造前的历史数据） */}

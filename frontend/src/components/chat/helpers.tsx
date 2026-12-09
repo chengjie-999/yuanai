@@ -289,7 +289,11 @@ export function encodeMsg(m: any) {
   if (!m.msg_id) m.msg_id = newMsgId()
   const meta: any = {}
   if (m.sender && m.sender !== 'orchestrator') meta.s = m.sender
-  if (m.toolCalls?.length) meta.t = m.toolCalls
+  // T58（2026-12-09）：落库前剥离 startedAt（流式内存态起表时间戳，非展示数据）
+  if (m.toolCalls?.length) meta.t = m.toolCalls.map((tc: any) => {
+    const { startedAt, ...rest } = tc
+    return rest
+  })
   if (m.reasoning) meta.r = m.reasoning
   if (m.finalReasoning) meta.fr = m.finalReasoning
   if (m.pageLink) meta.p = m.pageLink

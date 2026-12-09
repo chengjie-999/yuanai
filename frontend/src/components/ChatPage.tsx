@@ -1525,7 +1525,8 @@ ${full}
             const last = prev[prev.length - 1]
             // 时序交叉：累积思考快照进本次调用卡，原气泡 reasoning 复位重计
             const take = last?.reasoning || ''
-            const newCall = { name: event.data.name, status: 'running' as const, ...(take ? { reasoning: take } : {}), ...(event.data.args ? { args: event.data.args } : {}) }
+            // T58（2026-12-09）：startedAt 起表——tool_end 结算执行时长（结算后剥离，不落库）
+            const newCall = { name: event.data.name, status: 'running' as const, startedAt: Date.now(), ...(take ? { reasoning: take } : {}), ...(event.data.args ? { args: event.data.args } : {}) }
             if (last && last.role === 'assistant' && last.sender === ns && !last.content) {
               // 同一 Agent 连续工具调用/重复事件 → 复用气泡
               const calls = [...(last.toolCalls || [])]
@@ -1549,7 +1550,7 @@ ${full}
             ? String((event.data.args as any).symbol_or_name) : ''
           // T44-C3：生态模拟工具 → 「打开面板」直达模拟页
           const isEcoTool = event.data.name === 'run_ecosim'
-          setMessages((prev) => { const last = [...prev]; const i = last.length - 1; if (i >= 0) { const calls = last[i].toolCalls || []; const take = last[i].reasoning || ''; calls.push({ name: event.data.name, status: 'running', ...(take ? { reasoning: take } : {}), ...(event.data.args ? { args: event.data.args } : {}) }); last[i] = { ...last[i], toolCalls: [...calls], reasoning: '', pageLink: isPlanTool ? '/chat/plan' : isElementTool ? `/chat/agent/elements?element=${encodeURIComponent(elArg)}` : isEcoTool ? '/chat/agent/eco' : last[i].pageLink } }; return last })
+          setMessages((prev) => { const last = [...prev]; const i = last.length - 1; if (i >= 0) { const calls = last[i].toolCalls || []; const take = last[i].reasoning || ''; calls.push({ name: event.data.name, status: 'running', startedAt: Date.now(), ...(take ? { reasoning: take } : {}), ...(event.data.args ? { args: event.data.args } : {}) }); last[i] = { ...last[i], toolCalls: [...calls], reasoning: '', pageLink: isPlanTool ? '/chat/plan' : isElementTool ? `/chat/agent/elements?element=${encodeURIComponent(elArg)}` : isEcoTool ? '/chat/agent/eco' : last[i].pageLink } }; return last })
         }
       } else if (event.type === 'dashboard') {
         // 分析大屏数据就绪：给最近的统筹气泡挂「打开面板」（融合后脚本工具
@@ -1590,7 +1591,12 @@ ${full}
               const c = calls[k]
               if (!hit && c.name === del_name && c.status === 'running') {
                 hit = true
-                calls[k] = { ...c, status: event.data.is_error ? 'error' : 'done', result: event.data.output || '', ...(event.data.args ? { args: event.data.args } : {}) }
+                // T58（2026-12-09）：结算执行时长（秒，1 位小数）并剥离 startedAt——起表
+                // 时间戳是流式内存态，不随 META 落库
+                const { startedAt, ...rest } = c as any
+                const dur = typeof startedAt === 'number' && startedAt > 0
+                  ? Math.max(0, Math.round((Date.now() - startedAt) / 100) / 10) : undefined
+                calls[k] = { ...rest, status: event.data.is_error ? 'error' : 'done', result: event.data.output || '', ...(dur != null ? { duration: dur } : {}), ...(event.data.args ? { args: event.data.args } : {}) }
               }
             }
             last[i] = { ...last[i], toolCalls: calls }

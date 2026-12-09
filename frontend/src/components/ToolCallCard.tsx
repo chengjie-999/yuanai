@@ -1,9 +1,16 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ToolCall } from '../types'
 import { SCRIPT_LABELS } from '../config/agents'
 import MarkdownContent from './MarkdownContent'
 import ZoomableImage from './chat/ZoomableImage'
 import { ChevronDownIcon, ChevronUpIcon } from './icons'
+
+/* T58（2026-12-09）：执行时长展示——<60s 秒制 1 位小数、≥60s 分秒（业界 Manus/Kimi 口径） */
+function fmtDuration(d: number): string {
+  const v = Math.max(0, d)
+  if (v < 60) return `${Math.round(v * 10) / 10}s`
+  return `${Math.floor(v / 60)}m${Math.round(v % 60)}s`
+}
 
 function AnimatedDot() {
   return (
@@ -123,6 +130,16 @@ function ToolCallCard({ call }: { call: ToolCall }) {
   const [expanded, setExpanded] = useState(false)
   // 结果区图片点击放大（统一 ZoomableImage，2026-10-21 清洁2）
   const [zoomSrc, setZoomSrc] = useState<string | null>(null)
+  // T58（2026-12-09）：执行中实时计时（每秒刷新，Manus 同款执行中显示已用时长）；
+  // 结算（done/error）后由 call.duration 一次性渲染，不再走计时器
+  const running = call.status === 'running' && typeof call.startedAt === 'number'
+  const [now, setNow] = useState<number | null>(() => (running ? Date.now() : null))
+  useEffect(() => {
+    if (!running) return
+    setNow(Date.now())
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [running])
   const raw = call.result || ''
   const showBody = call.status === 'done' && !!raw
   const expandable = !!call.args || (showBody && raw.length > 160)
@@ -156,6 +173,17 @@ function ToolCallCard({ call }: { call: ToolCall }) {
             </span>
           ) : cfg.label}
         </span>
+        {/* T58（2026-12-09）：执行中=实时已用时长；结算=单步耗时（Manus 单步 01:07 同款） */}
+        {running && now != null && (
+          <span style={{ fontSize: 11.5, color: 'var(--text-muted)', flexShrink: 0 }}>
+            {fmtDuration((now - (call.startedAt as number)) / 1000)}
+          </span>
+        )}
+        {!running && typeof call.duration === 'number' && (
+          <span style={{ fontSize: 11.5, color: 'var(--text-muted)', flexShrink: 0 }}>
+            {fmtDuration(call.duration)}
+          </span>
+        )}
         {expandable && (
           <span style={{ display: 'flex', color: 'var(--text-muted)', flexShrink: 0 }}>
             {expanded ? <ChevronUpIcon size={13} /> : <ChevronDownIcon size={13} />}

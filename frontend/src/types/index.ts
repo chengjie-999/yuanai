@@ -45,7 +45,8 @@ export interface ToolCall {
   name: string
   status: 'running' | 'done' | 'error'
   result?: string
-  duration?: number
+  duration?: number   // T58（2026-12-09）：执行时长（秒）——前端 tool_start 起表、tool_end 结算
+  startedAt?: number  // 流式内存态起表时间戳（tool_end 结算后剥离，不随 META 落库）
   reasoning?: string  // 本次调用前的思考片段（时序交叉渲染）
   // 工具参数（展示「它执行了什么」）：后端 tool_start 事件直接发 dict，
   // 旧链路/部分路径发 JSON 串——两种形态都兼容（2026-10-21 修复对象渲染崩溃）

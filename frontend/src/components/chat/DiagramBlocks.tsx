@@ -12,6 +12,9 @@ import { LinkIcon, CheckIcon, CopyIcon, DownloadIcon, TerminalIcon } from '../ic
 import { ZoomViewer } from './ZoomableImage'
 import MobileSheetMenu, { type MobileMenuItem } from './MobileSheetMenu'
 import BlockLongPress from './BlockLongPress'
+// Portal 悬浮提示（2026-12-09）：块头按钮在聊天滚动区内，yuan-tip 伪元素气泡
+// 贴容器上缘时被 overflow 裁剪（同 MessageBubble 悬浮遮挡批次）
+import Tooltip from '../common/Tooltip'
 import MarkdownContent, { CodeBlock } from '../MarkdownContent'
 
 /* markdown + 图表/HTML 分段渲染统一口径（T32，2026-12-02）：splitSpecialBlocks
@@ -154,7 +157,8 @@ export function InlineHtmlFrame({ html, onShare }: { html: string; onShare?: () 
             }}>
             {showSource ? '隐藏源码' : '查看源码'}
           </button>
-          <button onClick={copy} className="yuan-tip" data-tip={copied ? '已复制' : '复制源码'}
+          <Tooltip tip={copied ? '已复制' : '复制源码'}>
+          <button onClick={copy}
             aria-label="复制源码"
             style={{
               background: 'none', border: 'none', cursor: 'pointer', padding: 2,
@@ -162,6 +166,7 @@ export function InlineHtmlFrame({ html, onShare }: { html: string; onShare?: () 
             }}>
             {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
           </button>
+          </Tooltip>
           {/* 下载（2026-11-04 用户要求）：自包含完整 HTML（含主题适配），打开即所见；
               下载版注入品牌页脚（用户拍板「下载的 html 有入口」，模型已写的跳过） */}
           <button onClick={() => downloadBlob(
@@ -176,12 +181,14 @@ export function InlineHtmlFrame({ html, onShare }: { html: string; onShare?: () 
           </button>
           {/* 分享（2026-11-29 块菜单统一）：桌面块头与手机长按菜单同构 */}
           {onShare && (
-            <button onClick={onShare} className="yuan-tip" data-tip="分享此消息"
+            <Tooltip tip="分享此消息">
+            <button onClick={onShare}
               aria-label="分享此消息"
               style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2,
                        color: 'var(--text-muted)', display: 'flex' }}>
               <LinkIcon size={13} />
             </button>
+            </Tooltip>
           )}
           </>
         )}
@@ -319,12 +326,14 @@ export function MermaidBlock({ code, onShare }: { code: string; onShare?: () => 
                      color: 'var(--text-muted)', padding: '2px 4px' }}>
             {showSource ? '隐藏源码' : '查看源码'}
           </button>
-          <button onClick={copy} className="yuan-tip" data-tip={copied ? '已复制' : '复制源码'}
+          <Tooltip tip={copied ? '已复制' : '复制源码'}>
+          <button onClick={copy}
             aria-label="复制源码"
             style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2,
                      color: copied ? 'var(--success)' : 'var(--text-muted)', display: 'flex' }}>
             {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
           </button>
+          </Tooltip>
           {/* 下载（2026-11-14 统一）：PNG 通用（微信可发/双击可开）为主，SVG 源文件为辅。
               SVG 的 AI 标识注释放根元素之后（XML 声明前放注释部分查看器解析失败） */}
           {svg && (
@@ -351,12 +360,14 @@ export function MermaidBlock({ code, onShare }: { code: string; onShare?: () => 
           )}
           {/* 分享（2026-11-29 块菜单统一）：桌面块头与手机长按菜单同构 */}
           {onShare && (
-            <button onClick={onShare} className="yuan-tip" data-tip="分享此消息"
+            <Tooltip tip="分享此消息">
+            <button onClick={onShare}
               aria-label="分享此消息"
               style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2,
                        color: 'var(--text-muted)', display: 'flex' }}>
               <LinkIcon size={13} />
             </button>
+            </Tooltip>
           )}
           </>
         )}
@@ -431,12 +442,14 @@ export function SvgBlock({ code, onShare }: { code: string; onShare?: () => void
                      color: 'var(--text-muted)', padding: '2px 4px' }}>
             {showSource ? '隐藏源码' : '查看源码'}
           </button>
-          <button onClick={copy} className="yuan-tip" data-tip={copied ? '已复制' : '复制源码'}
+          <Tooltip tip={copied ? '已复制' : '复制源码'}>
+          <button onClick={copy}
             aria-label="复制源码"
             style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2,
                      color: copied ? 'var(--success)' : 'var(--text-muted)', display: 'flex' }}>
             {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
           </button>
+          </Tooltip>
           {/* 下载（2026-11-14 统一）：PNG 通用为主，SVG 源文件为辅（AI 标识注释放根元素后） */}
           <button onClick={async () => {
             const png = await svgToPngBlob(code)
@@ -458,12 +471,14 @@ export function SvgBlock({ code, onShare }: { code: string; onShare?: () => void
           </button>
           {/* 分享（2026-11-29 块菜单统一）：桌面块头与手机长按菜单同构 */}
           {onShare && (
-            <button onClick={onShare} className="yuan-tip" data-tip="分享此消息"
+            <Tooltip tip="分享此消息">
+            <button onClick={onShare}
               aria-label="分享此消息"
               style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2,
                        color: 'var(--text-muted)', display: 'flex' }}>
               <LinkIcon size={13} />
             </button>
+            </Tooltip>
           )}
           </>
         )}

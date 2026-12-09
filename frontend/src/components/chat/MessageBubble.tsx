@@ -16,6 +16,9 @@ import { LoadingDots, addToken, toSpeechText, splitSpeechSegments, useSecuredUrl
 import { BarChartIcon, BotIcon, ClipboardIcon, PlanetIcon, LinkIcon, CheckIcon, CopyIcon, DownloadIcon, SpeakerIcon, EditIcon, FlagIcon, MoreHorizontalIcon } from '../icons'
 import { isZoomViewerOpen } from './ZoomableImage'
 import MobileSheetMenu, { type MobileMenuItem } from './MobileSheetMenu'
+// Portal 悬浮提示（2026-12-09）：聊天滚动区 yuan-tip 伪元素气泡贴容器上缘时被
+// overflow 裁剪（用户报「悬浮遮挡」）——统一换 body 层 portal 气泡，永不裁剪
+import Tooltip from '../common/Tooltip'
 import BubbleMoreMenu, { type BubbleMoreItem } from './BubbleMoreMenu'
 import BlockLongPress from './BlockLongPress'
 import SourcesBlock from './SourcesBlock'
@@ -497,37 +500,41 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   // 不显眼，用户「结束只能切页面」）。自由复制模式下长按让位系统选词——
   // 点 X 恢复防误触（长按菜单回归）
   const freeSelectChip = freeSelect && (
-    <button onClick={() => setFreeSelect(false)} className="yuan-tip" data-tip="恢复防误触（长按菜单回归）"
-      aria-label="结束自由复制"
-      style={{
-        marginTop: 8, alignSelf: isUser ? (bubbleAlign === 'left' ? 'flex-start' : 'flex-end') : 'flex-start',
-        display: 'flex', alignItems: 'center', gap: 4, border: '1px solid var(--accent)',
-        background: 'var(--accent-light)', color: 'var(--accent)', borderRadius: 999,
-        fontSize: 12, padding: '3px 14px', cursor: 'pointer',
-      }}>
-      结束自由复制
-    </button>
+    <Tooltip tip="恢复防误触（长按菜单回归）"
+      wrapStyle={{ marginTop: 8, alignSelf: isUser ? (bubbleAlign === 'left' ? 'flex-start' : 'flex-end') : 'flex-start' }}>
+      <button onClick={() => setFreeSelect(false)}
+        aria-label="结束自由复制"
+        style={{
+          display: 'flex', alignItems: 'center', gap: 4, border: '1px solid var(--accent)',
+          background: 'var(--accent-light)', color: 'var(--accent)', borderRadius: 999,
+          fontSize: 12, padding: '3px 14px', cursor: 'pointer',
+        }}>
+        结束自由复制
+      </button>
+    </Tooltip>
   )
 
   // 自由复制选区复制 chip（T46）：与结束 chip 同款形态——选中本气泡文字时
   // 浮现（系统工具条缺复制项的浏览器兜底），点按复制所选
   const selectionCopyChip = freeSelect && selText && (
-    <button onClick={() => {
-      void copyText(selText)
-      setSelCopied(true)
-      setTimeout(() => setSelCopied(false), 1500)
-    }} className="yuan-tip" data-tip="复制选中的文字"
-      aria-label="复制所选"
-      style={{
-        marginTop: 8, alignSelf: isUser ? (bubbleAlign === 'left' ? 'flex-start' : 'flex-end') : 'flex-start',
-        display: 'flex', alignItems: 'center', gap: 4, border: '1px solid var(--accent)',
-        background: selCopied ? 'var(--accent)' : 'var(--accent-light)',
-        color: selCopied ? '#fff' : 'var(--accent)', borderRadius: 999,
-        fontSize: 12, padding: '3px 14px', cursor: 'pointer',
-      }}>
-      {selCopied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
-      {selCopied ? '已复制' : '复制所选'}
-    </button>
+    <Tooltip tip="复制选中的文字"
+      wrapStyle={{ marginTop: 8, alignSelf: isUser ? (bubbleAlign === 'left' ? 'flex-start' : 'flex-end') : 'flex-start' }}>
+      <button onClick={() => {
+        void copyText(selText)
+        setSelCopied(true)
+        setTimeout(() => setSelCopied(false), 1500)
+      }}
+        aria-label="复制所选"
+        style={{
+          display: 'flex', alignItems: 'center', gap: 4, border: '1px solid var(--accent)',
+          background: selCopied ? 'var(--accent)' : 'var(--accent-light)',
+          color: selCopied ? '#fff' : 'var(--accent)', borderRadius: 999,
+          fontSize: 12, padding: '3px 14px', cursor: 'pointer',
+        }}>
+        {selCopied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+        {selCopied ? '已复制' : '复制所选'}
+      </button>
+    </Tooltip>
   )
 
   // 气泡内操作行（常显，按钮本体 0.65 → 1 hover 微反馈）；
@@ -569,7 +576,8 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   const bubbleActions = showActions && !isMobile ? (
     <div className="msg-actions" style={{ display: 'flex', gap: 2, justifyContent: 'flex-end', marginTop: 6, marginBottom: -4 }}>
       {hasText && !isUser && !isExec && !isDelegation && (
-        <button onClick={() => toggleRead()} className="yuan-tip" data-tip={readActive ? '打断朗读' : '朗读'} aria-label={readActive ? '打断朗读' : '朗读'}
+        <Tooltip tip={readActive ? '打断朗读' : '朗读'}>
+        <button onClick={() => toggleRead()} aria-label={readActive ? '打断朗读' : '朗读'}
           style={iconBtnStyle(false, readActive)}
           onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
           onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
@@ -589,9 +597,11 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
             </svg>
           )}
         </button>
+        </Tooltip>
       )}
       {hasText && (
-      <button onClick={copyContent} className="yuan-tip" data-tip="复制" aria-label="复制"
+      <Tooltip tip="复制">
+      <button onClick={copyContent} aria-label="复制"
         style={iconBtnStyle(isUser, copied)}
         onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
         onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
@@ -604,13 +614,15 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
           </svg>
         )}
       </button>
+      </Tooltip>
       )}
       {flatExists ? (
         <>
           {!isUser && !isExec && !isDelegation && (
             <>
+            <Tooltip tip={liked ? '取消点赞' : '点赞'}>
             <button onClick={() => onFeedback(msg.msg_id || index, index, 'like')} disabled={loading}
-              className="yuan-tip" data-tip={liked ? '取消点赞' : '点赞'} aria-label={liked ? '取消点赞' : '点赞'}
+              aria-label={liked ? '取消点赞' : '点赞'}
               style={iconBtnStyle(false, !!liked)}
               onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
               onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
@@ -619,8 +631,10 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
                 <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2h0a3.13 3.13 0 0 1 3 3.88Z" />
               </svg>
             </button>
+            </Tooltip>
+            <Tooltip tip={disliked ? '取消点踩' : '点踩（内容不会进入记忆）'}>
             <button onClick={() => onFeedback(msg.msg_id || index, index, 'dislike')} disabled={loading}
-              className="yuan-tip" data-tip={disliked ? '取消点踩' : '点踩（内容不会进入记忆）'} aria-label={disliked ? '取消点踩' : '点踩'}
+              aria-label={disliked ? '取消点踩' : '点踩'}
               style={{ ...iconBtnStyle(false, !!disliked), color: disliked ? 'var(--danger)' : undefined }}
               onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
               onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
@@ -629,39 +643,46 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
                 <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z" />
               </svg>
             </button>
+            </Tooltip>
             {/* 重新生成：只替换本条气泡（2026-10-25 起不再截断其后消息） */}
             {onRegenerate && (
+              <Tooltip tip="重新生成">
               <button onClick={() => onRegenerate(index)} disabled={loading}
-                className="yuan-tip" data-tip="重新生成" aria-label="重新生成"
+                aria-label="重新生成"
                 style={iconBtnStyle(false)}
                 onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
                 onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
                 <svg {...iconProps}><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" /></svg>
               </button>
+              </Tooltip>
             )}
             </>
           )}
           {/* T37-C8 折叠组入口：分享/保存图片/修改/举报/继续生成 在子面板 */}
           {bubbleMoreItems.length > 0 && (
+            <Tooltip tip="更多操作">
             <button ref={moreBtnRef} onClick={() => setMoreOpen((v) => !v)}
-              className="yuan-tip" data-tip="更多操作" aria-label="更多操作"
+              aria-label="更多操作"
               style={iconBtnStyle(isUser)}
               onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
               onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
               <MoreHorizontalIcon size={13} />
             </button>
+            </Tooltip>
           )}
         </>
       ) : (
         // 纯图片消息等无常用平铺入口：折叠项直接平铺（免「⋯」两步）
         bubbleMoreItems.map((it) => (
-          <button key={it.label} onClick={it.onClick} disabled={it.disabled}
-            className="yuan-tip" data-tip={it.label} aria-label={it.label}
+          <Tooltip key={it.label} tip={it.label}>
+          <button onClick={it.onClick} disabled={it.disabled}
+            aria-label={it.label}
             style={iconBtnStyle(isUser)}
             onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
             onMouseLeave={(e) => e.currentTarget.style.opacity = '0.65'}>
             {it.icon}
           </button>
+          </Tooltip>
         ))
       )}
       {moreOpen && bubbleMoreItems.length > 0 && (
@@ -864,8 +885,8 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
               确认即 stopStream 杀掉正在跑的委派（按钮承诺「查看」变成「中断」）；
               执行中看进度靠状态徽章+最近活动，完成后按钮出现 */}
           {onSwitchWindow && !delegationRunning && (
-            <button onClick={() => onSwitchWindow(delegationKind as 'claude' | 'automation', msg.windowSession)} className="yuan-tip"
-              data-tip={`切到 ${AGENT_CONFIG[delegationKind]?.label} 独立窗口查看执行过程`}
+            <Tooltip tip={`切到 ${AGENT_CONFIG[delegationKind]?.label} 独立窗口查看执行过程`}>
+            <button onClick={() => onSwitchWindow(delegationKind as 'claude' | 'automation', msg.windowSession)}
               aria-label={`去${AGENT_CONFIG[delegationKind]?.label}执行窗口`}
               style={{
                 fontSize: 11, fontWeight: 600, padding: '2px 9px', borderRadius: 999, lineHeight: 1.6,
@@ -877,6 +898,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
             >
               去执行窗口 ›
             </button>
+            </Tooltip>
           )}
         </div>
       )}
@@ -934,17 +956,21 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
                     fontSize: 14, padding: '8px 10px', fontFamily: 'inherit', resize: 'vertical',
                     display: 'block', outline: 'none' }} />
                 <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', marginTop: 8 }}>
-                  <button onClick={onEditCancel} className="yuan-tip" data-tip="取消" aria-label="取消"
+                  <Tooltip tip="取消">
+                  <button onClick={onEditCancel} aria-label="取消"
                     style={{ ...iconBtnStyle(true), opacity: 0.9, background: 'rgba(255,255,255,0.15)' }}
                     onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
                     onMouseLeave={(e) => e.currentTarget.style.opacity = '0.9'}>
                     <svg {...iconProps}><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
                   </button>
+                  </Tooltip>
+                  <Tooltip tip="保存">
                   <button onClick={() => onEditConfirm(index, draft)} disabled={!draft.trim()}
-                    className="yuan-tip" data-tip="保存" aria-label="保存"
+                    aria-label="保存"
                     style={{ ...iconBtnStyle(true), background: '#fff', color: 'var(--accent)', opacity: draft.trim() ? 0.95 : 0.5 }}>
                     <svg {...iconProps}><polyline points="20 6 9 17 4 12" /></svg>
                   </button>
+                  </Tooltip>
                 </div>
               </div>
             ) : (
@@ -1201,8 +1227,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
                     .catch(() => {})
                   setTimeout(() => setCopiedLink(false), 1500)
                 }}
-                  className="yuan-tip" data-tip="点击复制此链接（可直接浏览器打开）"
-                  title="复制页面链接" aria-label="复制页面链接"
+                  title="点击复制此链接（可直接浏览器打开）" aria-label="复制页面链接"
                   style={{
                     display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 10px',
                     color: 'var(--text-secondary)', fontSize: 11, cursor: 'pointer', lineHeight: 1,

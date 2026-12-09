@@ -5,10 +5,12 @@
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
-export default function Tooltip({ tip, children, side = 'top' }: {
+export default function Tooltip({ tip, children, side = 'top', wrapStyle }: {
   tip: string
   children: React.ReactElement
   side?: 'top' | 'bottom'
+  // 包裹 span 的样式（chip 类按钮的 flex 定位/间距需从按钮挪到 span，否则布局失效）
+  wrapStyle?: React.CSSProperties
 }) {
   const wrapRef = useRef<HTMLSpanElement>(null)
   const [pos, setPos] = useState<{ x: number; y: number; show: boolean }>({ x: 0, y: 0, show: false })
@@ -29,7 +31,7 @@ export default function Tooltip({ tip, children, side = 'top' }: {
 
   return (
     <>
-      <span ref={wrapRef} style={{ display: 'inline-flex' }}
+      <span ref={wrapRef} style={{ display: 'inline-flex', ...wrapStyle }}
         onMouseEnter={show} onMouseLeave={hide} onMouseDown={hide}>
         {children}
       </span>

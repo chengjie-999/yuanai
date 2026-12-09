@@ -21,6 +21,7 @@ sender(agent) → token/reasoning → tool_start/tool_end → done
 
 import argparse
 import asyncio
+import codecs
 import json
 import logging
 import os
@@ -557,8 +558,23 @@ class ClaudeBridgeHandler:
         hb_task = asyncio.create_task(_heartbeat())
         try:
             assert proc.stdout is not None
-            async for raw in proc.stdout:
-                line = raw.decode("utf-8", errors="replace").strip()
+
+            # 2026-12-09 修复：stdout 按字节块到达，块边界会切断多字节 UTF-8
+            # 字符——直接 errors="replace" 解码会在中文处插 � 乱码（用户报
+            # 「CC 窗口对话乱码」）。增量解码器跨块续解 + 按行缓冲。
+            async def _iter_lines():
+                _dec = codecs.getincrementaldecoder("utf-8")(errors="replace")
+                _buf = ""
+                async for _raw in proc.stdout:
+                    _buf += _dec.decode(_raw)
+                    while "\n" in _buf:
+                        _line, _buf = _buf.split("\n", 1)
+                        yield _line
+                if _buf:
+                    yield _buf
+
+            async for line in _iter_lines():
+                line = line.strip()
                 if not line:
                     continue
                 try:

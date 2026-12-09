@@ -82,7 +82,7 @@ _SENDER_META = {
     "collection": ("数据采集 Agent", "#00695c"),
     "automation": ("自动化 Agent", "#e65100"),
     "claude": ("Claude Code", "#d97757"),
-    "cloud_fallback": ("云端兜底", "#64748b"),
+    "cloud_fallback": ("云端小元", "#64748b"),  # T57（2026-12-09）去「兜底」贬义标注
     "planet": ("知识星球", "#6a9955"),
     "plan": ("计划", "#0b7285"),
 }

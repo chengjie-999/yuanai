@@ -154,7 +154,7 @@ def test_share_sender_labels():
         {"role": "assistant", "content": "\x00META\x00{\"s\":\"automation\"}\x00浏览器任务完成"},
         {"role": "assistant", "content": "你好，我是小元AI"},  # 缺省 → orchestrator
     ])
-    assert "云端兜底" in html and "#64748b" in html
+    assert "云端小元" in html and "#64748b" in html  # T57 去「兜底」标注
     assert "Claude Code" in html and "#d97757" in html
     assert "自动化 Agent" in html and "#e65100" in html
     assert "小元AI" in html and "#2563eb" in html

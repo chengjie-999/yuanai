@@ -82,7 +82,10 @@ class TestEntertainmentMode:
 
         assert resp.status_code == 200
         assert called.get("yes") is True  # 工作模式走桥接尝试
-        assert "本地智能体离线" in captured["system"]  # 回退提示（旧行为不变）
+        # T57（2026-12-09 用户拍板「云端才是核心」）：回退提示去掉「本地智能体
+        # 离线」标注——云端即主身份
+        assert "在云端直接为用户服务" in captured["system"]
+        assert "本地智能体离线" not in captured["system"]
 
 
 class TestEntertainmentVoice:

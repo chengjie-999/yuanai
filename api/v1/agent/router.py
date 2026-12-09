@@ -193,6 +193,30 @@ def _get_agent_status(request: Request, include_activities: bool = False) -> lis
                 entry["activities"] = _merged_activities(bridge_id)
             result.append(entry)
 
+    # T57（2026-12-09 用户拍板「检测用户有没有本地，不要用户有了还给他安装包」）：
+    # 已绑定但离线的设备也进用户侧清单（online=False）——前端据此区分
+    # 「有本地未启动」与「没有本地」，悬浮提示不再给已装用户推安装包。
+    if payload and not is_admin:
+        bound = _get_bound_agent_id(int(payload["user_id"]))
+        if bound and not any(e["agent_id"] == bound for e in result):
+            name = f"设备{bound}"
+            try:
+                from db.session import get_db, AgentDevice
+                db = get_db()
+                with db.session() as sess:
+                    dev = sess.query(AgentDevice).filter_by(id=int(bound)).first()
+                    if dev:
+                        name = dev.machine_name or name
+            except Exception:
+                pass
+            result.append({
+                "agent_id": bound,
+                "agent_name": name,
+                "capabilities": [],
+                "online": False,
+                "last_heartbeat": "",
+            })
+
     # O3（2026-10-26）：REST 上报的离线设备活动（yuancc hooks 无 WS 连接）——
     # 设备离线也把「在干活」展示出来（标注离线上报）
     if include_activities:

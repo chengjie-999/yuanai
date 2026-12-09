@@ -295,6 +295,8 @@ export default function ChatPage({ user }: { user?: any }) {
   }, [])
   const [localOnline, setLocalOnline] = useState(false)
   const [claudeOnline, setClaudeOnline] = useState(false)
+  // T57（2026-12-09）：有没有本地设备（在线+离线绑定均算）——侧栏提示分流用
+  const [hasLocalDevice, setHasLocalDevice] = useState(false)
   // T30 P1-6（2026-11-30）：本地 agent 动态清单（/agent/status 用户侧注册表）
   // + 统筹待审批红点计数——侧栏智能体清单数据源（能力声明/在线/红点）
   const [localAgents, setLocalAgents] = useState<any[]>([])
@@ -947,9 +949,14 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
         const data = await res.json()
         if (Array.isArray(data)) {
           setLocalAgents(data)
-          const hasLocal = data.some((a: any) => !(a.capabilities || []).includes('claude_code'))
-          const hasBridge = data.some((a: any) => (a.capabilities || []).includes('claude_code'))
+          // T57（2026-12-09）：/agent/status 现含「已绑定但离线」设备条目
+          //（online=false）——在线判定必须带 a.online，否则离线设备会把本地
+          // 误判为在线；hasLocalDevice=有没有本地（在线+离线绑定均算），
+          // 侧栏悬浮提示据此分流（有本地→引导启动，不推安装包）
+          const hasLocal = data.some((a: any) => a.online && !(a.capabilities || []).includes('claude_code'))
+          const hasBridge = data.some((a: any) => a.online && (a.capabilities || []).includes('claude_code'))
           setLocalOnline(hasLocal)
+          setHasLocalDevice(data.length > 0)
           // 本机 Agent 是二合一进程（统筹 + Claude 分支），在线即可用 ⌘ 模式；
           // 独立桥接进程在线时同样点亮
           setClaudeOnline(hasBridge || hasLocal)
@@ -2391,7 +2398,7 @@ ${full}
     `}</style>
     <div style={{ height: '100%', display: 'flex', position: 'relative' }}>
       <Sidebar sessions={sessions} currentSid={currentSid} sidebarOpen={sidebarOpen} isMobile={isMobile}
-        agents={windowAgentRows} orchestratorBadge={pendingApprovalCount}
+        agents={windowAgentRows} orchestratorBadge={pendingApprovalCount} hasLocalDevice={hasLocalDevice}
         activeKind={agentKind} onSwitchKind={handleSwitchKind} showSwitcher={!entMode}
         onNewSession={handleNewSession} onSelect={handleSelectSession} onDelete={handleDeleteSession} onRename={handleRenameSession} onDemoteMain={handleDemoteMain} onOpenTrash={openTrash} onShare={handleShareSession} />
 

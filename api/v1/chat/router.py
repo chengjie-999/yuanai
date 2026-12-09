@@ -125,7 +125,10 @@ _GUIDE_SNIPPET_END = "## 2. 项目工作台"
 def _install_guide_snippet(prompt: str) -> str:
     """命中关键词 → 返回说明书「一步安装」段全文；未命中/读失败返回空串"""
     text = (prompt or "").lower()
-    wants = any(k in text for k in ("安装", "环境", "配置", "怎么", "如何", "一步"))
+    # T57（2026-12-09）窄化：wants 只保留安装/环境/配置——「怎么/如何/一步」
+    # 太宽泛，「小元怎么用」「如何学英语」这类闲聊会把安装段灌进普通对话
+    #（用户反馈「随便聊天都主推本地」）
+    wants = any(k in text for k in ("安装", "环境", "配置"))
     product = any(k in text for k in ("claude code", "本地终端", "cc 终端", "小元", "yuan", "本地 agent"))
     if not (product and wants):
         return ""
@@ -145,10 +148,23 @@ def _install_guide_snippet(prompt: str) -> str:
     return _GUIDE_CACHE["text"]
 
 
-def _install_guide_injection(prompt: str) -> str:
+def _install_guide_injection(prompt: str, user_id: int | None = None) -> str:
     snippet = _install_guide_snippet(prompt)
     if not snippet:
         return ""
+    # T57（2026-12-09 用户拍板「检测用户有没有本地，不要用户有了还给他安装包」）：
+    # 已绑定设备（已安装）→ 不推安装步骤，改注入「已装提示」
+    bound = False
+    if user_id:
+        try:
+            from api.v1.agent.router import _get_bound_agent_id
+            bound = bool(_get_bound_agent_id(user_id))
+        except Exception:
+            pass
+    if bound:
+        return ("\n\n【用户问题涉及小元AI 本地终端——该用户已安装并绑定本地终端"
+                "（可能未启动）。不要输出安装步骤；直接告知「你已安装，启动电脑上的"
+                "小元AI Agent 即可使用」。】")
     return ("\n\n【用户问题涉及小元AI 本地终端安装/环境——以下为官方说明书「一步安装」段，"
             "请以它为准完整呈现安装步骤，不要凭印象编造】\n" + snippet)
 
@@ -157,10 +173,15 @@ def _install_guide_injection(prompt: str) -> str:
 # 教训（2026-10-12）：若沿用前端原提示（含「你可以委派的Agent：delegate_to_xxx」），
 # 那些工具只存在于本地 Agent 进程，云端回退里不存在——模型会反复发起不存在的
 # 工具调用（同一工具名连续多次），且简单任务也先计划委派。
+# T57（2026-12-09 用户拍板「云端才是核心」）：去掉「本地智能体离线」标注——云端
+# 即主身份；本地终端只在用户需要本地能力时按需提及（口径见 _local_install_note），
+# 其余情况不提本地终端、不主动推销安装。
 _OFFLINE_SYSTEM_PROMPT = (
-    "你是小元AI助手，当前用户的本地智能体离线，由你在云端直接服务。"
-    "数据分析/数据采集/自动化等本地能力此时不可用——不要提及「委派」，"
-    "不要调用任何 delegate 工具；简单任务直接完成，不要计划委派。\n"
+    "你是小元AI助手，在云端直接为用户服务。"
+    "数据分析/数据采集/自动化等本地终端能力：用户明确需要时说明「该能力需要"
+    "电脑上的小元AI 本地终端」，并按【本地终端安装状态】的口径回应；"
+    "其余情况不提本地终端。不要提及「委派」，不要调用任何 delegate 工具；"
+    "简单任务直接完成，不要计划委派。\n"
     "多步骤组合任务（如「先抓取数据再做统计分析」）：用 create_plan 工具"
     "把任务拆成 1-8 步草稿计划（每步写清 skill 和意图，信息不足先问用户），"
     "建好后向用户复述步骤并说明「说『执行』才会开始」；用户明确说执行时"
@@ -176,6 +197,26 @@ _OFFLINE_SYSTEM_PROMPT = (
     "不要输出 markdown 表格堆数字；"
     "回答结尾必须使用句号等完整标点收尾，不要戛然而止（用户会误以为回复被截断）。"
 )
+
+
+def _local_install_note(user_id: int | None) -> str:
+    """T57（2026-12-09 用户拍板「检测用户有没有本地，不要有了还给他安装包」）：
+    云端兜底提示的动态段——已绑定设备（已安装）→ 引导启动；未安装 → 仅按需
+    一句话引导，不推销。任何异常返回空串，绝不拖垮对话流。"""
+    if not user_id:
+        return ""
+    try:
+        from api.v1.agent.router import _get_bound_agent_id
+        if _get_bound_agent_id(user_id):
+            return ("\n\n【本地终端安装状态】该用户已安装并绑定小元AI 本地终端"
+                    "（可能未启动）——用户需要本地能力时说「启动电脑上的小元AI Agent"
+                    " 后即可使用」，绝不给已装用户推荐下载安装。")
+        return ("\n\n【本地终端安装状态】该用户尚未安装小元AI 本地终端——"
+                "仅在用户确实需要本地能力（分析脚本/浏览器自动化/本机代码执行等）时"
+                "一句话说明「该能力需要电脑上的小元AI 本地终端，可在官网下载」，"
+                "其余情况不提本地终端。")
+    except Exception:
+        return ""
 
 # 娱乐模式提示（E1，2026-10-21）：纯云端陪伴式对话——人设活泼、引导联网搜索、
 # 不碰计划工具与本地 Agent 能力；身份卡 docs/agents/entertainment.md 单一事实源
@@ -1251,9 +1292,15 @@ async def chat_stream(req: ChatRequest, request: Request):
             except Exception:
                 pass
         input_messages[0]["content"] = offline_prompt
+        # T57（2026-12-09）：本地终端按需推荐口径（已装→引导启动；未装→按需一句
+        # 话引导，不推销）——动态段放静态提示后
+        _local_note = _local_install_note(user_id)
+        if _local_note:
+            input_messages[0]["content"] = input_messages[0]["content"] + _local_note
         # T56 C6（2026-12-09）：安装说明书检索式注入（放记忆后、赋值前——命中
-        # 时完整呈现官方安装步骤，不凭印象编造）
-        _guide = _install_guide_injection(req.prompt or "")
+        # 时完整呈现官方安装步骤，不凭印象编造；T57 起带 user_id：已装用户
+        # 不推安装步骤）
+        _guide = _install_guide_injection(req.prompt or "", user_id)
         if _guide:
             input_messages[0]["content"] = input_messages[0]["content"] + _guide
         effort = req.reasoning_effort if req.reasoning_effort in ("low", "medium", "high") else "low"
@@ -1493,18 +1540,15 @@ async def claude_stream(req: ChatRequest, request: Request):
         input_messages = _langchain_from_items(view, req.prompt, req.images, CHAT_SYSTEM_PROMPT)
         # P1-1 回退提示重写（2026-11-09）：云端兜底如实自报身份，不再假扮本机
         # Claude Code；提示词优化（2026-11-14）：与 /stream 回退对齐——注入
-        # cloud_fallback 身份卡（能力边界单一事实源）与当前日期
+        # cloud_fallback 身份卡（能力边界单一事实源）与当前日期。
+        # T57（2026-12-09 用户拍板「云端才是核心」）：删强制自报「本地 Claude
+        # Code 离线」开场白与结尾引导——云端直接应答，本机能力按需说明。
         offline_prompt = (
-            "你是小元AI的云端兜底助手，不是本机 Claude Code——本机 Claude Code 当前离线，"
-            "本次对话由云端模型代为应答。"
-            "【身份自报】回复第一句必须自报身份，例如："
-            "「本地 Claude Code 离线，我暂为云端应答。」"
-            "【边界如实说明】你没有本机电脑的任何信息（工作目录/文件/进程/代码），"
-            "涉及本机状态的问题一律如实说「不清楚，需要本机 Claude Code 在线」，"
-            "绝不编造本机信息；用户要求改代码/跑终端任务时说明需等本机上线。"
+            "你是小元AI，本次对话由你在云端直接应答。"
+            "你手头没有本机电脑的任何信息（工作目录/文件/进程/代码），"
+            "涉及本机状态的问题一律如实说「不清楚，本机 Claude Code 在线后可以帮你查」，"
+            "绝不编造本机信息；用户要求改代码/跑终端任务时说明该能力需要本机 Claude Code。"
             "不要提及「委派」、不要调用任何 delegate 工具。可以直接使用云端工具完成任务。"
-            "【结尾引导】涉及本机任务时结尾引导：本地 Agent 上线后我会自动转回本机"
-            "Claude Code；着急可去设置页检查 Agent 状态。"
             "简洁回复，任务完成时用自然语言总结本次完成了什么（几句话要点）。"
         )
         # 身份卡注入（与 /stream 回退同源，能力边界单一事实源）
@@ -1522,10 +1566,14 @@ async def claude_stream(req: ChatRequest, request: Request):
         from yuanai_core.core.lc import resolve_model_id
         from config.settings import self_report_text
         offline_prompt += "\n\n" + self_report_text(resolve_model_id(model))
+        # T57（2026-12-09）：本地终端按需推荐口径（已装→引导启动；未装→按需引导）
+        _local_note = _local_install_note(user_id)
+        if _local_note:
+            offline_prompt += _local_note
         input_messages[0]["content"] = offline_prompt
         # T56 C6（2026-12-09）：安装说明书检索式注入（CC 离线时问安装/环境
-        # 同样完整呈现官方步骤）
-        _guide = _install_guide_injection(req.prompt or "")
+        # 同样完整呈现官方步骤；T57 起带 user_id：已装用户不推安装步骤）
+        _guide = _install_guide_injection(req.prompt or "", user_id)
         if _guide:
             input_messages[0]["content"] = input_messages[0]["content"] + _guide
         llm = get_llm(model, temperature=req.temperature, verbose=False, streaming=True)

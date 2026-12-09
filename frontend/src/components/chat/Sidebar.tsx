@@ -3,11 +3,14 @@ import type { SessionInfo } from './helpers'
 import { groupSessions } from './helpers'
 import { PlusIcon, TrashIcon, PinIcon, SearchIcon, EditIcon, ArchiveIcon, LinkIcon, FlagIcon } from '../icons'
 
-export default function Sidebar({ sessions, currentSid, sidebarOpen, isMobile, agents, orchestratorBadge, activeKind, onSwitchKind, showSwitcher, onNewSession, onSelect, onDelete, onRename, onDemoteMain, onOpenTrash, onShare }: {
+export default function Sidebar({ sessions, currentSid, sidebarOpen, isMobile, agents, orchestratorBadge, hasLocalDevice, activeKind, onSwitchKind, showSwitcher, onNewSession, onSelect, onDelete, onRename, onDemoteMain, onOpenTrash, onShare }: {
   sessions: SessionInfo[]; currentSid: string; sidebarOpen: boolean; isMobile: boolean
   // T42（2026-12-05）自动化下线：清单只剩 CC；automation 仅历史窗口渲染态
   agents: { key: 'claude'; label: string; fullLabel: string; color: string; online: boolean; tip: string }[]
   orchestratorBadge: number
+  // T57（2026-12-09）：有没有本地设备（在线+离线绑定均算）——离线悬浮提示分流：
+  // 有本地→引导启动，不推安装包（用户拍板「不要用户有了还给他安装包」）
+  hasLocalDevice: boolean
   // T53（2026-12-09）加 feedback=问题反馈窗口（云端对话形态，全员开放）
   activeKind: 'chat' | 'claude' | 'automation' | 'feedback'
   onSwitchKind: (kind: 'chat' | 'claude' | 'automation' | 'feedback') => void
@@ -75,7 +78,7 @@ export default function Sidebar({ sessions, currentSid, sidebarOpen, isMobile, a
                 <button key={a.key} onClick={() => onSwitchKind(a.key)} aria-label={`切换到${a.fullLabel}`}
                   disabled={offline}
                   className="yuan-tip yuan-tip-down"
-                  data-tip={offline ? '本地 Agent 未运行：请前往「本地 Agent」页下载安装' : (a.tip || undefined)}
+                  data-tip={offline ? (hasLocalDevice ? '本机 Agent 未运行：启动电脑上的小元AI Agent 即可' : '本地 Agent 未运行：请前往「本地 Agent」页下载安装') : (a.tip || undefined)}
                   title={offline || a.tip ? undefined : a.fullLabel}
                   style={{
                     flex: 1, minWidth: 0, padding: '6px 2px 5px', borderRadius: 8,

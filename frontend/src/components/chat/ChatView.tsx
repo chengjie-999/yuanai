@@ -161,7 +161,8 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
       }}>
         <div style={{ maxWidth: 720, width: '100%' }}>
           {/* P1-3（2026-11-09）：CC 私聊窗桥接状态徽标——在线=棕「Claude Code 本机」/
-              离线=灰「云端兜底应答」，让用户一眼知道对面是不是本机 CC */}
+              离线=灰「Claude Code · 云端模式」（T57 2026-12-09 改文案：云端才是核心，
+              不再用「离线/兜底」贬义标注），让用户一眼知道对面是不是本机 CC */}
           {dmTarget === 'claude' && (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, marginBottom: 10 }}>
               <div style={{ display: 'flex', justifyContent: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -175,7 +176,7 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
                     ? `color-mix(in srgb, ${AGENT_CONFIG.claude.color} 35%, transparent)`
                     : 'var(--border-light)'}`,
                 }}>
-                  {claudeOnline ? 'Claude Code 本机' : 'Claude Code 离线 · 云端兜底应答'}
+                  {claudeOnline ? 'Claude Code 本机' : 'Claude Code · 云端模式'}
                 </span>
                 {/* P3-5 执行观测面：电脑执行状态 + 最近活动（/chat/cc-activity 15s 轮询） */}
                 {claudeOnline && ccActivity?.latest?.message && (

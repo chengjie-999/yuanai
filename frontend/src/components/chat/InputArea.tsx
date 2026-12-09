@@ -23,7 +23,7 @@ export default function InputArea({ input, setInput, loading, handleSend, images
   images: string[]; setImages: (v: string[] | ((p: string[]) => string[])) => void
   currentSid: string
   sessions: SessionInfo[]; messages: ChatMessage[]
-  agentKind: 'chat' | 'claude' | 'automation'
+  agentKind: 'chat' | 'claude' | 'automation' | 'feedback'
   onStartVoiceCall: () => void
   entMode: boolean; toggleEntMode: () => void
   onStop: () => void
@@ -207,7 +207,7 @@ export default function InputArea({ input, setInput, loading, handleSend, images
               T33-C2（2026-12-03）：触屏+对话窗口+语音模式且无内容 → 微信式
               「按住 说话」条替换输入框（右侧键盘图标切回打字） */}
           <div style={{ display: 'flex', alignItems: 'flex-end', padding: '4px 4px 4px 16px' }}>
-            {isTouch && agentKind === 'chat' && voiceMode && !input.trim() && !loading ? (
+            {isTouch && (agentKind === 'chat' || agentKind === 'feedback') && voiceMode && !input.trim() && !loading ? (
               <>
                 <button
                   onPointerDown={hold.startRecording}
@@ -327,7 +327,7 @@ export default function InputArea({ input, setInput, loading, handleSend, images
                 onMouseLeave={(e) => { if (!readOnly) e.currentTarget.style.opacity = '0.7' }}
               ><PaperclipIcon size={17} /></button>
               {/* 多窗口 P2：语音仅对话窗口——执行窗口是任务下发，无语音通话 */}
-              {agentKind === 'chat' && (
+              {(agentKind === 'chat' || agentKind === 'feedback') && (
               <button onClick={onStartVoiceCall} className="yuan-tip chat-tool-icon-btn" data-tip="语音通话" aria-label="语音通话"
                 style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: '7px', lineHeight: 1, opacity: 0.7, transition: 'opacity 0.15s', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: 32, minHeight: 32 }}
                 onMouseEnter={(e) => { e.currentTarget.style.opacity = '1' }}
@@ -359,7 +359,7 @@ export default function InputArea({ input, setInput, loading, handleSend, images
                                                         {/* 工具行右侧（2026-11-14 用户拍板「都用子页面」）：只留工作/娱乐
                   两字分段 + 设置齿轮（打开设置页浮窗——模型/推理强度/执行位置/
                   数据集全部子页面化，输入区不再堆设置） */}
-              {agentKind === 'chat' && (
+              {(agentKind === 'chat' || agentKind === 'feedback') && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', border: '1px solid var(--border)', borderRadius: 999, overflow: 'hidden' }}>
                   <button onClick={() => { if (entMode) { toggleEntMode(); flashTip('已切换：工作模式') } }} aria-label="工作模式"
@@ -401,7 +401,7 @@ export default function InputArea({ input, setInput, loading, handleSend, images
               {/* 执行窗口（CC/自动化）右侧：只读「本机执行」徽标（借鉴 Cursor 每视图
                   有明确状态标识；模型由 Agent 端固定——CC 走桥接配置、自动化固定
                   豆包 pro，网页端不提供选择避免误导） */}
-              {agentKind !== 'chat' && (
+              {(agentKind === 'claude' || agentKind === 'automation') && (
                 <span title="执行窗口固定在本机 Agent 执行（模型由 Agent 端配置）" aria-label="本机执行"
                   style={{ fontSize: 11.5, padding: '3px 10px', borderRadius: 999,
                     border: '1px solid var(--border)', color: 'var(--text-muted)',
@@ -416,7 +416,7 @@ export default function InputArea({ input, setInput, loading, handleSend, images
       </div>
       {/* 微信式按住说话浮层（T33-C2）：纯展示（pointer-events:none），
           手势全部挂在「按住 说话」条上（pointer capture 路由） */}
-      {isTouch && agentKind === 'chat' && (
+      {isTouch && (agentKind === 'chat' || agentKind === 'feedback') && (
         <HoldToTalkOverlay phase={hold.phase} slideZone={hold.slideZone}
           statusText={hold.statusText} elapsed={hold.elapsed} />
       )}

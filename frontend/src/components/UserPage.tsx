@@ -1,5 +1,4 @@
 import { useState, useRef } from 'react'
-import { Link } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { updateProfile, changePassword, deleteAccount, uploadAvatar } from '../api'
 import { useIsMobile } from '../hooks/useIsMobile'
@@ -180,23 +179,11 @@ export default function UserPage({ user, onLogout }: { user: any; onLogout: () =
           {nameMsg && (
             <div style={{ padding: '0 20px 14px', fontSize: 12, color: 'var(--success)' }}>{nameMsg}</div>
           )}
-          {/* T39（2026-12-04）：本机 Agent 行仅对开放本地能力者可见（普通用户=
-              纯云端体验，本地概念不出现）；充值入口对所有用户常驻——本地页入口
-              对普通用户隐藏后，这里是站内充值中心的直达路径 */}
-          {user?.has_local_access !== false && (
-            <div style={C.row}>
-              <div>
-                <div style={C.label}>本机 Agent</div>
-                <div style={C.hint}>安装请到「Agent 页」下载并粘贴安装码；开发者见终端指南</div>
-              </div>
-            </div>
-          )}
           <div style={C.row}>
             <div>
-              <div style={C.label}>用量与充值</div>
-              <div style={C.hint}>查看用量明细、余额与充值</div>
+              <div style={C.label}>本机 Agent</div>
+              <div style={C.hint}>安装请到「Agent 页」下载并粘贴安装码；开发者见终端指南</div>
             </div>
-            <Link to="/chat/billing" style={{ fontSize: 13, color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>去充值中心</Link>
           </div>
         </div>
 

@@ -9,6 +9,7 @@ import AgentsTab from './AgentsTab'
 import AgentDevicesTab from './AgentDevicesTab'
 import SessionsTab from './SessionsTab'
 import ReportsTab from './ReportsTab'
+import UserChatsTab from './UserChatsTab'  // T53 用户对话管理（2026-12-09）
 import ModelsTab from './ModelsTab'
 import WebsitesTab from './WebsitesTab'
 import DatasetsTab from './DatasetsTab'
@@ -38,6 +39,7 @@ const NAV_GROUPS: { label: string; icon: React.ReactNode; items: { key: string; 
     icon: <GIcon d={<><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></>} />,
     items: [
       { key: 'users', label: '用户管理' },
+      { key: 'user-chats', label: '用户对话' },
       { key: 'sessions', label: '会话记录' },
       { key: 'reports', label: '举报工单' },
     ],
@@ -97,6 +99,19 @@ function AdminPageInner({ isAdmin }: { isAdmin: boolean }) {
       .catch(() => {})
   }
   useEffect(() => { refreshPendingReview() }, [])
+  // T54（2026-12-09）举报工单待处理红点：AI 自动审核 + 用户举报未处理数（30s 轮询）
+  const [pendingReports, setPendingReports] = useState(0)
+  useEffect(() => {
+    const poll = () => {
+      fetch('/api/v1/admin/reports?status=pending', { headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` } })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => { if (Array.isArray(d)) setPendingReports(d.length) })
+        .catch(() => {})
+    }
+    poll()
+    const t = setInterval(poll, 30000)
+    return () => clearInterval(t)
+  }, [])
   // Extract current tab from URL path: /admin/dashboard → dashboard
   const currentTab = location.pathname.split('/').pop() || 'dashboard'
 
@@ -141,6 +156,14 @@ function AdminPageInner({ isAdmin }: { isAdmin: boolean }) {
                   lineHeight: '16px', textAlign: 'center', padding: '0 4px', marginLeft: 6,
                 }}>1</span>
               )}
+              {/* T54 举报工单待处理红点（AI 自动审核 + 用户举报） */}
+              {t.key === 'reports' && pendingReports > 0 && (
+                <span style={{
+                  display: 'inline-block', minWidth: 16, height: 16, borderRadius: 8,
+                  background: 'var(--danger)', color: '#fff', fontSize: 10.5,
+                  lineHeight: '16px', textAlign: 'center', padding: '0 4px', marginLeft: 6,
+                }}>{pendingReports > 99 ? '99+' : pendingReports}</span>
+              )}
             </button>
           ))}
         </div>
@@ -164,6 +187,10 @@ function AdminPageInner({ isAdmin }: { isAdmin: boolean }) {
             }}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>{group?.icon} {t.label}
               {t.key === 'release' && pendingReview && (
                 <span style={{ display: 'inline-block', minWidth: 16, height: 16, borderRadius: 8, background: 'var(--danger)', color: '#fff', fontSize: 10.5, lineHeight: '16px', textAlign: 'center', padding: '0 4px' }}>1</span>
+              )}
+              {/* T54 举报工单待处理红点（移动端 chip 同款） */}
+              {t.key === 'reports' && pendingReports > 0 && (
+                <span style={{ display: 'inline-block', minWidth: 16, height: 16, borderRadius: 8, background: 'var(--danger)', color: '#fff', fontSize: 10.5, lineHeight: '16px', textAlign: 'center', padding: '0 4px' }}>{pendingReports > 99 ? '99+' : pendingReports}</span>
               )}
             </span></button>
         )
@@ -198,6 +225,7 @@ function AdminPageInner({ isAdmin }: { isAdmin: boolean }) {
             <Route path="agents" element={<AgentsTab />} />
             <Route path="agent-devices" element={<AgentDevicesTab />} />
             <Route path="sessions" element={<SessionsTab />} />
+            <Route path="user-chats" element={<UserChatsTab />} />
             <Route path="reports" element={<ReportsTab />} />
             <Route path="user-analytics" element={<UserAnalyticsTab />} />
             <Route path="chat-analytics" element={<ChatAnalyticsTab />} />

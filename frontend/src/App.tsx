@@ -158,15 +158,10 @@ function AppLayout() {
           <AutoReadToggle />
           {/* 主题手动切换入口已移除（2026-11-25 用户拍板「仅 AI 自主调整」）——
               主题跟随登录时服务端保存值 + AI 的 set_theme 工具自主切换 */}
-          {/* 手机端也显示本地 Agent 在线状态（能力清单小屏自动隐藏）。
-              T39（2026-12-04）：仅对开放本地能力者（admin/设备绑定/桥接白名单，
-              服务端 has_local_access）显示——普通用户=纯云端体验，全程不见
-              本地 Agent 字样/入口 */}
-          {user?.has_local_access !== false && (
-            <Link to="/chat/agent" style={{ textDecoration: 'none' }}>
-              <AgentStatus userId={user?.id} />
-            </Link>
-          )}
+          {/* 手机端也显示本地 Agent 在线状态（能力清单小屏自动隐藏） */}
+          <Link to="/chat/agent" style={{ textDecoration: 'none' }}>
+            <AgentStatus userId={user?.id} />
+          </Link>
           {/* T48（2026-12-08）：顶栏头像改为账号切换器下拉（Google/淘宝式
               双入口之一）——头像+昵称点开：当前账号进用户页、已存账号免密切换、
               添加账号、退出登录（原「头像=用户页入口」语义保留在菜单首行） */}
@@ -186,7 +181,7 @@ function AppLayout() {
             <Route path="/" element={<ChatPage key={resetKey} user={user} />} />
             <Route path="/user" element={<UserPage user={user} onLogout={logout} />} />
             <Route path="/settings" element={<SettingsPage />} />
-            <Route path="/agent" element={<AgentPage userId={user?.id} hasLocalAccess={user?.has_local_access !== false} />} />
+            <Route path="/agent" element={<AgentPage userId={user?.id} />} />
             <Route path="/billing" element={<BillingPage />} />
             <Route path="/agent/analysis" element={<AgentAnalysisPage />} />
             <Route path="/agent/knowledge" element={<AgentKnowledgePage />} />

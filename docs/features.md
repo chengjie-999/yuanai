@@ -41,7 +41,7 @@
 
 **小元体验批次·对话界面三项（T37，2026-12-04，方案 plans/yuan-cc-experience-2026-12.md）**：①**节奏层 v2（C4，用户拍板「获取 AI 全部内容后慢慢的展示」）**——展示速度从打字节奏 30 字/秒改为**人的阅读速度**（默认 1x=8 字/秒，设置页「展示节奏」卡可调 0.5x–2x，localStorage chatPaceMode/chatPaceSpeed）；**拿全后缓冲重放**（replay 默认模式：done 前 token 只进缓冲，done/stop/error 后 40ms tick 按阅读速度逐字揭示，后台标签节流也走到终点；委派 tool 换泡前保流序条件化 flush）；朗读同 tick 同步（视觉与朗读同速）；停止语义（生成中停止=按阅读速度揭示完缓冲再收尾；重放中停止=快进立即揭示完，均不丢内容）；边到边 stream 模式保留可选项。②**桌面打磨五项（C6，T34-B 并入）**——AI 气泡底色独立变量 `--bubble-ai-bg`（亮 `#cbd5e1` 加深一档 / 暗 `#1c2d4a` 抬升面，页面底对比更清晰；exec/委派/用户气泡不变）；深色模式走查（Playwright 深浅双主题 dump 实测达标）；色点保留/exec 全宽左色条/停止按钮位=零改动（拍板）。③**气泡操作图标收敛（C8，用户指令「保留5个常用的，多余的折叠」）**——操作行 10 图标 → 常用 5 平铺 +「⋯」三点折叠子面板，双端同构：桌面 flat 5=朗读/复制/点赞/点踩/重新生成，折叠=分享/保存图片/修改/举报/继续生成（BubbleMoreMenu 锚定弹层：portal+锚点定位+视口边缘向上翻转+透明遮罩点外即关）；移动长按 sheet 常用 5=朗读/复制/自由复制/点赞/点踩（自由复制保留常用区=核心入口不藏二级），「⋯ 更多操作」展开折叠组（分享/保存图片/修改/举报/重新生成/继续生成/下载 HTML/下载图表 PNG）；折叠空平铺提升规则（纯图片消息等无常用入口时折叠项直接平铺，免两步）；零改动=编辑态保存/取消、委派卡「去执行窗口」、自由复制结束 chip。
 
-**屏幕监控卡 T41 + 自动化重构 T42（2026-12-05，方案 plans/agent-screen-monitor-2026-12.md + plans/automation-playwright-refactor-2026-12.md，用户立项「自动化智能体是不是有一个电脑显示的监控，看看能不能加到本地智能体页面」+「selenium重构吧」）**：①**屏幕监控卡**——本机 `ws_client` 新增 take_screenshot 消息（线程执行 mss 全屏截图 + JPEG + 最大宽 1280 等比缩放 + list_monitors 一并带回）→ 云端 `POST /agent/screenshot`（`_require_bound_agent` + T39 has_local_access 双守卫，不落库单次即焚，5s 超时）→ AgentPage「屏幕监控」卡（hasLocalAccess 且本机在线才渲染；显示器下拉 + 立即截图 + ZoomableImage 放大 + 失败人话三文案）；**会议直播式全屏视图**（用户拍板形态）：深色沉浸背景 + 截图等比自适应 + 底部控制条（显示器切换/重新截图/退出全屏 + 自动刷新间隔关/5s/10s/30s 轮询）+ 顶部状态条（截图时间/设备名/分辨率），手机 Fullscreen API 全屏横屏 + 桌面 F11 语义 + 双击截图双入口。②**自动化重构**——Selenium 退役（spiderlx/auto/web/selenium 全家 + ui 死代码 + cdp_events + audit_tools/xiaoyuan 审核预置全删，git 历史即档案）：browser_manager 换芯 Playwright 同步 API（`channel="chrome"` 系统 Chrome 零捆绑零镜像，反检测吸收 spiderlx 原型，接口形状保留上层零改动）；**结构化感知三件套**（agent/tools/browser_tools/：browser_snapshot——aria 树 + 自建 `__pwref` ref 映射（实测 playwright 1.58 aria_snapshot 无 ref 输出，JS 注入文档序可见交互元素打标）/ browser_click(ref)/browser_type(ref,text) 走 Playwright actionability / browser_wait_for 状态等待，截图降级「给人看的证据」）；打包 datas 收 playwright（无官方 PyInstaller hook）+ hiddenimports 换血。③**自动化用户面下线（A 保能力位）**——前端入口清零（首页卡片/侧栏窗口/关系图/路由/深链全删 automation，历史会话仍可读且窗口只读），后端 `@automation` → 410 人话 + 委派工具移除；**spiderlx 全链 / MCP run_automation / agent_calls 口径 / 历史信封渲染全保留**，浏览器自动化以「终端智能体的工具」形态回归。
+**屏幕监控卡 T41 + 自动化重构 T42（2026-12-05，方案 plans/agent-screen-monitor-2026-12.md + plans/automation-playwright-refactor-2026-12.md，用户立项「自动化智能体是不是有一个电脑显示的监控，看看能不能加到本地智能体页面」+「selenium重构吧」）**：①**屏幕监控卡**——本机 `ws_client` 新增 take_screenshot 消息（线程执行 mss 全屏截图 + JPEG + 最大宽 1280 等比缩放 + list_monitors 一并带回）→ 云端 `POST /agent/screenshot`（登录 + `_require_bound_agent` 双守卫，T55 后无 has_local_access 单独守卫，不落库单次即焚，5s 超时）→ AgentPage「屏幕监控」卡（本机在线才渲染；显示器下拉 + 立即截图 + ZoomableImage 放大 + 失败人话三文案）；**会议直播式全屏视图**（用户拍板形态）：深色沉浸背景 + 截图等比自适应 + 底部控制条（显示器切换/重新截图/退出全屏 + 自动刷新间隔关/5s/10s/30s 轮询）+ 顶部状态条（截图时间/设备名/分辨率），手机 Fullscreen API 全屏横屏 + 桌面 F11 语义 + 双击截图双入口。②**自动化重构**——Selenium 退役（spiderlx/auto/web/selenium 全家 + ui 死代码 + cdp_events + audit_tools/xiaoyuan 审核预置全删，git 历史即档案）：browser_manager 换芯 Playwright 同步 API（`channel="chrome"` 系统 Chrome 零捆绑零镜像，反检测吸收 spiderlx 原型，接口形状保留上层零改动）；**结构化感知三件套**（agent/tools/browser_tools/：browser_snapshot——aria 树 + 自建 `__pwref` ref 映射（实测 playwright 1.58 aria_snapshot 无 ref 输出，JS 注入文档序可见交互元素打标）/ browser_click(ref)/browser_type(ref,text) 走 Playwright actionability / browser_wait_for 状态等待，截图降级「给人看的证据」）；打包 datas 收 playwright（无官方 PyInstaller hook）+ hiddenimports 换血。③**自动化用户面下线（A 保能力位）**——前端入口清零（首页卡片/侧栏窗口/关系图/路由/深链全删 automation，历史会话仍可读且窗口只读），后端 `@automation` → 410 人话 + 委派工具移除；**spiderlx 全链 / MCP run_automation / agent_calls 口径 / 历史信封渲染全保留**，浏览器自动化以「终端智能体的工具」形态回归。
 
 **切换页面不中断生成批次（T46，2026-12-07，用户四诉求「切换页面时 AI 也应异步生成 / HTML 放大点叉应直接回对话 / 自由复制没有复制 / 处理异步与高并发」）**：①**生成与 SSE 中继解耦（核心）**——此前生成跑在 StreamingResponse 生成器里：整页刷新/切页杀掉在途 fetch → uvicorn 取消请求任务 → 生成器死亡 → 本轮内容整体丢失（前端只在 done 时落库）。现在生成放进独立 asyncio 后台任务（asyncio.Queue 缓冲事件），中继生成器只负责转发——断开只死中继，生成继续跑完；**done_delivered 握手**（中继把 done 帧 yield 完成才置位）→ 生成任务等 5s 未见送达即**断连兜底落库** `_persist_orphan_turn`：确定性 msg_id = "s"/"a"+sha1(session|turn|prompt)[:16] 幂等去重 + 尾部指纹守卫（最新两行=同 prompt 用户行 + assistant 行则跳过）+ savepoint 唯一索引兜底，turn 按会话全局用户行数+1 显式计算（assign_turns 只按传入列表计数会得 1）——用户回来刷新/openSession 即见；客户端收到 done 自行落库、服务端不重复（防双写）。②**SPA 导航加固（纵深防御）**——排查出多处整页刷新导航（`<a href>`/`location.href`：AgentPage 关系图节点/统筹回主对话/billing/两处说明书、UserPage 充值、MemoryPage 设置、CandidatePanel 星球跳转、ChatPage 工作记忆、NotFoundPage 返回）全改 react-router `<Link>`/`useNavigate`，SPA 内跳转不杀在途 fetch。③**HTML 查看器堆叠修复**——window message 是广播：InlineHtmlFrame 必须校验 `e.source === iframe 的 contentWindow`，否则每块 iframe 收到任意 `__yuanZoom` 消息都弹查看器（历史 HTML 逐层叠）。④**自由复制补复制能力**——selectionchange/touchend/mouseup 三事件跟踪气泡内选区，非空即浮出「复制所选」chip（copyText 统一复制 + 1.5s 已复制反馈）；补齐 assistant 气泡此前缺失的「结束自由复制」chip。测试：test_orphan_save.py 5 项（确定性 id/幂等/turn 递增/会话缺失静默/空文本兜底）+ E2E 导航定位全部 a[href] 锚定（教训 #23 全量落地）。
 
@@ -115,15 +115,36 @@
 - **2026-11-09 打包发布 v20261108 最终版**：此前 19:42 的产物早于角色串线三连修（ea80abd）与托盘菜单修复——重打后双产物已上传生产（exe sha256 d6e5b495… / setup 17e7a8c7…，生产清单核对一致，installer=True，默认 20261108；旧版 20261030-135832 已删，保留 1107/1108）；本机托盘已换新 exe（日志确认已连接云端、selenium 报错消失、菜单「账号：」行 my-profile 实测 200 绑定成功）。两处收尾修复：① 托盘菜单动态刷新——`update_menu()` 只重估勾选态不增删菜单项，发现新版/账号归属变化必须走 `self._icon.menu = self._build_menu()` 整体重建（「立即更新」项此前从未出现）② claude_delegate 补 `import sys`——ea80abd 引入 `getattr(sys, "frozen")` 冻结判定但漏导入，agent/tools 整包 import 即崩 NameError（源码/冻结双模式，回归测试抓出）
 - **桌宠窗口缩放**：UI 滑杆最小 0.5，config-slot-0.json 直写 `scale` 可突破（0.3=65×81，2026-11-08 实测）——见记忆 dsh-pet-config
 
-## 本地能力开放口径（T39，2026-12-04 用户立项「本地 agent 相关的就不提供给普通用户了」）
+## 本地能力开放口径（T39 → T55，2026-12-04 曾收紧「本地 agent 相关的就不提供给普通用户了」→ 2026-12-09 用户拍板「下载+注册连接全开」完全放开）
 
-普通用户=纯云端对话体验，全程不见本地 Agent 概念；管理员（设备绑定）零变化。**判定单点**：`api/v1/auth/router.py` `_user_has_local_access`——admin / CC 桥接白名单用户名 / 存在 enabled 设备行（已绑定或管理员签发待装码）→ True；三处用户载荷注入 `has_local_access`（密码登录/邮箱登录//auth/check）。
+**T55 现状（2026-12-09）**：本地 Agent 下载/注册连接对所有登录用户开放——自服务取码（`/agent/my-code` GET/POST）生成即预绑定、`/agent/downloads` 完整版本清单、`/agent/download-exe` 带码/无码下载，全链路无 has_local_access 判定；入口由云端小元提供（Agent 页「本地 Agent 下载」卡，默认版本大按钮 + 历史版本折叠——2026-11-28 用户拍板的形态，业界=VS Code/微信官网下载页同款）；普通用户本机 Agent 无需 LLM key（执行体走云端模型层，yuan 终端同口径）。`_user_has_local_access`/`_require_local_access` 判定单点与三处登录载荷注入已整体移除（T39 撤销）；敏感能力（截屏 `/agent/screenshot`）仍由「登录 + 设备绑定」双守卫兜底。
 
-- **后端端点守卫（安全层，前端可绕过故端点自己守）**：`/agent/my-code` GET/POST、`/agent/download-exe` → 无权限 403；`/agent/downloads` → 空清单平滑降级；`/agent/status`、`/commands`、`/cwd` 已有设备绑定守卫；`/agent/register` 公开（安装码即凭证）；exe 自动更新走静态 version.json 不受影响
-- **前端收敛（体验层，fail-open：`has_local_access !== false` 旧缓存放行，安全靠后端兜底）**：侧栏本地清单隐藏（ChatPage handleSwitchKind 单一漏斗覆盖侧栏/深链/任务卡/指示条）、chatMode 默认 cloud、AgentPage 仅留用量卡、UserPage 隐藏「本机 Agent」行并新增「用量与充值」直达入口、顶栏 AgentStatus 链接与 /agent 路由同口径
-- **引导流**：管理员后台签发待装码（secret="" 设备行）→ 该用户即获本地能力（has_local_access=True 支撑引导期）——管理员签发是唯一下发路径，自服务取码对普通用户 403
+**T39 历史（2026-12-04 曾收紧，已反转，留档）**：普通用户=纯云端对话体验，判定单点 `_user_has_local_access`（admin / CC 桥接白名单 / enabled 设备行→True）；后端守卫 `/agent/my-code`、`/agent/download-exe` 403、`/agent/downloads` 空清单；前端 fail-open 收敛（侧栏清单/chatMode 默认 cloud/AgentPage 仅用量卡/UserPage 隐藏本机 Agent 行）。管理员后台签发待装码是当时唯一下发路径。
 
-## 第三批（2026-11-06：N3 三态 / N1 多设备 / V1-4 分享）
+## 后台管理五件套（2026-12-09 用户立项，方案 plans/admin-ops-2026-12.md：T52 用户分析 / T53 反馈通道 / T54 内容安全 / T55 下载开放）
+
+### T52 用户分析三件套（IP 定位 + 按用户浏览量 + 角色分组）
+
+- **IP → 省市**：`yuanai_core/pure/ip_region.py`（ip2region 离线库，xdb 随部署走；游客也定位——visit_log 埋点已存 ip，未登录点击同样记录）
+- **按用户浏览量**：后台「用户分析」页按用户（含未注册游客）PV 明细排行——游客 IP 指纹（cookie）标注「未注册」；点用户行看该用户浏览明细
+- **用户管理角色分组**：UsersTab 角色 Tab（全部/管理员/普通用户/未注册游客），GitLab/语雀同款分组
+
+### T53 反馈通道（普通用户 ↔ 管理员聊天，复用主对话管道）
+
+- **用户端**：侧栏底部「问题反馈」入口（与回收站并列沉底）→ feedback 会话（agentKind='feedback'，后端同 chat 云端流式）
+- **管理员端**：后台「用户对话」页（分类：全部/普通对话/反馈/违规），点会话进聊天窗看完整内容（复用 MessageBubble/DiagramMdContent 渲染），可回复（用户端侧栏实时可见）
+- **零新建**：整体照搬 AI 对话形式（会话/消息表 + SSE + 气泡组件），feedback ≈ chat 仅 kind 标记区分
+
+### T54 内容安全（AI 违规举报 + 分级冻结 + 审核标准文档）
+
+- **链路**：AC 自动机单遍预筛（`yuanai_core/pure/moderation.py`，pyahocorasick 内置分级词库 + data/moderation_keywords.txt 扩展词库）→ 落库端每条新用户消息扫描 → 命中自动工单（AIReport source=auto_mod，幂等去重按 message_id）→ 分级自动冻结（低1=仅通知 / 中2=1天 / 高3=3天 / 极高4=7天封顶，到期自动解冻，middleware 全局 403 + Redis 60s 缓存）→ 后台「举报工单」红点（30s 轮询）；**输入端硬闸**（C6 v1）：极高词命中直接 403 拦截 + 工单 + 7 天冻结
+- **管理员终审**：工单列表（等级/命中词/内容预览/展开全文）——「误报」一键关单+解冻（冻结≤8天才解冻，防误删更新冻结）、「冻结」手动加重/0=解冻、「审核标准」按钮渲染 docs/moderation-standards.md（仓库文件单事实源，管理员直接修订）
+- **预留（D1 拍板：自研先行+API 预留）**：flash LLM 复核（MODERATION_LLM_REVIEW 默认关=零消耗，谷时 23-5 时异步 daemon）+ 外部内容安全 API（MODERATION_REVIEW_API_URL，契约 POST {"content"}→{"level":0-4}）
+- **审核标准文档**：`docs/moderation-standards.md` AI 起草 v1（分级表/处置阶梯/复核指南），管理员共同修订区
+
+### T55 下载开放（本地 Agent 下载+注册连接全开）
+
+T39 完全放开——见上「本地能力开放口径」段：自服务取码/版本清单/带码下载全链对登录用户开放；下载页默认版本优先 + 历史版本折叠（复用既有形态）；普通用户本机 Agent 无需 LLM key（执行体走云端模型层）。
 
 - **N3 云端/本地三态（f2a8b79）**：ChatRequest.chat_backend（auto/cloud/local）；cloud 跳过桥接、local 离线 SSE 报错不回退；用户命令 route_chat_backend 关键词判定 → backend_event；模型工具 set_chat_backend（L1）拦截发事件；前端输入区「云端/自动/本机」分段开关（localStorage 持久化）；_bridge_sse prefix_events 列表
 - **N1 一账号多设备（61ffb32）**：绑定放开一对一（AGENT_MAX_DEVICES_PER_USER 默认 10 env 可配）；桥接选设备在线优先/最近活跃（只算已注册设备，pending 码不计）；my-code 设备数未满再发码（换电脑零迁移）

@@ -414,6 +414,21 @@ FOLLOWUP_SUGGEST_ENABLED = os.getenv("FOLLOWUP_SUGGEST_ENABLED", "1") == "1"
 # 模型选择链：env → 后台分配 → 默认（本地豆包 lite 端点不通时 env 设 deepseek-flash）
 FOLLOWUP_SUGGEST_MODEL = _model_with_override(
     "FOLLOWUP_SUGGEST_MODEL", "followup_suggest", "deepseek-flash")
+# ==================== 内容安全分级审核（T54，2026-12-09） ====================
+# 设计 plans/admin-ops-2026-12.md（D1 自研先行 + API 预留 / D2 分级阶梯）：
+# 关键词分级预筛 → 工单 + 分级自动冻结（低1/中2/高3/极高4 → 0/1/3/7 天）；
+# 复核层默认全关 = 零 LLM 消耗（白日纪律），谷时开启后异步复核防误报。
+# 内容安全 API 预留位（D1）：配置后优先走外部审核 API（阿里云/易盾约 2 元/千条），
+# 未配置 = 关键词定级直出（零成本零外部依赖）。契约：POST {"content"} → {"level": 0-4}
+MODERATION_REVIEW_API_URL = os.getenv("MODERATION_REVIEW_API_URL", "")
+# flash LLM 分类复核总开关（默认关；开启后仅谷时窗口执行）
+MODERATION_LLM_REVIEW = os.getenv("MODERATION_LLM_REVIEW", "0") == "1"
+MODERATION_LLM_MODEL = os.getenv("MODERATION_LLM_MODEL", "deepseek-flash")
+# 复核谷时窗口（北京时小时集合，DeepSeek 峰谷价差）
+_MOD_HOURS = os.getenv("MODERATION_REVIEW_HOURS", "23,0,1,2,3,4,5")
+MODERATION_REVIEW_HOURS = {int(x) for x in _MOD_HOURS.split(",")
+                           if x.strip().lstrip("-").isdigit()}
+
 MEMORY_WORKING_WINDOW = int(_syscfg("memory_working_window"))             # 工作记忆条数（最近 N 条永不折叠）
 MEMORY_TRIGGER_CHARS = int(_syscfg("memory_trigger_chars"))               # 触发阈值：会话总字数
 MEMORY_FOLD_MIN_MESSAGES = int(_syscfg("memory_fold_min_messages"))       # 单次折叠最小条数（烧钱护栏，设 1 = 字面口径）

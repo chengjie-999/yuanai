@@ -12,9 +12,9 @@ import ApprovalCard from './ApprovalCard'
 
 export default function ChatView({ messages, loading, user, setExpandedImage, agentKind, input, setInput, handleSend, images, setImages, currentSid, sessions, dmTarget, ccActivity, claudeOnline, autoRead, autoReadTick, pendingApproval, handleDecision, likes, editingIndex, setEditingIndex, onEditMessage, onFeedback, onReport, onRegenerate, onContinue, onStartVoiceCall, voiceBridge, entMode, toggleEntMode, onStop, notice, onSuggest, sendTick, onOpenPanel, onSwitchWindow, onShareMessage, onShareCodeBlock }: {
   messages: ChatMessage[]; loading: boolean; user?: any
-  agentKind: 'chat' | 'claude' | 'automation'
+  agentKind: 'chat' | 'claude' | 'automation' | 'feedback'
   // 多窗口 #16：sid 可选——任务卡「去执行窗口」精确定位到执行会话
-  onSwitchWindow: (kind: 'chat' | 'claude' | 'automation', sid?: string) => void
+  onSwitchWindow: (kind: 'chat' | 'claude' | 'automation' | 'feedback', sid?: string) => void
   setExpandedImage: (v: string | null) => void
   input: string; setInput: (v: string | ((p: string) => string)) => void; handleSend: (textOverride?: string) => void
   images: string[]; setImages: (v: string[] | ((p: string[]) => string[])) => void
@@ -210,7 +210,7 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
               )}
               <MessageBubble msg={msg} index={i} isLast={i === messages.length - 1}
               loading={loading} user={user}
-              variant={agentKind === 'chat' ? 'chat' : 'exec'}
+              variant={(agentKind === 'claude' || agentKind === 'automation') ? 'exec' : 'chat'}
               liked={!!likes[(msg.msg_id as string) || String(i)]?.liked} disliked={!!likes[(msg.msg_id as string) || String(i)]?.disliked} editing={editingIndex === i}
               autoRead={autoRead} autoReadTick={autoReadTick}
               setExpandedImage={setExpandedImage}
@@ -240,7 +240,7 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
                   执行窗口（多窗口 P2）：换成任务下达引导，不显示聊天推荐 */}
               <Mascot size={72} />
               <div style={{ height: 12 }} />
-              {agentKind !== 'chat' && (
+              {(agentKind === 'claude' || agentKind === 'automation') && (
                 <div style={{ fontSize: 12.5, color: 'var(--text-muted)', textAlign: 'center', lineHeight: 1.8 }}>
                   向 {AGENT_CONFIG[agentKind].label} 下达任务，执行过程与结果在本窗口按时间线展示<br />
                   （本窗口消息不进入主对话与长期记忆）
@@ -260,7 +260,7 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
               )}
             </div>
           )}
-          {isEmpty && !loading && agentKind === 'chat' && (
+          {isEmpty && !loading && (agentKind === 'chat' || agentKind === 'feedback') && (
             <div className="chat-suggest-row" style={{
               display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4,
             }}>

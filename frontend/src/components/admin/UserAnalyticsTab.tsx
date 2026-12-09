@@ -5,10 +5,11 @@
 - PV/UV：IP 去重；登录用户 PV 占比 = 转化漏斗第一环
 - 页面排行：哪个功能有人用 → 定价依据
 - 活跃分层：近 30 天访问天数——高活≥15 / 中活7-14 / 低活1-6 / 流失0
+- T52：登录用户带 IP + ip2region 大概位置；游客（未注册）按 IP 聚合单独排行
 */
 import { useState, useEffect, useMemo } from 'react'
 import { BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area } from 'recharts'
-import { Spinner, ErrorMsg, Card, StatCard, headers, API_BASE } from './shared'
+import { Spinner, ErrorMsg, Card, StatCard, badge, headers, API_BASE } from './shared'
 
 const C_HIGH = '#4caf50'
 const C_MID = '#42a5f5'
@@ -200,7 +201,7 @@ export default function UserAnalyticsTab() {
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
           <thead>
             <tr style={{ color: 'var(--text-muted)', textAlign: 'left' }}>
-              {['用户', '角色', '访问次数', '活跃天数', '会话数', '消息数', '最后活跃'].map((h) => (
+              {['用户', '角色', 'IP', '大概位置', '访问次数', '活跃天数', '会话数', '消息数', '最后活跃'].map((h) => (
                 <th key={h} style={{ padding: '6px 8px', borderBottom: '1px solid var(--border)' }}>{h}</th>
               ))}
             </tr>
@@ -212,6 +213,8 @@ export default function UserAnalyticsTab() {
                 <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-light)', fontSize: 11, color: 'var(--text-muted)' }}>
                   {u.role === 'admin' ? '管理员' : '普通用户'}
                 </td>
+                <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-light)', fontFamily: 'monospace', fontSize: 11 }}>{u.ip || '—'}</td>
+                <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-light)', fontSize: 11, color: 'var(--text-muted)' }}>{u.location || '—'}</td>
                 <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-light)' }}>{u.visits}</td>
                 <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-light)' }}>{u.active_days}</td>
                 <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-light)' }}>{u.sessions}</td>
@@ -220,7 +223,36 @@ export default function UserAnalyticsTab() {
               </tr>
             ))}
             {(data?.users || []).length === 0 && (
-              <tr><td colSpan={7} style={{ padding: 20, textAlign: 'center', color: 'var(--text-muted)', fontSize: 12 }}>暂无登录用户访问记录</td></tr>
+              <tr><td colSpan={9} style={{ padding: 20, textAlign: 'center', color: 'var(--text-muted)', fontSize: 12 }}>暂无登录用户访问记录</td></tr>
+            )}
+          </tbody>
+        </table>
+      </Card>
+
+      {/* L3 游客（未注册）排行 */}
+      <Card style={{ marginTop: 16, padding: '20px 24px' }}>
+        <h3 style={{ fontSize: 14, fontWeight: 600, margin: '0 0 4px', color: 'var(--text-primary)' }}>游客排行（近{days}天）{badge('未注册', 'var(--warning)')}</h3>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 12 }}>未登录访问按 IP 聚合——潜在获客名单（PV 前 15）</div>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+          <thead>
+            <tr style={{ color: 'var(--text-muted)', textAlign: 'left' }}>
+              {['IP', '大概位置', 'PV', '活跃天数', '最近访问'].map((h) => (
+                <th key={h} style={{ padding: '6px 8px', borderBottom: '1px solid var(--border)' }}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {(data?.visitors || []).map((v: any) => (
+              <tr key={v.ip} style={{ color: 'var(--text-primary)' }}>
+                <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-light)', fontFamily: 'monospace', fontSize: 11 }}>{v.ip}</td>
+                <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-light)', fontSize: 11, color: 'var(--text-muted)' }}>{v.location || '—'}</td>
+                <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-light)' }}>{v.pv}</td>
+                <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-light)' }}>{v.active_days}</td>
+                <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-light)' }}>{v.last_active}</td>
+              </tr>
+            ))}
+            {(data?.visitors || []).length === 0 && (
+              <tr><td colSpan={5} style={{ padding: 20, textAlign: 'center', color: 'var(--text-muted)', fontSize: 12 }}>暂无游客访问记录</td></tr>
             )}
           </tbody>
         </table>

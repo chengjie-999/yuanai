@@ -274,25 +274,6 @@ def _require_bound_agent(request: Request) -> str:
     return str(agent_id)
 
 
-def _require_local_access(uid: int) -> None:
-    """T39（2026-12-04）：用户面下载/安装码端点守卫——admin / CC 桥接白名单 /
-    存在设备行（已绑定或管理员签发待装码）放行；普通用户（无任何设备行）403。
-
-    与前端显隐同一口径（auth _user_has_local_access）。前端隐藏入口只是体验层，
-    端点必须自己守（浏览器可直接调 API）。"""
-    from db.session import get_db, User
-    from api.v1.auth.router import _user_has_local_access
-
-    try:
-        with get_db().session() as sess:
-            u = sess.query(User).filter_by(id=uid).first()
-        username, role = (u.username, u.role or "user") if u else ("", "user")
-    except Exception:
-        username, role = "", "user"
-    if not _user_has_local_access(uid, username, role):
-        raise HTTPException(status_code=403, detail="本地智能体功能未对当前账号开放")
-
-
 @router.get("/cwd")
 async def agent_cwd_get(request: Request):
     """T37 C1（2026-12-04）：CC 工作目录查询（前端 cwd 条进入窗口时拉取；
@@ -321,8 +302,7 @@ class ScreenshotRequest(BaseModel):
 async def agent_screenshot(request: Request, req: ScreenshotRequest):
     """T41（2026-12-05）：屏幕截图——Agent 页「屏幕监控」卡数据源。
 
-    双守卫：登录 + 设备绑定（403 未绑定）+ 本地能力开放（_require_local_access，
-    截屏=屏幕全部内容敏感数据，fail-closed）。响应不落库不缓存（单次即焚）。"""
+    双守卫：登录 + 设备绑定（403 未绑定）。响应不落库不缓存（单次即焚）。"""
     from api.v1.auth.utils import verify_token
     from api.v1.middleware import _extract_token
 
@@ -331,7 +311,6 @@ async def agent_screenshot(request: Request, req: ScreenshotRequest):
     if not payload:
         raise HTTPException(status_code=401, detail="未登录")
     uid = int(payload["user_id"])
-    _require_local_access(uid)
     agent_id = _get_bound_agent_id(uid)
     if not agent_id:
         raise HTTPException(status_code=403, detail="当前账号未绑定本地智能体")
@@ -596,9 +575,6 @@ async def my_agent_code(request: Request):
     uid = getattr(request.state, "user_id", None)
     if not uid:
         raise HTTPException(status_code=401, detail="未登录")
-    # T39（2026-12-04）：自服务取码仅对开放本地能力者（admin/设备行/桥接白名单）——
-    # 普通用户用户面引导已下线，端点同步守卫（管理员后台签发是唯一下发路径）
-    _require_local_access(uid)
     from db.session import get_db, AgentDevice
     db = get_db()
     with db.session() as sess:
@@ -637,8 +613,6 @@ async def reset_my_agent_code(request: Request):
     uid = getattr(request.state, "user_id", None)
     if not uid:
         raise HTTPException(status_code=401, detail="未登录")
-    # T39（2026-12-04）：同取码守卫（重置=换电脑场景，仅设备用户）
-    _require_local_access(uid)
     from db.session import get_db, AgentDevice
     db = get_db()
     with db.session() as sess:
@@ -660,19 +634,6 @@ async def agent_downloads(request: Request):
     uid = getattr(request.state, "user_id", None)
     if not uid:
         raise HTTPException(status_code=401, detail="未登录")
-    # T39（2026-12-04）：普通用户（无设备行）返回空清单——前端下载卡已对其隐藏，
-    # 端点同口径返回空而非 403（旧前端缓存页也能平滑降级不报错）；
-    # admin/设备用户/桥接白名单仍可读完整清单
-    from db.session import get_db, User
-    from api.v1.auth.router import _user_has_local_access
-    try:
-        with get_db().session() as sess:
-            u = sess.query(User).filter_by(id=uid).first()
-        if not _user_has_local_access(uid, u.username if u else "",
-                                      (u.role or "user") if u else "user"):
-            return {"default_version": "", "versions": []}
-    except Exception:
-        pass  # DB 异常不挡版本清单（非敏感数据，宁可放行不伤设备用户）
     from api.v1.admin.agent_devices import _load_versions
     data = _load_versions()
     return {"default_version": data.get("default_version", ""), "versions": data["versions"]}
@@ -692,9 +653,6 @@ async def agent_download_exe(request: Request, code: str = ""):
     uid = getattr(request.state, "user_id", None)
     if not uid:
         raise HTTPException(status_code=401, detail="未登录")
-    # T39（2026-12-04）：带码下载同取码守卫（无码静态直链仍走 /downloads 公开
-    # 目录——exe 自动更新依赖 version.json，静态文件不在此端点职责内）
-    _require_local_access(uid)
     code = (code or "").strip().upper()
     from db.session import get_db, AgentDevice
     from api.v1.admin.agent_devices import _load_versions, _downloads_dir

@@ -4,8 +4,8 @@ import { API_BASE, authHeaders, safeJson } from '../../api'
 /* T41 屏幕监控卡（2026-12-05）：截取绑定设备所在电脑当前屏幕，回显到
    Agent 页。形态=会议直播式（用户拍板）：点开进全屏沉浸视图，深色背景、
    底部控制条、手机可全屏横屏（Fullscreen API）。
-   权限：仅开放本地能力者可见（AgentPage 已按 hasLocalAccess 过滤，后端
-   端点双守卫兜底）；响应单次即焚不落库。 */
+   权限：登录 + 设备绑定双守卫（T55 下载全开后无设备绑定者后端仍 403）；
+   响应单次即焚不落库。 */
 
 type MonitorInfo = { index: number; width: number; height: number }
 type ShotResult = {

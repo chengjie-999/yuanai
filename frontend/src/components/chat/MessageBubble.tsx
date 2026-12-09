@@ -84,7 +84,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   onOpenPanel?: (link: string) => void
   // 多窗口 P3（2026-11-13）：委派任务卡「去执行窗口」——切到该智能体独立窗口；
   // #16：sid 可选（任务卡摘要消息带窗口会话引用 → 精确定位）
-  onSwitchWindow?: (kind: 'chat' | 'claude' | 'automation', sid?: string) => void
+  onSwitchWindow?: (kind: 'chat' | 'claude' | 'automation' | 'feedback', sid?: string) => void
   // CC 活动（任务卡执行中显示最近活动；来源 /chat/cc-activity 15s 轮询）
   ccActivity?: { latest: { message: string; detail: string; ts?: number; time: string } | null; age_s?: number } | null
   // 多窗口 P2（2026-11-13）：exec=执行窗口渲染（长任务智能体执行时间线：

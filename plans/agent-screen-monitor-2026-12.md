@@ -23,8 +23,8 @@
 ## 设计（1 commit，三端同构）
 
 1. **本机**（`agent/ws_client.py`）：新增 `take_screenshot` 消息类型——handler 在线程池执行 mss grab（阻塞操作不拖消息循环）+ JPEG 压缩 + **最大宽 1280 等比缩放**（WS 载荷护栏）+ 返回 `screenshot_response`（rid 关联：{ok, image data URL, width, height, monitors, detail}）。`list_monitors` 随截图响应一并带回（前端下拉用）。注册点与 `_on_cwd_query` 同款（tray.py/main.py）
-2. **云端**（`api/v1/agent/router.py`）：`POST /agent/screenshot`（body: {monitor}）——守卫 = `_require_bound_agent`（设备凭据）**+ T39 `_require_local_access`（has_local_access 双保险，截屏=屏幕全部内容敏感数据，fail-closed）**；复用 cwd 的 pending 通道（抽公共 `_ws_request` 或直用同款代码）；5s 超时；**响应不落库不缓存**（单次即焚）
-3. **前端**（`AgentPage.tsx`）：「屏幕监控」卡——`hasLocalAccess && mainOnline` 才渲染；显示器下拉（默认 0=全部合并）+「立即截图」按钮（busy 态防连点）+ 图片回显（**复用 ZoomableImage 点击放大**，UI 纪律第 7 条）+ 失败人话（离线/超时/本机未启用三种文案）。T39 同口径：普通用户不可见
+2. **云端**（`api/v1/agent/router.py`）：`POST /agent/screenshot`（body: {monitor}）——守卫 = 登录 + `_require_bound_agent`（设备凭据；**T55 下载全开撤销 T39 后，绑定守卫即安全层**，截屏=屏幕全部内容敏感数据）；复用 cwd 的 pending 通道（抽公共 `_ws_request` 或直用同款代码）；5s 超时；**响应不落库不缓存**（单次即焚）
+3. **前端**（`AgentPage.tsx`）：「屏幕监控」卡——`mainOnline` 才渲染（T55 后无 hasLocalAccess 信号，Agent 在线即可见）；显示器下拉（默认 0=全部合并）+「立即截图」按钮（busy 态防连点）+ 图片回显（**复用 ZoomableImage 点击放大**，UI 纪律第 7 条）+ 失败人话（离线/超时/本机未启用三种文案）。无设备绑定者后端仍 403
 4. **直播形态（2026-12-04 用户补充「这个界面做的跟会议直播一样，手机访问可全屏横屏」）**：截屏卡点击放大后进**全屏直播式视图**——深色沉浸背景（会议直播惯例）+ 截图居中按容器等比自适应 + 底部控制条（显示器切换/重新截图/退出全屏）+ 顶部状态条（截图时间/设备名/分辨率）。**手机访问：支持全屏横屏**（Fullscreen API + 移动端横屏 CSS——viewBox 式等比适配，业界同款为视频直播全屏）；桌面全屏（F11 语义）+ 双击截图切换全屏双入口。回显图片放大复用 ZoomableImage 口径，全屏容器为新组件（不塞进卡片内嵌缩放）
 
 ## 拍板点
@@ -46,5 +46,5 @@
 
 - 定时自动监控/截图历史回看（挂账，D1/D3 拍板可演进）
 - 远程操控（只看不控）
-- 普通用户可见（T39 口径：截屏只对设备绑定/管理员开放）
+- 对普通用户无差别开放（T55 下载全开后卡片不再按用户角色隐藏，但**截屏仍只对设备绑定账号实际可用**——未绑定者后端 403）
 - 与 #46 自动化用户面下线的关系：方向一致——本卡把「截图监控」从自动化 LLM 专属能力提为**用户可直控的独立工具形态**（能力位保留回归路线），不依赖自动化 Agent 是否在线

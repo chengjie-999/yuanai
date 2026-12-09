@@ -1,16 +1,25 @@
 # 后台/成本/部署/迁移纪律（T24 从 CLAUDE.md 拆分，2026-11-22）
 
-> 后台管理 13 页/模型淘汰/桥接/权限/安全须知/成本护栏/迁移幂等/CI-CD/下载源纪律。
+> 后台管理 22 页/模型淘汰/桥接/权限/安全须知/成本护栏/迁移幂等/CI-CD/下载源纪律。
 
 ## 后台管理
 
-13 个页面，每个有独立 URL 路由（`/chat/admin/:tab`，嵌套在 AppLayout 内）。导航为**左侧边栏按维度分组**（桌面 ≥769px；移动端回退顶部横向滚动 chip），分组结构在 `frontend/src/components/admin/index.tsx` 的 `NAV_GROUPS`：
+22 个页面（T52-T55 后更新），每个有独立 URL 路由（`/chat/admin/:tab`，嵌套在 AppLayout 内）。导航为**左侧边栏按维度分组**（桌面 ≥769px；移动端回退顶部横向滚动 chip），分组结构在 `frontend/src/components/admin/index.tsx` 的 `NAV_GROUPS`：
 
 | 分组 | 页面 | 路由 | 内容 |
 |------|------|------|------|
 | 概览 | 仪表盘 | `/admin/dashboard` | 用户数/会话数/消息数/在线Agent + 30天消息量图 + **账号监控卡（2026-11-19）：今日注册/冻结中账号名单含原因/今日登录成败/最近登录失败锁定事件** |
-| 用户维度 | 用户管理 | `/admin/users` | 创建/冻结/删除用户 + **重置密码**（`POST /admin/users/{id}/reset-password`，bcrypt 单向哈希不可反解显示，忘记密码直接重置 + token_version+1 吊销旧会话） |
+| 概览 | 验收规范 | `/admin/acceptance` | 部署验收规范清单 |
+| 概览 | 版本发布 | `/admin/release` | 版本发布记录 |
+| 用户维度 | 用户管理 | `/admin/users` | 创建/冻结/删除用户 + **重置密码**（`POST /admin/users/{id}/reset-password`，bcrypt 单向哈希不可反解显示，忘记密码直接重置 + token_version+1 吊销旧会话）+ **角色 Tab 分组（全部/管理员/普通用户/未注册游客，T52）** |
+| 用户维度 | 用户对话 | `/admin/user-chats` | **T53 全站会话分类查看（全部/普通对话/反馈/违规）+ 聊天窗看完整对话（MessageBubble 照搬）+ 管理员回复（写会话尾部 assistant+sender=admin，用户侧同形态可见）** |
 | 用户维度 | 会话记录 | `/admin/sessions` | 历史会话查询 |
+| 用户维度 | 举报工单 | `/admin/reports` | **T54 审核工单（AI 自动审核 source=auto_mod / 用户举报）：等级/命中词/内容预览 11 列 + 误报关单（关单+解冻）+「审核标准」读 docs/moderation-standards.md 渲染** |
+| 数据分析 | 用户分析 | `/admin/user-analytics` | 流量/页面价值/活跃/漏斗 + **T52 按用户（含游客）PV 明细排行 + IP 省市定位（未注册游客标注）** |
+| 数据分析 | 对话分析 | `/admin/chat-analytics` | 对话维度分析 |
+| 数据分析 | 功能分析 | `/admin/feature-analytics` | 功能使用分析 |
+| 数据分析 | 留存分析 | `/admin/retention-analytics` | 用户留存分析 |
+| 数据分析 | 成本分析 | `/admin/cost-analytics` | 模型调用成本分析 |
 | Agent 维度 | Agent 状态 | `/admin/agents` | 在线状态 + 能力矩阵卡片 + 实时活动记录 |
 | Agent 维度 | Agent 管理 | `/admin/agent-devices` | 签发安装码、设备列表、一对一绑定、解绑/冻结 |
 | Agent 维度 | 工具 | `/admin/tools` | 已注册工具列表 |

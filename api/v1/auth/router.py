@@ -22,34 +22,6 @@ MAX_LOGIN_ATTEMPTS = 5
 LOCK_MINUTES = 15
 
 
-def _user_has_local_access(user_id: int, username: str = "", role: str = "") -> bool:
-    """T39（2026-12-04）本地智能体能力开放判定——前端隐藏入口与 /agent
-    下载/安装码端点守卫共用同一口径：admin / CC 桥接白名单用户名 / 存在
-    设备行（已绑定或管理员签发待装码）。普通用户（无任何设备行）False。
-
-    注意设备行按 enabled 过滤、不要求 agent_secret 非空——管理员在后台给
-    用户签发安装码（待装行）时，该用户即进入本地能力引导（下载卡+取码），
-    装完自动成为设备绑定用户；纯自服务取码入口已随 T39 下线。
-    """
-    if role == "admin":
-        return True
-    try:
-        from config.settings import CLAUDE_BRIDGE_ALLOWED_USERNAMES
-        if username and username in (CLAUDE_BRIDGE_ALLOWED_USERNAMES or []):
-            return True
-    except Exception:
-        pass
-    try:
-        from db.session import AgentDevice
-        with get_db().session() as sess:
-            return sess.query(AgentDevice).filter(
-                AgentDevice.user_id == user_id,
-                AgentDevice.enabled == 1,
-            ).first() is not None
-    except Exception:
-        return False
-
-
 class AuthRequest(BaseModel):
     username: str
     password: str
@@ -222,8 +194,6 @@ def login(req: AuthRequest, request: Request):
             "theme": user.theme or "",
             # 多端同步 P1（2026-11-09）：协议已勾选留痕——前端据此记住勾选态
             "agreed": bool(user.agreed_at),
-            # T39（2026-12-04）：本地能力开放标记——前端本地入口显隐的信号单点
-            "has_local_access": _user_has_local_access(user.id, user.username, user.role),
         },
     })
     if user.role == "admin":
@@ -312,9 +282,6 @@ def email_login_endpoint(req: EmailLoginRequest, request: Request):
             "role": "user",
             "theme": "",
             "agreed": bool(_agreed),
-            # T39（2026-12-04）：同登录口径（邮箱登录 role 恒为 user，
-            # 管理员经邮箱登录的设备行/白名单仍会被判开放）
-            "has_local_access": _user_has_local_access(result["user_id"], result["username"]),
         },
     }
 
@@ -987,9 +954,5 @@ def check_token(req: TokenCheck):
             "avatar": user.avatar or "",
             "has_password": bool(user.password_hash),
             "theme": user.theme or "",
-            # T39（2026-12-04）：软校验刷新路径同样携带本地能力标记（前端
-            # AuthContext 据此同步；旧缓存无此键时前端按「未明确拒绝」放行，
-            # 首次刷新后收敛）
-            "has_local_access": _user_has_local_access(user.id, user.username, user.role),
         },
     }

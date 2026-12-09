@@ -70,7 +70,7 @@ python -m agent.main        # 或 --tray 托盘模式；exe 双击自动引导�
 |------|------|
 | `docs/architecture.md` | 智能体架构、执行体分配、目录结构 |
 | `docs/features.md` | 对话界面（群聊/多窗口/滚动/用量/长按/PWA）、娱乐模式、消息 id、多端同步、安装器、知识星球、记忆、计划闭环、桌宠、终端、语音、工具系统、分析大屏——各功能演进历史 |
-| `docs/backend-conventions.md` | 后台管理 13 页、模型淘汰、WebSocket 桥接、权限、安全须知、成本护栏、迁移、CI/CD、下载源纪律 |
+| `docs/backend-conventions.md` | 后台管理 22 页、模型淘汰、WebSocket 桥接、权限、安全须知、成本护栏、迁移、CI/CD、下载源纪律 |
 | `docs/ui-conventions.md` | UI 规范、自检清单、配色变量表 |
 | `docs/lessons.md` | 全部开发经验教训 |
 | `docs/agents/*.md` | 智能体身份卡（改文档即改智能体认知） |

@@ -1,9 +1,9 @@
 """T41（2026-12-05）/agent/screenshot 端点 + WS 调用测试
 
-覆盖：未登录 401；无绑定设备 403；无本地能力 403（T39 口径，普通用户
-截不到屏）；在线回 screenshot_response 事件 → 数据返回；离线/超时人话；
-响应单次即焚（无缓存）。零网络——_get_connected/_get_bound_agent_id/
-verify_token/_require_local_access 打桩。
+覆盖：未登录 401；无绑定设备 403（截屏=屏幕敏感数据，绑定守卫即安全层，
+T55 下载全开后不再有 has_local_access 单独守卫）；在线回 screenshot_response
+事件 → 数据返回；离线/超时人话；响应单次即焚（无缓存）。零网络——
+_get_connected/_get_bound_agent_id/verify_token 打桩。
 """
 import asyncio
 
@@ -81,8 +81,7 @@ def test_endpoint_requires_login(client):
 
 
 def test_endpoint_no_bound_agent_403(client, auth_headers, monkeypatch):
-    """真实登录 token 但账号无绑定设备 → 403（截屏先于绑定判定）"""
-    monkeypatch.setattr(ar, "_require_local_access", lambda uid: None)
+    """真实登录 token 但账号无绑定设备 → 403（T55 全开后绑定守卫即安全层）"""
     monkeypatch.setattr(ar, "_get_bound_agent_id", lambda uid: None)
     resp = client.post("/api/v1/agent/screenshot", headers=auth_headers,
                        json={"monitor": 0})
@@ -90,25 +89,8 @@ def test_endpoint_no_bound_agent_403(client, auth_headers, monkeypatch):
     assert "未绑定" in resp.json()["detail"]
 
 
-def test_endpoint_no_local_access_403(client, auth_headers, monkeypatch):
-    """普通用户（无设备行，has_local_access=False）→ 403——截屏=屏幕全部
-    内容敏感数据，fail-closed 双守卫"""
-    from fastapi import HTTPException
-
-    def _deny(uid):
-        raise HTTPException(status_code=403, detail="本地智能体功能未对当前账号开放")
-
-    monkeypatch.setattr(ar, "_require_local_access", _deny)
-    monkeypatch.setattr(ar, "_get_bound_agent_id", lambda uid: "42")
-    resp = client.post("/api/v1/agent/screenshot", headers=auth_headers,
-                       json={"monitor": 0})
-    assert resp.status_code == 403
-    assert "未对当前账号开放" in resp.json()["detail"]
-
-
 def test_endpoint_passes_through(client, auth_headers, monkeypatch):
-    """端点逻辑：JWT → local_access 守卫 → 绑定设备 → WS 透传（调用本体另有单测）"""
-    monkeypatch.setattr(ar, "_require_local_access", lambda uid: None)
+    """端点逻辑：JWT → 绑定设备 → WS 透传（调用本体另有单测）"""
     monkeypatch.setattr(ar, "_get_bound_agent_id", lambda uid: "42")
     captured = {}
 

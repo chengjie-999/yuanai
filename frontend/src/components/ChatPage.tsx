@@ -121,10 +121,6 @@ export default function ChatPage({ user }: { user?: any }) {
   // T46（2026-12-07）：页内链接统一 SPA 导航——整页刷新会杀掉在途流式请求
   // （后端已解耦兜底，但 SPA 切换零损失更彻底）
   const navigate = useNavigate()
-  // T39（2026-12-04）：本地能力信号（服务端 /auth/check·登录载荷 has_local_access）。
-  // 「!== false」=旧缓存无此键时放行（admin 老缓存不闪失本地 UI），首次软校验
-  // 后收敛；普通用户侧栏本地清单/执行窗口深链/下载引导全部据此隐藏
-  const hasLocalAccess = user?.has_local_access !== false
   const [sessions, setSessions] = useState<SessionInfo[]>([])
   const [currentSid, setCurrentSid] = useState<string>('')
   // 上下文用量徽标（2026-11-06）：当前会话 id 写入模块级 store → 顶栏徽标
@@ -168,9 +164,7 @@ export default function ChatPage({ user }: { user?: any }) {
   const [expandedImage, setExpandedImage] = useState<string | null>(null)
   // 聊天模式（内部自动切换，不再暴露下拉框——微信式群聊由 @指定接管）：
   // local=本地统筹 Agent（默认）→ 本地离线时自动落 cloud；claude 模式已并入 @Claude Code
-  // T39（2026-12-04）：普通用户无本地能力，初始即 cloud（local 也会被离线兜底切走，
-  // 直接起 cloud 省一次切换）
-  const [chatMode, setChatMode] = useState<'local' | 'cloud' | 'claude'>(hasLocalAccess ? 'local' : 'cloud')
+  const [chatMode, setChatMode] = useState<'local' | 'cloud' | 'claude'>('local')
   // 娱乐模式（E1）：work 现状 / entertainment 纯云端陪伴式对话——localStorage 持久化；
   // 开启时强制云端（chat_mode=entertainment 后端跳过 Agent 桥接），@指定与聊天模式不可用
   const [entMode, setEntMode] = useState(() => {
@@ -202,7 +196,7 @@ export default function ChatPage({ user }: { user?: any }) {
     const next = !entMode
     // 审查修复：切娱乐模式前先退出执行窗口——用户取消切换则整个不进入
     // （此前先置 entMode 再切窗，guard 取消后切换器已隐藏、困在执行窗口）
-    if (next && agentKindRef.current !== 'chat') {
+    if (next && (agentKindRef.current === 'claude' || agentKindRef.current === 'automation')) {
       const ok = await handleSwitchKind('chat')
       if (!ok) return
     }
@@ -217,9 +211,10 @@ export default function ChatPage({ user }: { user?: any }) {
     }
   }
   // 多智能体窗口 P1（2026-11-13）：当前窗口类型——chat=对话窗口（小元），
-  // claude/automation=执行窗口（独立上下文+会话，受统筹监控领导）
-  const [agentKind, setAgentKind] = useState<'chat' | 'claude' | 'automation'>('chat')
-  const agentKindRef = useRef<'chat' | 'claude' | 'automation'>('chat')
+  // claude/automation=执行窗口（独立上下文+会话，受统筹监控领导）；
+  // feedback（T53 2026-12-09）=问题反馈窗口，对话语义与 chat 相同（云端流）
+  const [agentKind, setAgentKind] = useState<'chat' | 'claude' | 'automation' | 'feedback'>('chat')
+  const agentKindRef = useRef<'chat' | 'claude' | 'automation' | 'feedback'>('chat')
   agentKindRef.current = agentKind
   // T30 P1-7（2026-12-01）：Agent View——该 agent 全部通话任务（agent_calls
   // 跨会话，15s 轮询）；attach 过滤=窗口只显示该通话的指令块+执行卡
@@ -922,7 +917,7 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
   // T30 P1-7（2026-12-01）：执行窗口 Agent View 任务列表轮询（15s 口径与
   // syncPoll 同节奏；执行内容由服务端直写会话，本列表跨端/刷新追平）
   useEffect(() => {
-    if (agentKind === 'chat') {
+    if (agentKind === 'chat' || agentKind === 'feedback') {
       setAgentCalls([]); setTaskPanelOpen(false); setFilterTaskId(''); setFilterGoal('')
       return
     }
@@ -1047,15 +1042,18 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     if (!guardBusySession()) return
     // 新建当前窗口的会话并立即打开（登录已直接落主对话，新对话按钮=另开一个会话）
     const kind = agentKindRef.current
-    const cfg = AGENT_CONFIG[kind === 'chat' ? 'orchestrator' : kind]
-    const sid = await createSession(kind === 'chat' ? undefined : cfg.label, kind === 'chat' ? undefined : kind)
-    if (kind !== 'chat') {
+    const isExec = kind === 'claude' || kind === 'automation'
+    const cfg = isExec ? AGENT_CONFIG[kind] : AGENT_CONFIG.orchestrator
+    const sid = await createSession(
+      isExec ? cfg.label : (kind === 'feedback' ? '问题反馈' : undefined),
+      isExec || kind === 'feedback' ? kind : undefined)
+    if (isExec) {
       saveDmTarget(sid, kind)
       setTargetAgent(kind)
     }
     saveLastSid(kind, sid)
     setCurrentSid(sid)
-    setMessages(kind === 'chat' ? [] : [{ role: 'assistant', content: `已打开「${cfg.label}」独立窗口：本窗口内的消息都将直接交给${cfg.label}处理，执行过程与结果不占用主对话历史。`, sender: kind as any, toolCalls: [] }])
+    setMessages(isExec ? [{ role: 'assistant', content: `已打开「${cfg.label}」独立窗口：本窗口内的消息都将直接交给${cfg.label}处理，执行过程与结果不占用主对话历史。`, sender: kind as any, toolCalls: [] }] : [])
     setInput('')
     setImages([])
     setFeedbackState({})
@@ -1111,15 +1109,11 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
   // 该智能体还没有会话则自动新建（豆包式点智能体即有对话）。
   // 返回是否切换成功（toggleEntMode 需要——guard 取消时防「半切换」）
   const switchSeqRef = useRef(0)
-  const handleSwitchKind = async (kind: 'chat' | 'claude' | 'automation', sidOverride?: string): Promise<boolean> => {
+  const handleSwitchKind = async (kind: 'chat' | 'claude' | 'automation' | 'feedback', sidOverride?: string): Promise<boolean> => {
     if (kind === agentKindRef.current && !sidOverride) return true
     // sweep 审查修复：娱乐模式不进入执行窗口——切换器/模式菜单在娱乐下隐藏，
     // 进窗后无出口（历史任务卡/指示条 chip 仍可触发），困住用户
-    if (entMode && kind !== 'chat') return false
-    // T39（2026-12-04）：本地执行窗口仅开放本地能力者可用——普通用户无本地
-    // Agent，侧栏已无入口，这里兜住深链/任务卡/指示条等一切残留触发路径
-    //（返回 false 时深链回落主对话）
-    if (kind !== 'chat' && !hasLocalAccess) return false
+    if (entMode && (kind === 'claude' || kind === 'automation')) return false
     if (!guardBusySession()) return false
     // 审查修复①：全链序号守卫——快速连点不同智能体时，先发出的 listSessions
     // 迟到不得覆盖新窗口的列表/会话
@@ -1137,12 +1131,13 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     if (!sid || !list.some((s) => s.session_id === sid)) sid = list[0]?.session_id || ''
     let created = false
     if (!sid) {
-      // 审查修复②：AGENT_CONFIG 无 'chat' 键（chat 会话列表为空几乎不可能——
-      // 主对话是锚点，但断网时 listSessions 静默返回 []，防御）
-      const cfg = kind === 'chat' ? AGENT_CONFIG.orchestrator : AGENT_CONFIG[kind]
-      sid = await createSession(cfg.label, kind)
+      // 审查修复②：AGENT_CONFIG 无 'chat'/'feedback' 键（chat 会话列表为空
+      // 几乎不可能——主对话是锚点，但断网时 listSessions 静默返回 []，防御）
+      const isExec = kind === 'claude' || kind === 'automation'
+      const cfg = isExec ? AGENT_CONFIG[kind] : AGENT_CONFIG.orchestrator
+      sid = await createSession(kind === 'feedback' ? '问题反馈' : cfg.label, kind)
       if (seq !== switchSeqRef.current) return false
-      if (kind !== 'chat') saveDmTarget(sid, kind)
+      if (isExec) saveDmTarget(sid, kind)
       created = true
       await refreshSessions()  // 重拉列表（补 agent_kind/真实时间；seq 守卫在上方）
       if (seq !== switchSeqRef.current) return false
@@ -1150,10 +1145,13 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     saveLastSid(kind, sid)
     await openSession(sid)
     if (seq !== switchSeqRef.current) return false
-    if (kind !== 'chat') setTargetAgent(kind)  // 执行窗口固定定向该智能体
-    if (created) {
-      const cfg = kind === 'chat' ? AGENT_CONFIG.orchestrator : AGENT_CONFIG[kind]
+    if (kind === 'claude' || kind === 'automation') setTargetAgent(kind)  // 执行窗口固定定向该智能体
+    if (created && (kind === 'claude' || kind === 'automation')) {
+      const cfg = AGENT_CONFIG[kind]
       setMessages([{ role: 'assistant', content: `已打开「${cfg.label}」独立窗口：本窗口内的消息都将直接交给${cfg.label}处理，执行过程与结果不占用主对话历史。`, sender: kind as any, toolCalls: [] }])
+    } else if (created && kind === 'feedback') {
+      // T53：反馈窗口首次进入的引导气泡——告知消息会被管理员看到并可回复
+      setMessages([{ role: 'assistant', content: '这里是问题反馈窗口：你发的内容会被管理员看到并回复。使用过程中遇到问题、建议或不满，都可以在这里说。', sender: 'orchestrator', toolCalls: [] }])
     }
     return true
   }
@@ -1743,7 +1741,7 @@ ${full}
   const persistSession = async (finalMsgs: ChatMessage[], sid: string, title?: string, callNotes?: any[]) => {
     // #30：编辑重发截断的显式删除列表（handleEditMessage 收集，发送即消费）
     const deletedIds = pendingDeletedIdsRef.current.splice(0)
-    if (agentKindRef.current !== 'chat') {
+    if (agentKindRef.current === 'claude' || agentKindRef.current === 'automation') {
       const ok = await saveMessages(sid, finalMsgs.map(encodeMsg), title, deletedIds)
       return { decoded: finalMsgs, split: false, ok }
     }
@@ -1876,7 +1874,7 @@ ${full}
     // 未更新 ref 的窗口期），且不再有「单次定向复位」清掉窗口固定定向
     // 娱乐模式（E1）：不委派——忽略窗口定向，纯云端小元AI 回答
     const dmTarget = entMode ? '' : (dmTargetsRef.current[sid] || '')
-    const kindTarget = entMode ? '' : (agentKindRef.current !== 'chat' ? agentKindRef.current : '')
+    const kindTarget = entMode ? '' : ((agentKindRef.current === 'claude' || agentKindRef.current === 'automation') ? agentKindRef.current : '')
     const target = dmTarget || kindTarget || (entMode ? '' : targetAgentRef.current)
     const isClaude = !entMode && (target === 'claude' || chatMode === 'claude')
     // 防重复发送（2026-11-18）：msgs 末条即本轮 prompt，后端还会把 prompt
@@ -1901,11 +1899,11 @@ ${full}
         // sweep 审查修复：force_cloud 优先级高于 chat_backend——离线时 chatMode 自动
         // 落 cloud 会把执行窗口请求推去云端兜底（role_hint 冒充执行体），
         // 执行窗口必须关掉 force_cloud 才能真正强制本机
-        force_cloud: !isClaude && (chatMode === 'cloud' || entMode) && agentKindRef.current === 'chat',
+        force_cloud: !isClaude && (chatMode === 'cloud' || entMode) && (agentKindRef.current === 'chat' || agentKindRef.current === 'feedback'),
         reasoning_effort: effort, target_agent: target || undefined, chat_mode: entMode ? 'entertainment' : 'work',
         // 审查修复：执行窗口强制本机（local 语义=离线报错不回退）——用户在主对话
         // 把执行位置设为云端后，执行窗口发送不得被云端兜底冒充智能体
-        chat_backend: entMode ? 'cloud' : (agentKindRef.current !== 'chat' ? 'local' : chatBackend) },
+        chat_backend: entMode ? 'cloud' : ((agentKindRef.current === 'claude' || agentKindRef.current === 'automation') ? 'local' : chatBackend) },
       onEvent, onError,
       (ctrl: AbortController, displayContent?: string) => {
         const s = streamRef.current
@@ -2227,7 +2225,7 @@ ${full}
   const kindDevTip = kindDevs.slice(0, 2).map((a) => a.agent_name).join('、')
     + (kindDevs.length > 2 ? ` 等 ${kindDevs.length} 台` : '')
   // attach 通话过滤：窗口只显示该通话的指令块（i+task_id）与执行卡（d+task_id）
-  const displayMessages = (agentKind !== 'chat' && filterTaskId)
+  const displayMessages = ((agentKind === 'claude' || agentKind === 'automation') && filterTaskId)
     ? messages.filter((m) => m.msg_id === 'i' + filterTaskId || m.msg_id === 'd' + filterTaskId)
     : messages
 
@@ -2310,7 +2308,7 @@ ${full}
     `}</style>
     <div style={{ height: '100%', display: 'flex', position: 'relative' }}>
       <Sidebar sessions={sessions} currentSid={currentSid} sidebarOpen={sidebarOpen} isMobile={isMobile}
-        agents={hasLocalAccess ? windowAgentRows : []} orchestratorBadge={pendingApprovalCount}
+        agents={windowAgentRows} orchestratorBadge={pendingApprovalCount}
         activeKind={agentKind} onSwitchKind={handleSwitchKind} showSwitcher={!entMode}
         onNewSession={handleNewSession} onSelect={handleSelectSession} onDelete={handleDeleteSession} onRename={handleRenameSession} onDemoteMain={handleDemoteMain} onOpenTrash={openTrash} onShare={handleShareSession} />
 
@@ -2436,7 +2434,7 @@ ${full}
       {/* 执行窗口（多窗口 P1，2026-11-13 + T30 P1-7，2026-12-01）：Agent 会话视图——
           身份卡（在线/能力声明/设备）+ Agent View 式任务列表面板 + 直聊输入框；
           attach 进入某通话=窗口只显示该任务日志（过滤横幅可退出） */}
-      {agentKind !== 'chat' ? (
+      {agentKind === 'claude' || agentKind === 'automation' ? (
         <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
             <div style={{

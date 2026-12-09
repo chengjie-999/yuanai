@@ -709,8 +709,16 @@ def _preflight(req: ChatRequest, request: Request, kind: str,
                 break
     if blocked:
         audit_log(user_id or 0, kind, hit, req.prompt or "")
+        # T54（2026-12-09）：输入硬闸命中 = 极高等级——自动工单 + 分级自动冻结
+        #（极高=7 天，AI 自主上限）；管理员在「举报工单」页可误报关单解除
+        try:
+            _moderate_and_act(_get_db(), user_id or 0, req.session_id or "", None,
+                              req.prompt or "", forced_level=4, forced_hits=[hit])
+        except Exception:
+            logger.warning("输入侧命中自动工单失败（不影响拦截）", exc_info=True)
         raise HTTPException(status_code=400, detail=BLOCK_MESSAGE)
-    # 欠费限制（2026-10-30；admin 豁免）
+    # 欠费限制（2026-10-30；admin 豁免）。
+    # 冻结检查不在此重复——middleware 全局已拦（Redis 60s 缓存，T23-P2）
     if user_id and getattr(request.state, "role", "") != "admin":
         _arrears_msg = _check_arrears(user_id)
         if _arrears_msg:
@@ -721,6 +729,37 @@ def _preflight(req: ChatRequest, request: Request, kind: str,
         username = getattr(request.state, "username", "")
         if role != "admin" and username not in CLAUDE_BRIDGE_ALLOWED_USERNAMES:
             raise HTTPException(status_code=403, detail="无权访问 Claude Code 桥接")
+
+
+def _moderate_and_act(db, user_id: int, session_id: str, message_id,
+                      text: str, forced_level: int = None,
+                      forced_hits: list = None) -> None:
+    """T54（2026-12-09）AI 自动审核主链：分级扫描 → 自动工单 → 分级自动冻结
+    （D2：低仅通知/中1天/高3天/极高7天）→ 谷时异步复核预留（D1）。
+    任何异常静默——审核是旁路，不得影响对话保存/生成主链路。"""
+    try:
+        from yuanai_core.pure.moderation import classify, FREEZE_DAYS, \
+            schedule_review_async
+        if forced_level:
+            level, hit_words = forced_level, list(forced_hits or [])
+        else:
+            res = classify(text or "")
+            level = res.level
+            hit_words = [h.word for h in res.hits]
+        if level <= 0:
+            return
+        freeze_days = FREEZE_DAYS.get(level, 0)
+        # 先建单（message_id 幂等：重复保存返回 None 即整链跳过，防重复冻结）
+        report_id = db.add_moderation_report(user_id, session_id, message_id,
+                                             text, level, hit_words, freeze_days)
+        if not report_id:
+            return
+        if freeze_days:
+            db.apply_auto_freeze(user_id, level)
+        # flash 复核预留（默认关=零消耗；谷时开启后误报自动关单+解冻）
+        schedule_review_async(report_id, user_id, session_id, text, level)
+    except Exception:
+        logger.warning("自动审核失败（不影响主链路）", exc_info=True)
 
 
 def _check_arrears(user_id: int) -> str:
@@ -1692,8 +1731,8 @@ async def approvals_pending(request: Request):
 class NewSessionRequest(BaseModel):
     title: str = Field("新对话", description="会话标题")
     # 多窗口 P0（2026-11-13）：执行窗口会话创建时打标（claude/automation）；
-    # 白名单校验防脏值（超范围一律回落 chat，见 db.create_session）
-    agent_kind: str = Field("chat", description="会话类型 chat/claude/automation")
+    # T53 加 feedback=问题反馈；白名单校验防脏值（超范围一律回落 chat）
+    agent_kind: str = Field("chat", description="会话类型 chat/claude/automation/feedback")
 
 
 @router.post("/demote-main")
@@ -1757,7 +1796,7 @@ async def new_session(req: NewSessionRequest, request: Request):
     try:
         db = _get_db()
         user_id = _get_user_id(request)
-        if req.agent_kind not in ("chat", "claude", "automation"):
+        if req.agent_kind not in ("chat", "claude", "automation", "feedback"):
             raise HTTPException(status_code=400, detail="会话类型不正确")
         result = db.create_session(title=req.title, user_id=user_id, agent_kind=req.agent_kind)
         return result
@@ -1777,7 +1816,7 @@ async def list_sessions(request: Request, own: bool = False, agent_kind: str = "
     try:
         db = _get_db()
         is_admin = getattr(request.state, "role", "") == "admin"
-        if agent_kind and agent_kind not in ("chat", "claude", "automation"):
+        if agent_kind and agent_kind not in ("chat", "claude", "automation", "feedback"):
             raise HTTPException(status_code=400, detail="会话类型不正确")
         if own:
             user_id = _get_user_id(request)
@@ -2055,6 +2094,9 @@ async def _persist_orphan_turn(req: ChatRequest, user_id: int, assistant_text: s
                         {"update_time": func.now()})
                     sess.commit()
                     clear_chat_cache(session_id)
+                    # T54（2026-12-09）：断连兜底落库同样过自动审核——断线前发的
+                    # 违规内容照常举报+分级冻结（确定性 msg_id 幂等防重复）
+                    _moderate_and_act(db, user_id, session_id, "s" + _base, prompt)
                     logger.info("断连兜底落库 (user=%s, session=%s, turn=%s, msgs=%s)",
                                 user_id, session_id, turn, count)
             finally:
@@ -2118,9 +2160,10 @@ async def save_messages(req: SaveMessagesRequest, request: Request):
                 # 部分/全无 id（旧客户端）→ 旧全量替换兼容路径
                 has_ids = bool(req.messages) and all(m.get("msg_id") for m in req.messages)
                 count = 0
+                new_user_msgs = []   # T54：本轮新落库的用户消息（保存后过自动审核）
                 if has_ids:
                     # 信封落列：turn 兜底补齐（新消息无 turn 时按 user 计数推导）
-                    from yuanai_core.core.message import assign_turns
+                    from yuanai_core.core.message import assign_turns, text_of
                     assign_turns(req.messages)
                     existing = {mid for (mid,) in sess.query(AIChat.msg_id).filter(
                         AIChat.session_id == req.session_id,
@@ -2147,6 +2190,8 @@ async def save_messages(req: SaveMessagesRequest, request: Request):
                             logger.warning("save 并发重复 id，唯一索引兜底跳过: %s", mid)
                             continue
                         count += 1
+                        if msg.get("role") == "user":
+                            new_user_msgs.append((mid, text_of(msg.get("content"))))
                 else:
                     # 旧客户端兼容：全量替换（先删旧记录再批量插入）
                     sess.query(AIChat).filter_by(session_id=req.session_id).delete()
@@ -2185,6 +2230,11 @@ async def save_messages(req: SaveMessagesRequest, request: Request):
                 raise
         from db.cache import clear_chat_cache
         clear_chat_cache(req.session_id)
+
+        # T54（2026-12-09）AI 自动审核：本轮新落库的用户消息分级扫描——
+        # 已存在消息按 id 跳过不重扫（幂等）；审核异常静默不影响保存链路
+        for _mid, _text in new_user_msgs:
+            _moderate_and_act(db, user_id, req.session_id, _mid, _text)
 
         # 记忆折叠/自动整理/AI 标题生成（fire-and-forget）：仅对话窗口会话——
         # 执行窗口是执行日志非用户事实（多窗口 P0，2026-11-13）

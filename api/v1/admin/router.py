@@ -14,6 +14,10 @@ router.include_router(agent_devices_router)
 router.include_router(resources_router)
 from api.v1.admin.release import router as release_router  # T28 灰度发布（2026-11-28）
 router.include_router(release_router)
+from api.v1.admin.chats import router as chats_router  # T53 用户对话管理（2026-12-09）
+router.include_router(chats_router)
+from api.v1.admin.moderation import router as moderation_router  # T54 内容安全（2026-12-09）
+router.include_router(moderation_router)
 
 
 # ===================== 仪表盘 =====================

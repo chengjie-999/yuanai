@@ -1,15 +1,16 @@
 import { useState } from 'react'
 import type { SessionInfo } from './helpers'
 import { groupSessions } from './helpers'
-import { PlusIcon, TrashIcon, PinIcon, SearchIcon, EditIcon, ArchiveIcon, LinkIcon } from '../icons'
+import { PlusIcon, TrashIcon, PinIcon, SearchIcon, EditIcon, ArchiveIcon, LinkIcon, FlagIcon } from '../icons'
 
 export default function Sidebar({ sessions, currentSid, sidebarOpen, isMobile, agents, orchestratorBadge, activeKind, onSwitchKind, showSwitcher, onNewSession, onSelect, onDelete, onRename, onDemoteMain, onOpenTrash, onShare }: {
   sessions: SessionInfo[]; currentSid: string; sidebarOpen: boolean; isMobile: boolean
   // T42（2026-12-05）自动化下线：清单只剩 CC；automation 仅历史窗口渲染态
   agents: { key: 'claude'; label: string; fullLabel: string; color: string; online: boolean; tip: string }[]
   orchestratorBadge: number
-  activeKind: 'chat' | 'claude' | 'automation'
-  onSwitchKind: (kind: 'chat' | 'claude' | 'automation') => void
+  // T53（2026-12-09）加 feedback=问题反馈窗口（云端对话形态，全员开放）
+  activeKind: 'chat' | 'claude' | 'automation' | 'feedback'
+  onSwitchKind: (kind: 'chat' | 'claude' | 'automation' | 'feedback') => void
   showSwitcher: boolean
   onNewSession: () => void; onSelect: (sid: string) => void; onDelete: (e: React.MouseEvent, sid: string) => void
   onRename: (sid: string, title: string) => void
@@ -208,11 +209,31 @@ export default function Sidebar({ sessions, currentSid, sidebarOpen, isMobile, a
           </div>
         ))}
       </div>
-      {/* 回收站入口（2026-10-31 用户拍板：侧边栏最底端） */}
-      <div style={{ padding: '8px 12px 14px', borderTop: '1px solid var(--border-light)', flexShrink: 0 }}>
+      {/* 侧边栏底端辅助区（业界基准：次要入口沉底——DeepSeek/豆包/微信同款形态）：
+          问题反馈（T53 2026-12-09，管理员可见并回复）+ 回收站（2026-10-31 拍板沉底） */}
+      <div style={{ padding: '8px 12px 12px', borderTop: '1px solid var(--border-light)', flexShrink: 0, display: 'flex', gap: 2 }}>
+        <button onClick={() => onSwitchKind('feedback')} aria-label="问题反馈"
+          className="yuan-tip yuan-tip-down"
+          data-tip="问题反馈：发的内容管理员可见并回复"
+          style={{
+            flex: 1, minWidth: 0, background: 'none', border: 'none', cursor: 'pointer',
+            fontSize: 12, color: activeKind === 'feedback' ? 'var(--accent)' : 'var(--text-muted)',
+            fontWeight: activeKind === 'feedback' ? 600 : 400,
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
+            padding: '7px 4px', borderRadius: 8,
+          }}
+          onMouseEnter={(e) => { if (activeKind !== 'feedback') e.currentTarget.style.color = 'var(--text-secondary)' }}
+          onMouseLeave={(e) => { if (activeKind !== 'feedback') e.currentTarget.style.color = 'var(--text-muted)' }}
+        >
+          <FlagIcon size={13} /> 问题反馈
+        </button>
         <button onClick={onOpenTrash} aria-label="回收站"
           title="回收站（已删除的对话可恢复）"
-          style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 4, padding: '4px 8px', width: '100%' }}
+          style={{
+            flex: 1, minWidth: 0, background: 'none', border: 'none', cursor: 'pointer',
+            fontSize: 12, color: 'var(--text-muted)', display: 'flex', alignItems: 'center',
+            justifyContent: 'center', gap: 4, padding: '7px 4px', borderRadius: 8,
+          }}
           onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--text-secondary)' }}
           onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--text-muted)' }}>
           <TrashIcon size={13} /> 回收站

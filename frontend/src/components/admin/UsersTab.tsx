@@ -19,6 +19,8 @@ export default function UsersTab() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
+  // T52（2026-12-09）角色分组：全部/管理员/普通用户 Tab（业界同款 GitLab/语雀）
+  const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'user'>('all')
   const [showCreate, setShowCreate] = useState(false)
   const [newUsername, setNewUsername] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -39,13 +41,20 @@ export default function UsersTab() {
   useEffect(() => { fetchUsers() }, [])
 
   const filtered = useMemo(() => {
-    if (!search.trim()) return users
-    const q = search.toLowerCase()
-    return users.filter((u) => u.username?.toLowerCase().includes(q)
-      || u.display_name?.toLowerCase().includes(q)
-      || u.email?.toLowerCase().includes(q)
-      || String(u.id).includes(q))
-  }, [users, search])
+    const base = !search.trim() ? users : users.filter((u) => u.username?.toLowerCase().includes(search.toLowerCase())
+      || u.display_name?.toLowerCase().includes(search.toLowerCase())
+      || u.email?.toLowerCase().includes(search.toLowerCase())
+      || String(u.id).includes(search.toLowerCase()))
+    // 普通用户组口径与表格展示一致：非 admin 均按 user 归类
+    if (roleFilter === 'all') return base
+    return base.filter((u) => roleFilter === 'admin' ? u.role === 'admin' : u.role !== 'admin')
+  }, [users, search, roleFilter])
+
+  const roleCounts = useMemo(() => ({
+    all: users.length,
+    admin: users.filter((u) => u.role === 'admin').length,
+    user: users.filter((u) => u.role !== 'admin').length,
+  }), [users])
 
   const handleFreeze = async (userId: number, days: number, reason: string = '') => {
     setError('')
@@ -231,6 +240,20 @@ export default function UsersTab() {
           充值确认{pendCount > 0 ? `（${pendCount}）` : ''}
         </button>
         <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索用户名或 ID..." style={{ ...inputStyle, width: 200 }} />
+      </div>
+      {/* 角色分组（T52 2026-12-09）：GitLab/语雀同款 Tab 形态，计数=当前角色人数 */}
+      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+        {([['all', '全部'], ['admin', '管理员'], ['user', '普通用户']] as const).map(([k, label]) => (
+          <button key={k} onClick={() => setRoleFilter(k)}
+            style={{
+              padding: '5px 16px', borderRadius: 16, fontSize: 12.5, cursor: 'pointer',
+              border: `1px solid ${roleFilter === k ? 'var(--accent)' : 'var(--border)'}`,
+              background: roleFilter === k ? 'var(--accent)' : 'var(--bg-primary)',
+              color: roleFilter === k ? '#fff' : 'var(--text-secondary)', fontWeight: 600,
+            }}>
+            {label} {roleCounts[k]}
+          </button>
+        ))}
       </div>
       {loading ? <Spinner /> : (
         <Card>

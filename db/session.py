@@ -92,7 +92,7 @@ class TokenUsage(Base):
 class AIReport(Base):
     """C7 举报/申诉工单（2026-10-29，生成式AI办法第 15 条投诉举报机制）
 
-    source=user（用户举报/申诉）/ auto（C6 输出侧审核自动建单）
+    source=user（用户举报/申诉）/ auto（C6 输出侧审核自动建单）/ auto_mod（T54 AI 自动审核）
     kind=message（消息举报）/ appeal（账号冻结申诉，无消息定位，session/message 可空）
     """
     __tablename__ = 'ai_chat_reports'
@@ -108,6 +108,13 @@ class AIReport(Base):
     handler_note = Column(String(500), nullable=False, server_default='')
     created_at = Column(TIMESTAMP, server_default=func.now())
     handled_at = Column(TIMESTAMP, nullable=True)
+    # T54 内容安全（2026-12-09，迁移 0043）：AI 自动审核扩展——
+    # message_id=定位消息；level=1低/2中/3高/4极高（0=用户举报无分级）；
+    # hits=命中词；auto_freeze_days=该单触发的自动冻结天数（0=未冻结）
+    message_id = Column(String(36), nullable=True)
+    level = Column(Integer, nullable=False, server_default='0')
+    hits = Column(String(300), nullable=False, server_default='')
+    auto_freeze_days = Column(Integer, nullable=False, server_default='0')
 
 
 class PaymentRecord(Base):
@@ -583,12 +590,13 @@ class AgentDatabase:
     # --------------------------------------------------------------------------
     def create_session(self, title: str = "新对话", model: str = DEFAULT_MODEL, user_id: int = None,
                        agent_kind: str = "chat") -> dict:
-        """创建新会话（多窗口 P0：agent_kind 白名单外一律回落 chat，防脏值）"""
+        """创建新会话（多窗口 P0：agent_kind 白名单外一律回落 chat，防脏值；
+        T53（2026-12-09）加 feedback=用户问题反馈窗口，普通对话语义）"""
         session = self.Session()
         try:
             sid = str(uuid.uuid4())
             cs = ChatSession(session_id=sid, title=title, model=model, user_id=user_id,
-                             agent_kind=agent_kind if agent_kind in ("chat", "claude", "automation") else "chat")
+                             agent_kind=agent_kind if agent_kind in ("chat", "claude", "automation", "feedback") else "chat")
             session.add(cs)
             session.commit()
             return {"session_id": sid, "title": title, "model": model, "agent_kind": cs.agent_kind}
@@ -1214,6 +1222,9 @@ class AgentDatabase:
                      "message_index": r.message_index, "reason": r.reason,
                      "content_preview": r.content_preview, "status": r.status,
                      "source": r.source, "kind": r.kind,
+                     "level": r.level or 0, "hits": r.hits or "",
+                     "message_id": r.message_id or "",
+                     "auto_freeze_days": r.auto_freeze_days or 0,
                      "handler_note": r.handler_note,
                      "created_at": r.created_at.strftime("%Y-%m-%d %H:%M:%S") if r.created_at else "",
                      "handled_at": r.handled_at.strftime("%Y-%m-%d %H:%M:%S") if r.handled_at else ""}
@@ -1390,6 +1401,93 @@ class AgentDatabase:
             r.handled_at = datetime.utcnow()
             sess.commit()
             return True
+        finally:
+            sess.close()
+
+    # --------------------------------------------------------------------------
+    # T54 内容安全（2026-12-09）：AI 自动审核工单 + 分级自动冻结 + 误报关单
+    # --------------------------------------------------------------------------
+
+    def add_moderation_report(self, user_id: int, session_id: str, message_id: str,
+                              content: str, level: int, hits: list,
+                              freeze_days: int) -> int:
+        """AI 自动审核工单（source=auto_mod）。幂等：同 (session_id, message_id)
+        已有自动审核单则跳过返回 None（/save 重复调用不重复建单）。"""
+        sess = self.Session()
+        try:
+            if message_id:
+                dup = sess.query(AIReport).filter_by(
+                    session_id=session_id, message_id=message_id,
+                    source="auto_mod").first()
+                if dup:
+                    return None
+            r = AIReport(user_id=user_id or 0, session_id=session_id or None,
+                         message_id=message_id or None, message_index=None,
+                         reason=f"AI 自动审核：命中违规内容（{level} 级）",
+                         content_preview=(content or "")[:300],
+                         source="auto_mod", kind="message", status="pending",
+                         level=level or 0,
+                         hits=",".join(hits or [])[:300],
+                         auto_freeze_days=freeze_days or 0)
+            sess.add(r)
+            sess.commit()
+            return r.id
+        finally:
+            sess.close()
+
+    def apply_auto_freeze(self, user_id: int, level: int) -> int:
+        """T54 D2 分级自动冻结：中 1 天 / 高 3 天 / 极高 7 天；低=0 不冻结。
+        上限 7 天（AI 自主冻结封顶，到期自动解除）；admin 豁免；
+        已冻结且剩余更久时不缩短不覆盖（管理员冻结优先）。
+        返回实际冻结天数（0=未冻结）。"""
+        from datetime import datetime, timedelta
+        from yuanai_core.pure.moderation import FREEZE_DAYS, AUTO_FREEZE_CAP_DAYS
+        days = FREEZE_DAYS.get(level, 0)
+        if days <= 0 or not user_id:
+            return 0
+        sess = self.Session()
+        try:
+            u = sess.query(User).filter_by(id=user_id).first()
+            if not u or u.role == "admin":
+                return 0
+            now = datetime.utcnow()
+            remaining = ((u.frozen_until - now).total_seconds()
+                         if u.frozen_until and u.frozen_until > now else 0)
+            if remaining >= days * 86400:
+                return 0  # 已有更长冻结（可能管理员手动），不缩短不覆盖
+            u.frozen_until = now + timedelta(days=min(days, AUTO_FREEZE_CAP_DAYS))
+            u.freeze_reason = (f"AI 自动审核：命中违规内容（等级 {level}），"
+                               f"自动冻结 {days} 天，到期自动解除。"
+                               f"如有疑问可联系管理员申诉。")[:500]
+            sess.commit()
+            return days
+        finally:
+            sess.close()
+
+    def resolve_report_false_positive(self, report_id: int, note: str = "") -> dict:
+        """T54 误报关单（管理员判定 / flash 复核自动调用）：关单 + 若该单触发的
+        自动冻结仍在生效则一并解除。解冻判定：用户冻结中且冻结截止与该单创建时间
+        差 ≤ 8 天（自动冻结上限 7 天 + 余量，避免误删更新的冻结）。"""
+        from datetime import datetime, timedelta
+        sess = self.Session()
+        try:
+            r = sess.query(AIReport).filter_by(id=report_id).first()
+            if not r:
+                return {"ok": False}
+            unfrozen = False
+            if r.auto_freeze_days > 0 and r.user_id:
+                u = sess.query(User).filter_by(id=r.user_id).first()
+                if u and u.frozen_until and u.frozen_until > datetime.utcnow():
+                    started = r.created_at or datetime.utcnow()
+                    if (u.frozen_until - started) <= timedelta(days=8):
+                        u.frozen_until = None
+                        u.freeze_reason = ""
+                        unfrozen = True
+            r.status = "handled"
+            r.handler_note = (f"误报：{note}" if note else "误报")[:500]
+            r.handled_at = datetime.utcnow()
+            sess.commit()
+            return {"ok": True, "unfrozen": unfrozen}
         finally:
             sess.close()
 
@@ -3007,6 +3105,33 @@ class AgentDatabase:
                       "active_days": int(r.days or 0),
                       "last_active": str(r.last)[:10] if r.last else ""} for r in user_rows]
 
+            # T52（2026-12-09）：用户行补 IP 大概位置（最近一次访问的 IP；top15 逐条
+            # 查询代价可忽略）。ip_region 查询纯内存（content-buffer 二分），失败降级 None
+            from yuanai_core.pure.ip_region import lookup as _ip_lookup
+            for u in users:
+                last_ip = (sess.query(VisitLog.ip)
+                           .filter(VisitLog.user_id == u["user_id"],
+                                   VisitLog.create_time >= since)
+                           .order_by(VisitLog.create_time.desc(), VisitLog.id.desc())
+                           .first())
+                u["ip"] = last_ip[0] if last_ip else ""
+                u["location"] = _ip_lookup(u["ip"]) if u["ip"] else None
+
+            # T52（2026-12-09）：游客（未注册，user_id=0）按 IP 聚合的浏览量排行——
+            # 未注册也有 IP 与浏览量，标注「未注册」由前端渲染
+            guest_rows = (sess.query(VisitLog.ip.label("ip"),
+                                     _func.count(VisitLog.id).label("pv"),
+                                     _func.count(distinct(_func.date(VisitLog.create_time))).label("days"),
+                                     _func.max(VisitLog.create_time).label("last"))
+                          .filter(VisitLog.user_id == 0, VisitLog.create_time >= since)
+                          .group_by(VisitLog.ip)
+                          .order_by(_func.count(VisitLog.id).desc()).limit(15).all())
+            visitors = [{"ip": r.ip, "pv": int(r.pv or 0),
+                         "active_days": int(r.days or 0),
+                         "last_active": str(r.last)[:10] if r.last else "",
+                         "location": _ip_lookup(r.ip) if r.ip else None}
+                        for r in guest_rows]
+
             # 会话/消息数（JOIN chat_session / ai_chat 聚合；排除 admin 会话）
             sess_rows = (sess.query(ChatSession.user_id.label("uid"),
                                     _func.count(ChatSession.id).label("sessions"),
@@ -3036,6 +3161,7 @@ class AgentDatabase:
             seg["churned"] = max(0, int(total_users) - (seg["high"] + seg["mid"] + seg["low"]))
 
             return {"overview": overview, "pages": pages, "daily": daily,
+                    "visitors": visitors,
                     "users": users, "segments": seg, "days": days}
         finally:
             sess.close()

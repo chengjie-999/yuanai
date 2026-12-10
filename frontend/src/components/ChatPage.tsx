@@ -17,7 +17,7 @@ import { useAutoRead, setAutoReadValue, wasAutoReadTouched } from '../hooks/useA
 import { useStreamingRead } from '../hooks/useStreamingRead'
 import { useAnswerTone, playAnswerTone } from '../hooks/useAnswerTone'
 import { useTheme } from '../contexts/ThemeContext'
-import { ChevronLeftIcon, ChevronRightIcon, ArrowLeftIcon, LinkIcon, SparklesIcon, ClipboardIcon, BookIcon, FolderIcon, EditIcon, CheckIcon, XIcon, LoaderIcon, PlusIcon, ChevronDownIcon } from './icons'
+import { ChevronLeftIcon, ChevronRightIcon, ArrowLeftIcon, LinkIcon, ClipboardIcon, BookIcon, FolderIcon, EditIcon, CheckIcon, XIcon, LoaderIcon, PlusIcon, ChevronDownIcon } from './icons'
 
 // 子页面懒加载（对话内浮窗/浮层宿主，统一入口形态 2026-10-17）
 const PlanPageLazy = lazy(() => import('../pages/PlanPage'))
@@ -222,8 +222,11 @@ export default function ChatPage({ user }: { user?: any }) {
   const [taskPanelOpen, setTaskPanelOpen] = useState(false)
   const [filterTaskId, setFilterTaskId] = useState('')
   const [filterGoal, setFilterGoal] = useState('')
-  // T6-P1 候选区轻提示（2026-11-21）：本会话 pending 候选数 >0 时输入区上方小字链接
-  const [candHint, setCandHint] = useState(0)
+  // T59-C2 候选区轻提示（T6-P1 落输入区上方，2026-12-10 拍板 D2 改气泡下轻提示
+  // 「要不要存成笔记？」）：本会话 pending 候选数 >0 时最后一条气泡下方小字条
+  const [noteHint, setNoteHint] = useState(0)
+  // 轻提示轮询序列号：新发送/切会话 +1，旧轮询命中即作废（防串会话展示）
+  const hintPollSeqRef = useRef(0)
   // T3 任务卡双流（2026-11-21）：本轮流中委派实时状态（task_event 驱动）——
   // 指示条按智能体分组展示「CC/自动化 执行中」；T30 P0-5：携带 task_id/阶段/
   // 进度（指示条显示阶段与百分比）
@@ -233,15 +236,16 @@ export default function ChatPage({ user }: { user?: any }) {
   //（排在最终回答之后；msg_id="n"+task_id 与服务端注入同 id，保存天然幂等）
   const pendingCallNotesRef = useRef<any[]>([])
 
-  // T6-P1：进入/切换会话时查一次本会话 pending 候选数（上次对话生成的候选
-  // 在此刻已就绪）；执行窗口不查（候选只在对话窗口生成）
+  // T59-C2：进入/切换会话时查一次本会话 pending 候选数（上次对话生成的候选
+  // 在此刻已就绪，直接亮气泡下轻提示）；执行窗口不查（候选只在对话窗口生成）
   useEffect(() => {
-    if (!currentSid || agentKind !== 'chat') { setCandHint(0); return }
-    setCandHint(0)
+    hintPollSeqRef.current += 1
+    if (!currentSid || agentKind !== 'chat') { setNoteHint(0); return }
+    setNoteHint(0)
     let alive = true
     fetch(`${API_BASE}/planet/candidates?status=pending&session_id=${currentSid}`, { headers: authHeaders() })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (alive) setCandHint(d?.items?.length || 0) })
+      .then((d) => { if (alive) setNoteHint(d?.items?.length || 0) })
       .catch(() => {})
     return () => { alive = false }
   }, [currentSid, agentKind])
@@ -2083,14 +2087,25 @@ ${full}
               return next
             })
           })
-          // T6-P1 候选区轻提示：/chat/save 后候选 worker 异步生成（数秒内）——
-          // 延迟查一次本会话 pending 数，>0 显示小字链接（不打扰，文字最小化规范）
-          window.setTimeout(() => {
-            fetch(`${API_BASE}/planet/candidates?status=pending&session_id=${sid}`, { headers: authHeaders() })
-              .then((r) => (r.ok ? r.json() : null))
-              .then((d) => { if (d?.items?.length && sidRef.current === sid) setCandHint(d.items.length) })
-              .catch(() => {})
-          }, 6000)
+          // T59-C2 气泡下轻提示：/chat/save 后候选 worker 异步生成（LLM 数秒~十几秒，
+          // 旧单次 6s 查询常扑空）——改为每 4s 轮询至多 8 次（32s），命中即亮
+          // 「要不要存成笔记？」；序列号作废机制：期间新发送/切会话则旧轮询失效
+          const pollSeq = ++hintPollSeqRef.current
+          const pollNoteHint = (tries: number) => {
+            if (tries <= 0 || hintPollSeqRef.current !== pollSeq || sidRef.current !== sid) return
+            window.setTimeout(() => {
+              if (hintPollSeqRef.current !== pollSeq || sidRef.current !== sid) return
+              fetch(`${API_BASE}/planet/candidates?status=pending&session_id=${sid}`, { headers: authHeaders() })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((d) => {
+                  if (hintPollSeqRef.current !== pollSeq || sidRef.current !== sid) return
+                  if (d?.items?.length) { setNoteHint(d.items.length); return }
+                  pollNoteHint(tries - 1)
+                })
+                .catch(() => { if (hintPollSeqRef.current === pollSeq) pollNoteHint(tries - 1) })
+            }, 4000)
+          }
+          pollNoteHint(8)
         })()
         // T23-P1：drain 移到最后——排队消息发送会 setLoading(true) 开新流，
         // 此前 drain 在 setLoading(false) 之前执行，新流的 loading 被本函数
@@ -2124,6 +2139,10 @@ ${full}
     // sweep 审查修复：历史加载失败时禁止发送——/chat/save 全量替换会清空既有历史
     if (loadFailed) { flashNotice('历史加载失败：直接发送会覆盖本会话历史，请刷新页面重试'); return }
     if (!text) return
+    // T59-C2：新消息发出 → 旧「要不要存成笔记？」轻提示熄灭（归属上一轮回复），
+    // 序列号 +1 作废仍在跑的轮询（本轮回复完成后再重新轮询亮起）
+    hintPollSeqRef.current += 1
+    setNoteHint(0)
     // T30 P1-7：attach 通话过滤中发直聊 → 自动退出该通话视图（新消息无
     // task_id，留在过滤态会让用户以为消息丢了）
     if (agentKindRef.current !== 'chat' && filterTaskId) { setFilterTaskId(''); setFilterGoal('') }
@@ -2359,6 +2378,8 @@ ${full}
         onSwitchWindow={handleSwitchKind}
         onShareMessage={handleShareMessage}
         onShareCodeBlock={handleShareCodeBlock}
+        noteHint={noteHint}
+        onNoteHintClick={() => handleOpenPanel('/chat/planet')}
       />
   // attach：进入该通话（面板高亮 + 窗口只显示此任务日志）；手机先收面板露出日志
   const handleAttachCall = (taskId: string, goal: string) => {
@@ -2473,23 +2494,8 @@ ${full}
             </span>
           </div>
         )}
-        {/* T6-P1 候选区轻提示：AI 生成候选笔记待确认（只小字链接，不打扰） */}
-        {candHint > 0 && agentKind === 'chat' && (
-          <div style={{
-            margin: '8px 16px 0', display: 'flex', alignItems: 'center', gap: 6,
-            padding: '6px 12px', borderRadius: 8,
-            background: 'var(--bg-primary)', border: '1px solid var(--border)',
-            fontSize: 12, color: 'var(--text-secondary)',
-            boxShadow: '0 1px 3px var(--shadow-sm)',
-          }}>
-            <SparklesIcon size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-            <span onClick={() => handleOpenPanel('/chat/planet')} className="yuan-tip"
-              data-tip="AI 生成的候选笔记待确认——采纳后进入知识星球" aria-label="打开知识星球候选区"
-              style={{ cursor: 'pointer', color: 'var(--accent)', whiteSpace: 'nowrap' }}>
-              已生成 {candHint} 条候选笔记
-            </span>
-          </div>
-        )}
+        {/* T59-C2（2026-12-10 拍板 D2）：候选轻提示已从输入区上方迁至气泡下
+            （ChatView 内最后一条气泡正下方小字条「要不要存成笔记？」） */}
         {!currentSid ? (
           initFailed ? (
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12 }}>

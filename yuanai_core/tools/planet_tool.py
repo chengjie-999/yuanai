@@ -57,6 +57,7 @@ def retrieve_planet_knowledge(query: str, planet: str = "") -> str:
 def _user_planet_sources(uid: int) -> tuple[list, list]:
     """用户的全部星球 source 列表 + [{id,name}]（60s 缓存）"""
     import time
+    from db.session import get_db  # noqa: F401 —— 函数级导入（建库起 get_db 从未在模块作用域，检索静默失效根因，2026-12-10 修复）
 
     cached = _planet_cache.get(uid)
     if cached and time.time() - cached["ts"] < _CACHE_TTL:

@@ -53,4 +53,15 @@ assistant 回复完成后，后台轻量判断（复用 candidate_worker 预筛�
 
 ## 五、状态
 
-🔍 **调研完成（2026-12-10），方案已登记看板 T59，待用户拍板 D1-D4 后开工（用户已定「先做：生成笔记」）**。来源：豆包官方功能现状与第三方导出生态调研、Kimi 记忆内化触发机制、ChatGPT Memory/Work 形态、豆包手机助手记忆功能。
+✅ **已落地（2026-12-10，拍板 D1-D4 全按推荐「go」）**：
+
+- **C1 显式触发**：`yuanai_core/tools/note_tools.py` 三工具——`create_note`（归属收件箱星球，source=ai，AI 字段自动填充；title ≤80 字、正文 ≤20000 字超限人话拒绝）、`get_note_content`（修改前先读；非精确匹配回相近标题 ≤8 条）、`update_note`（全文替换+索引重建+AI 字段刷新）。gate 登记 L0/L1/L1；`_registry.py` 静态登记（frozen exe 兼容）；本地 Agent 双路径人话错误（笔记操作引导回网页端）。
+- **C2 主动建议**：拍板 D2 气泡下轻提示——T6-P1「输入区上方 chip」迁至最后一条气泡正下方小字条「要不要存成笔记？已备好 N 条候选」，点击进候选区确认；轮询 4s×8 次（32s）替代旧单次 6s 查询（候选 LLM 生成数秒~十几秒，旧查询常扑空），新发送/切会话即灭（序列号作废机制）。
+- **C3 富内容**：html/svg/mermaid 围栏块原样带入正文（T32 已直渲，零渲染代码；测试锁 html 围栏块原样保留）。
+- **C4 AI 修改**：`update_note` 工具链路同上（测试锁 source=ai 可追溯）。
+- **前端**：ToolCallCard 专用结果卡（生成/修改/读取笔记 + 字数 + 跳星球页；参数区/正文不重复展开）。
+- **顺带修复**：`planet_tool._user_planet_sources` 缺 get_db 导入（2026-11-21 建库起检索全链路静默 NameError），回归测试锁。
+- **验证**：test_note_tools.py 9 项 + 相关套件（candidates/registry/gate）38 绿 + 前端 tsc/build 绿；E2E 全量待空闲档。
+- 挂账：候选→导图节点晋升/过期清理/合并去重（T50 P1，与本批互为表里）。
+
+来源：豆包官方功能现状与第三方导出生态调研、Kimi 记忆内化触发机制、ChatGPT Memory/Work 形态、豆包手机助手记忆功能。

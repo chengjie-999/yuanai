@@ -26,7 +26,8 @@ _L0 = {
     "fetch_url", "format_json", "get_agent_memory", "get_article_detail",
     "get_element_data",  # T43 元素数据只读查询（静态公开知识，2026-12-06）
     "run_ecosim",        # T44 生态模拟预览（纯计算限 200 步，无副作用，2026-12-06）
-    "get_crawl_detail", "get_current_time", "get_plan_status", "get_species_info", "get_system_stats",
+    "get_crawl_detail", "get_current_time", "get_note_content",  # T59 笔记只读（修改前先读，2026-12-10）
+    "get_plan_status", "get_species_info", "get_system_stats",
     "get_today_weather", "get_tomorrow_forecast", "get_user_memory", "get_weekday",
     "list_crawl_data", "list_data_files", "list_datasets", "parse_html",
     "preview_dataset", "read_data_file", "retrieve_knowledge",
@@ -36,6 +37,7 @@ _L0 = {
 
 # 可逆写（执行 + 校验 / 用户可在界面撤销）
 _L1 = {
+    "create_note",          # T59 AI 生成笔记（收件箱归属，可删可改，2026-12-10）
     "create_plan",          # 只建草稿不执行，可删
     "remember_user_info",   # 记忆追加，设置页可删
     "save_crawl_data",      # 采集数据落盘
@@ -45,6 +47,7 @@ _L1 = {
     "set_chat_backend",     # N3 执行后端偏好，可逆
     "set_reasoning_effort",  # T10 推理强度偏好，可逆（2026-11-22 收尾登记）
     "transform_dataset",    # 生成新数据集，可删
+    "update_note",          # T59 AI 按用户要求修改笔记（title 精确匹配+全文替换，用户可再手改，2026-12-10）
 }
 
 # 不可逆需确认（审批卡）

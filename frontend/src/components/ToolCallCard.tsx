@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import type { ToolCall } from '../types'
 import { SCRIPT_LABELS } from '../config/agents'
 import MarkdownContent from './MarkdownContent'
@@ -47,6 +48,9 @@ const AGENT_LABELS: Record<string, { label: string; color: string }> = {
   assess_drug_feasibility: { label: '药物可行性', color: '#00897b' },
   search_clinical_trials: { label: '临床试验检索', color: '#00897b' },
   get_article_detail: { label: '文献详情', color: '#00897b' },
+  create_note: { label: '生成笔记', color: '#a371f7' },
+  update_note: { label: '修改笔记', color: '#a371f7' },
+  get_note_content: { label: '读取笔记', color: '#a371f7' },
 }
 
 function toolLabel(name: string): { label: string; color: string } | null {
@@ -121,6 +125,40 @@ function EcoSummary({ body }: { body: any }) {
   )
 }
 
+/* T59-C1/C4（2026-12-10）：笔记工具结果 → 紧凑卡（标题 + 查看笔记跳转），
+   替代原始 JSON 直出；解析失败回退默认 markdown 渲染 */
+function parseNote(raw: string): any | null {
+  try {
+    const o = JSON.parse(raw)
+    if (o && typeof o === 'object' && o.ok === true && typeof o.title === 'string') return o
+  } catch { /* 非 JSON 结果走默认渲染 */ }
+  return null
+}
+
+function NoteSummary({ call, body }: { call: ToolCall; body: any }) {
+  const isRead = call.name === 'get_note_content'
+  const action = isRead ? '已读取' : call.name === 'update_note' ? '已更新' : '已保存'
+  const chars = typeof body.content === 'string' ? body.content.length : 0
+  return (
+    <div style={{ padding: '8px 12px 10px', borderTop: '1px solid var(--border-light)', fontSize: 12, lineHeight: 1.7 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>「{body.title}」</span>
+        <span style={{ color: 'var(--text-muted)' }}>
+          {isRead ? `${action}（${chars} 字）` : action}
+        </span>
+        {!isRead && (
+          <Link to="/chat/planet" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 500 }}>
+            查看笔记 →
+          </Link>
+        )}
+      </div>
+      {!isRead && body.message && (
+        <div style={{ marginTop: 4, color: 'var(--text-muted)', fontSize: 11.5 }}>{body.message}</div>
+      )}
+    </div>
+  )
+}
+
 function ToolCallCard({ call }: { call: ToolCall }) {
   const cfg = statusConfig[call.status] || statusConfig.done
   const agent = toolLabel(call.name)
@@ -142,7 +180,10 @@ function ToolCallCard({ call }: { call: ToolCall }) {
   }, [running])
   const raw = call.result || ''
   const showBody = call.status === 'done' && !!raw
-  const expandable = !!call.args || (showBody && raw.length > 160)
+  const noteBody = (call.name === 'create_note' || call.name === 'update_note' || call.name === 'get_note_content') && showBody
+    ? parseNote(raw) : null
+  // 笔记工具走专用卡：参数区（正文 JSON）不展开、结果区不重复渲染正文
+  const expandable = !noteBody && (!!call.args || (showBody && raw.length > 160))
   const preview = showBody && !expanded && raw.length > 160 ? raw.slice(0, 160).trim() + '…' : raw
 
   return (
@@ -205,6 +246,8 @@ function ToolCallCard({ call }: { call: ToolCall }) {
           收起时只预览 160 字，展开完整（内部滚动）；生态模拟工具走专用结论卡 */}
       {showBody && (call.name === 'run_ecosim' && parseEco(raw) ? (
         <EcoSummary body={parseEco(raw)} />
+      ) : noteBody ? (
+        <NoteSummary call={call} body={noteBody} />
       ) : (
         <div style={{
           padding: '6px 12px 10px', borderTop: '1px solid var(--border-light)',

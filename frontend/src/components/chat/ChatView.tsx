@@ -3,14 +3,14 @@ import type { ChatMessage } from '../../types'
 import type { SessionInfo } from './helpers'
 import { timeDividerLabel } from './helpers'
 import { SUGGESTIONS, ENT_SUGGESTIONS, AGENT_CONFIG } from '../../config/agents'
-import { ArrowDownIcon } from '../icons'
+import { ArrowDownIcon, SparklesIcon } from '../icons'
 import Mascot from '../Mascot'
 import MessageBubble from './MessageBubble'
 import InputArea from './InputArea'
 import type { HoldToTalkBridge } from './useHoldToTalk'
 import ApprovalCard from './ApprovalCard'
 
-export default function ChatView({ messages, loading, user, setExpandedImage, agentKind, input, setInput, handleSend, images, setImages, currentSid, sessions, dmTarget, ccActivity, claudeOnline, autoRead, autoReadTick, pendingApproval, handleDecision, likes, editingIndex, setEditingIndex, onEditMessage, onFeedback, onReport, onRegenerate, onContinue, onStartVoiceCall, voiceBridge, entMode, toggleEntMode, onStop, notice, onSuggest, sendTick, onOpenPanel, onSwitchWindow, onShareMessage, onShareCodeBlock }: {
+export default function ChatView({ messages, loading, user, setExpandedImage, agentKind, input, setInput, handleSend, images, setImages, currentSid, sessions, dmTarget, ccActivity, claudeOnline, autoRead, autoReadTick, pendingApproval, handleDecision, likes, editingIndex, setEditingIndex, onEditMessage, onFeedback, onReport, onRegenerate, onContinue, onStartVoiceCall, voiceBridge, entMode, toggleEntMode, onStop, notice, onSuggest, sendTick, onOpenPanel, onSwitchWindow, onShareMessage, onShareCodeBlock, noteHint, onNoteHintClick }: {
   messages: ChatMessage[]; loading: boolean; user?: any
   agentKind: 'chat' | 'claude' | 'automation' | 'feedback'
   // 多窗口 #16：sid 可选——任务卡「去执行窗口」精确定位到执行会话
@@ -47,6 +47,10 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
   onShareMessage?: (msgId: string) => void
   // 代码块粒度分享（2026-11-29）：只分享该代码块本身
   onShareCodeBlock?: (msgId: string, fenceIndex: number) => void
+  // T59-C2（2026-12-10 拍板 D2）：候选笔记气泡下轻提示——本会话 pending 候选
+  // 数 >0 时最后一条气泡正下方小字条「要不要存成笔记？」
+  noteHint: number
+  onNoteHintClick: () => void
 }) {
   const chatEndRef = useRef<HTMLDivElement>(null)
   const lastSidRef = useRef(currentSid)
@@ -231,6 +235,24 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
             </Fragment>
             )
           })}
+          {/* T59-C2（2026-12-10 拍板 D2）：候选笔记气泡下轻提示——最后一条气泡正下方
+              小字条「要不要存成笔记？」，非侵入（业界 Kimi 无弹窗口径）；点击进候选区确认 */}
+          {noteHint > 0 && !isEmpty && (
+            <div style={{ display: 'flex', justifyContent: 'flex-start', margin: '10px 0 2px' }}>
+              <button onClick={onNoteHintClick} className="yuan-tip"
+                data-tip="AI 已生成候选笔记，点击查看并确认" aria-label="查看候选笔记"
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 6,
+                  padding: '5px 12px', borderRadius: 999, cursor: 'pointer',
+                  background: 'var(--bg-secondary)', border: '1px solid var(--border-light)',
+                  fontSize: 12, color: 'var(--text-secondary)',
+                }}>
+                <SparklesIcon size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                <span>要不要存成笔记？</span>
+                <span style={{ color: 'var(--accent)' }}>已备好 {noteHint} 条候选</span>
+              </button>
+            </div>
+          )}
           {/* 空对话推荐问题（豆包式：欢迎页已退场，登录直接落主对话，此处承接快捷入口）；
               E5：娱乐模式换娱乐话题卡。
               2026-10-31 用户拍板：新对话及其他所有没内容的情况（降级后空对话/

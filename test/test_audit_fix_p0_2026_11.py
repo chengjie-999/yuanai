@@ -120,16 +120,24 @@ def test_admin_model_update_whitelist(client, db, admin_headers, models_file_bac
 
 def test_admin_voice_update_and_get_readable(client, db, admin_headers,
                                              models_file_backup, settings_restore):
-    """admin 音色写入 200（音色白名单 stella/tide 保持）；GET 对用户仍可读"""
+    """admin 音色写入 200（T60 双源注册表校验：DeepSeek 2 档 + 豆包 12 档）；GET 对用户仍可读"""
     r = client.put("/api/v1/auth/agent-voices", headers=admin_headers,
                    json={"role": "orchestrator", "voice_id": "mars"})
-    assert r.status_code == 400  # 白名单外音色
+    assert r.status_code == 400  # 注册表外音色
     r = client.put("/api/v1/auth/agent-voices", headers=admin_headers,
                    json={"role": "orchestrator", "voice_id": "stella"})
     assert r.status_code == 200
-    # GET 只读信息保留（登录用户可见当前分配，仅写权限收回）
+    # T60 豆包音色（带前缀）写入 200 + 热更新生效
+    r = client.put("/api/v1/auth/agent-voices", headers=admin_headers,
+                   json={"role": "orchestrator",
+                         "voice_id": "volcano:zh_female_xiaohe_uranus_bigtts"})
+    assert r.status_code == 200
+    # GET 只读信息保留（登录用户可见当前分配，仅写权限收回）+ T60 options 单一事实源
     r = client.get("/api/v1/auth/agent-voices", headers=admin_headers)
-    assert r.status_code == 200 and r.json()["agent_voices"]["orchestrator"] == "stella"
+    assert r.status_code == 200
+    data = r.json()
+    assert data["agent_voices"]["orchestrator"] == "volcano:zh_female_xiaohe_uranus_bigtts"
+    assert len(data["options"]) == 14  # DeepSeek 2 + 豆包 12
 
 
 # ==================== ② /agent/usage 用量伪造 ====================

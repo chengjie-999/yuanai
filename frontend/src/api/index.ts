@@ -882,7 +882,7 @@ export async function voiceMessage(sessionId: string, role: 'user' | 'assistant'
   } catch { /* 转录持久化尽力而为 */ return '' }
 }
 
-/** 流式 TTS：后端边到边转发豆包音频分片，前端边收边播（首声延迟 ≈ 首个分片合成时间） */
+/** 流式 TTS（朗读）：后端边到边转发音频分片，前端边收边播（首声延迟 ≈ 首个分片合成时间） */
 // 音频 mime 嗅探（2026-11-26 修复朗读跳读）：后端 TTS 流可能是 mp3 或 wav，
 // 统一标 audio/mpeg 会让老内核（微信 X5 等）解码失败 → 该段 onerror 被跳过
 // =「跳读/突然结束」根因。按首字节判定：RIFF=wav、0xFF/ID3=mp3。
@@ -899,10 +899,31 @@ export async function voiceTtsStream(
   onFragment: (blob: Blob) => void,
   onDone: () => void,
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}/voice/tts`, {
+  return _voiceStream(`${API_BASE}/voice/tts`, { text, sender }, onFragment, onDone)
+}
+
+/** 音色试听（T60 C2，管理端音色分配卡）：与朗读同一流式帧协议，仅管理员端点 */
+export async function voicePreview(
+  speaker: string,
+  text: string,
+  onFragment: (blob: Blob) => void,
+  onDone: () => void,
+): Promise<void> {
+  return _voiceStream(`${API_BASE}/voice/preview`, { speaker, text }, onFragment, onDone)
+}
+
+/** 流式 TTS 帧消费（/voice/tts 与 /voice/preview 共用）：后端边到边转发音频分片，
+前端边收边播（首声延迟 ≈ 首个分片合成时间） */
+async function _voiceStream(
+  url: string,
+  body: Record<string, unknown>,
+  onFragment: (blob: Blob) => void,
+  onDone: () => void,
+): Promise<void> {
+  const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify({ text, sender }),
+    body: JSON.stringify(body),
   })
   if (!res.ok) {
     const data = await safeJson(res)

@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import Select from '../common/Select'
 import { Spinner, Empty, ErrorMsg, Card, CardHeader, btnPrimary, inputStyle, headers, safeJson, API_BASE } from './shared'
-import { XIcon } from '../icons'
+import { XIcon, SpeakerIcon, SpeakerOffIcon } from '../icons'
 import Modal from '../Modal'
+import { voicePreview } from '../../api'
 
 // 分配键 → 中文名（后端 _AGENT_MODEL_KEYS 白名单一一对应）
 const AGENT_MODEL_LABELS: Record<string, string> = {
@@ -13,6 +14,16 @@ const AGENT_MODEL_LABELS: Record<string, string> = {
   audit: '题目审核',
   memory_fold: '记忆折叠（后台异步）',
   planet_article: '星球导图文章化',
+}
+
+// 音色分配键 → 中文名（后端 _DEFAULT_AGENT_VOICE_MAP 白名单一一对应，T60 2026-12-10）
+const AGENT_VOICE_LABELS: Record<string, string> = {
+  orchestrator: '小元（统筹）',
+  local: '本机小元（本地 Agent）',
+  analysis: '数据分析',
+  collection: '数据采集',
+  automation: '自动化',
+  claude: 'Claude Code',
 }
 
 export default function ModelsTab() {
@@ -33,6 +44,13 @@ export default function ModelsTab() {
   const [voiceConfig, setVoiceConfig] = useState<Record<string, string>>({})
   const [savingVoice, setSavingVoice] = useState(false)
   const [voiceMsg, setVoiceMsg] = useState('')
+  // T60（2026-12-10）：Agent 音色分配（双源：DeepSeek 2 + 豆包 12）+ 试听
+  const [agentVoices, setAgentVoices] = useState<Record<string, string>>({})
+  const [voiceOptions, setVoiceOptions] = useState<{ provider: string; value: string; label: string }[]>([])
+  const [savingVoices, setSavingVoices] = useState(false)
+  const [voicesMsg, setVoicesMsg] = useState('')
+  const [previewing, setPreviewing] = useState('')
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null)
 
   const loadModels = () => {
     setError('')
@@ -97,6 +115,75 @@ export default function ModelsTab() {
       .catch(() => {})
   }
   useEffect(() => { loadVoiceConfig() }, [])
+
+  const loadAgentVoices = () => {
+    fetch(`${API_BASE}/auth/agent-voices`, { headers: headers() })
+      .then((r) => { if (!r.ok) throw new Error(); return r.json() })
+      .then((data) => {
+        if (data?.agent_voices && typeof data.agent_voices === 'object') setAgentVoices(data.agent_voices)
+        if (Array.isArray(data?.options)) setVoiceOptions(data.options)
+      })
+      .catch(() => {})
+  }
+  useEffect(() => { loadAgentVoices() }, [])
+
+  // 后端值可能带 provider 前缀（volcano:zh_...），下拉选项为裸名——统一取裸名比对
+  const bareVoice = (v: string | undefined) => {
+    const s = v || ''
+    return s.includes(':') ? s.split(':')[1] : s
+  }
+
+  const stopPreview = () => {
+    if (previewAudioRef.current) { previewAudioRef.current.pause(); previewAudioRef.current = null }
+    setPreviewing('')
+  }
+
+  const handlePreview = async (role: string) => {
+    const v = bareVoice(agentVoices[role])
+    if (!v) return
+    if (previewing === role) { stopPreview(); return }
+    stopPreview()
+    setPreviewing(role)
+    setVoicesMsg('')
+    const parts: Blob[] = []
+    let mime = 'audio/mpeg'
+    try {
+      await voicePreview(v, '你好，我是小元，这是我的试听音色。', (blob) => {
+        if (parts.length === 0) mime = blob.type
+        parts.push(blob)
+      }, () => {})
+      if (!parts.length) throw new Error('未返回音频')
+      const url = URL.createObjectURL(new Blob(parts, { type: mime }))
+      const audio = new Audio(url)
+      previewAudioRef.current = audio
+      audio.onended = () => { URL.revokeObjectURL(url); setPreviewing('') }
+      audio.onerror = () => { URL.revokeObjectURL(url); setPreviewing('') }
+      await audio.play().catch(() => {})
+    } catch (e: any) {
+      setVoicesMsg(e?.message || '试听失败')
+      setPreviewing('')
+    }
+  }
+
+  const handleSaveVoices = async () => {
+    setSavingVoices(true); setVoicesMsg('')
+    try {
+      for (const [role, voice] of Object.entries(agentVoices)) {
+        const res = await fetch(`${API_BASE}/auth/agent-voices`, {
+          method: 'PUT', headers: headers(), body: JSON.stringify({ role, voice_id: bareVoice(voice) }),
+        })
+        if (!res.ok) {
+          const d = await safeJson(res)
+          setVoicesMsg(d?.detail || `${role} 保存失败`)
+          setSavingVoices(false)
+          return
+        }
+      }
+      setVoicesMsg('已保存，立即生效')
+      loadAgentVoices()
+    } catch { setVoicesMsg('保存失败（网络异常）') }
+    setSavingVoices(false)
+  }
 
   const handleAdd = async () => {
     if (!newId.trim()) return
@@ -172,6 +259,43 @@ export default function ModelsTab() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px' }}>
             <button onClick={handleSaveAssign} disabled={savingAssign} style={{ ...btnPrimary, opacity: savingAssign ? 0.6 : 1 }}>保存分配</button>
             {assignMsg && <span style={{ fontSize: 12, color: assignMsg.includes('已保存') ? 'var(--accent)' : 'var(--danger)' }}>{assignMsg}</span>}
+          </div>
+        </Card>
+      )}
+      {!loading && (
+        <Card>
+          <CardHeader title="Agent 音色分配" />
+          <div style={{ padding: '0 14px 4px', fontSize: 12, color: 'var(--text-muted)' }}>每条消息按所属 Agent 朗读对应音色（T60 双源：DeepSeek 2 档 + 豆包 12 档；豆包凭据未配置时自动回退 DeepSeek）</div>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <thead><tr style={{ background: 'var(--bg-tertiary)' }}>
+              {['Agent', '音色', ''].map((h) => <th key={h} style={{ padding: '10px 14px', textAlign: 'left', fontSize: 12, color: 'var(--text-secondary)' }}>{h}</th>)}
+            </tr></thead>
+            <tbody>
+              {Object.entries(AGENT_VOICE_LABELS).map(([role, label]) => (
+                <tr key={role} style={{ borderBottom: '1px solid var(--border-light)' }}>
+                  <td style={{ padding: '10px 14px', fontSize: 13, color: 'var(--text-primary)' }}>{label}</td>
+                  <td style={{ padding: '10px 14px' }}>
+                    <Select value={bareVoice(agentVoices[role])} onChange={(v) => setAgentVoices((p) => ({ ...p, [role]: v }))}
+                      ariaLabel="分配音色"
+                      options={voiceOptions.map((o) => ({
+                        value: o.value,
+                        label: `${o.provider === 'volcano' ? '豆包' : 'DeepSeek'} · ${o.label}`,
+                      }))}
+                      style={{ ...inputStyle, minWidth: 260, padding: '6px 10px' }} />
+                  </td>
+                  <td style={{ padding: '10px 14px', width: 60 }}>
+                    <button onClick={() => handlePreview(role)} title={previewing === role ? '停止试听' : '试听'} aria-label={`${previewing === role ? '停止' : '试听'}${label}音色`}
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', color: previewing === role ? 'var(--accent)' : 'var(--text-muted)', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1 }}>
+                      {previewing === role ? <SpeakerOffIcon size={16} /> : <SpeakerIcon size={16} />}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px' }}>
+            <button onClick={handleSaveVoices} disabled={savingVoices} style={{ ...btnPrimary, opacity: savingVoices ? 0.6 : 1 }}>保存分配</button>
+            {voicesMsg && <span style={{ fontSize: 12, color: voicesMsg.includes('已保存') ? 'var(--accent)' : 'var(--danger)' }}>{voicesMsg}</span>}
           </div>
         </Card>
       )}

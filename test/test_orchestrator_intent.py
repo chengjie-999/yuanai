@@ -184,3 +184,32 @@ def test_llm_fallback_classify_failure_none(orch, monkeypatch):
 
     monkeypatch.setattr(orch_mod, "get_llm", lambda *a, **k: _Boom())
     assert orch._llm_fallback_classify("长消息") is None
+
+
+# ==================== T60 C3a（2026-12-10）：文本对话 AI 自主切 CC 链回归锁 ====================
+
+def test_delegate_claude_intent_loads_cc_tool(orch):
+    """代码/终端意图 → 本地统筹自动加载 CC 委派工具（装了就直接用）"""
+    tools = orch._build_tools_for_intent(IntentMatch("delegate_claude", 0.8))
+    assert "delegate_to_claude_agent" in [t.name for t in tools]
+
+
+def test_general_chat_includes_cc_route(orch):
+    """闲聊兜底组含 delegate_all → CC 委派工具在列（AI 可自主判断切 CC）"""
+    tools = orch._build_tools_for_intent(IntentMatch("general_chat", 0.0))
+    assert "delegate_to_claude_agent" in [t.name for t in tools]
+
+
+def test_claude_tool_disabled_flag():
+    """enable_claude=False → CC 委派工具不下发（托盘开关联动）"""
+    o = Orchestrator(enable_claude=False)
+    tools = o._build_tools_for_intent(IntentMatch("delegate_claude", 0.8))
+    assert "delegate_to_claude_agent" not in [t.name for t in tools]
+
+
+def test_tool_sender_claude_attribution():
+    """委派 CC 的工具事件 sender=claude——主对话里「AI 切到 CC」可见（气泡/音色随 CC）"""
+    from agent.orchestrator import _tool_sender
+    assert _tool_sender("delegate_to_claude_agent") == "claude"
+    assert _tool_sender("delegate_to_analysis_agent") == "analysis"
+    assert _tool_sender("create_plan") == "orchestrator"

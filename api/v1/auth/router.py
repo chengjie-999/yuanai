@@ -807,18 +807,20 @@ def update_agent_models(req: AgentModelUpdate, request: Request):
 
 class AgentVoiceUpdate(BaseModel):
     role: str       # orchestrator / local / analysis / collection / automation / claude
-    voice_id: str   # 分配给该角色的 TTS 音色 ID（DeepSeek 两档：stella/tide，2026-11-14 换源）
+    voice_id: str   # 分配给该角色的 TTS 音色（T60 双源：volcano:zh_... / deepseek:tide 或裸名）
 
 
 @router.get("/agent-voices")
 def get_agent_voices(request: Request):
-    """获取 Agent 角色 → 音色分配"""
+    """获取 Agent 角色 → 音色分配 + 可选音色清单（options 为单一事实源，
+    前端音色卡分组渲染，不复制）"""
     from config.settings import AGENT_VOICE_MAP
+    from yuanai_core.pure.voice_providers import voice_options
     custom = _read_models_file().get("_agent_voices", {})
     merged = dict(AGENT_VOICE_MAP)
     if isinstance(custom, dict):
         merged.update(custom)
-    return {"agent_voices": merged}
+    return {"agent_voices": merged, "options": voice_options()}
 
 
 @router.put("/agent-voices")
@@ -827,6 +829,7 @@ def update_agent_voices(req: AgentVoiceUpdate, request: Request):
 
     T23-P0（2026-11-22 安全止血）：音色分配同为全局配置（_agent_voices 全站
     生效），此前普通用户可改——仅 admin；用户侧设置页音色卡同步隐藏。
+    T60（2026-12-10）：双源音色注册表校验（DeepSeek 2 档 + 豆包 12 档）。
     """
     from api.v1.middleware import require_admin
     require_admin(request)
@@ -834,9 +837,9 @@ def update_agent_voices(req: AgentVoiceUpdate, request: Request):
     valid_roles = list(AGENT_VOICE_MAP.keys())
     if req.role not in valid_roles:
         raise HTTPException(status_code=400, detail=f"无效角色: {req.role}，可选: {valid_roles}")
-    # 2026-11-14 换 DeepSeek：音色白名单收窄为两档（旧火山音色配置在换源后无效）
-    if req.voice_id not in ("stella", "tide"):
-        raise HTTPException(status_code=400, detail="音色仅支持 stella（女）/ tide（男）")
+    from yuanai_core.pure.voice_providers import is_valid_speaker
+    if not is_valid_speaker(req.voice_id):
+        raise HTTPException(status_code=400, detail="音色不在支持列表：请从音色选项中选择")
     data = _read_models_file()
     agent_voices = data.get("_agent_voices", {})
     if not isinstance(agent_voices, dict):

@@ -483,16 +483,18 @@ INTENT_ROUTER_MAX_CHARS = int(os.getenv("INTENT_ROUTER_MAX_CHARS", "1200"))     
 INTENT_AWAIT_TIMEOUT = float(os.getenv("INTENT_AWAIT_TIMEOUT", "0.35"))
 
 # Agent 音色分配 — 气泡朗读按消息归属 Agent 选音色。
-# 2026-11-14 语音换 DeepSeek（用户拍板）：TTS 音色仅 stella（女）/ tide（男）两档，
-# 小元与本地统筹用 tide（男，贴近原少年梓辛），子智能体用 stella（女）区分身份。
-# 用户设置页可改（白名单两档）；VOICE_TTS_PROVIDER=volcano 时忽略此映射用火山音色。
+# T60（2026-12-10 用户立项「在 DeepSeek 基础上把豆包语音再加上」）：双源音色——
+# speaker 带 provider 前缀（yuanai_core/pure/voice_providers.py 单一事实源），
+# 恢复 per-agent 差异化（2026-09-11 原映射：小元=少年梓辛、分析=小鹤…）；
+# 豆包凭据未配置时 parse_speaker 自动回退 DeepSeek tide（朗读降级不中断）。
+# 管理端「Agent 音色分配」卡可改（admin 专属，T23-P0 口径）。
 _DEFAULT_AGENT_VOICE_MAP = {
-    "orchestrator": "tide",     # 小元：男声
-    "local": "tide",            # 本机小元：同音
-    "analysis": "stella",       # 数据分析：女声
-    "collection": "tide",       # 数据采集
-    "automation": "stella",     # 自动化：女声
-    "claude": "tide",           # Claude Code：男声
+    "orchestrator": "volcano:zh_male_shaonianzixin_uranus_bigtts",   # 小元：少年梓辛（小男孩）
+    "local": "volcano:zh_male_shaonianzixin_uranus_bigtts",          # 本机小元：同音
+    "analysis": "volcano:zh_female_xiaohe_uranus_bigtts",            # 数据分析：小鹤（女声）
+    "collection": "volcano:zh_male_kailangdidi_uranus_bigtts",       # 数据采集：开朗弟弟
+    "automation": "volcano:zh_female_qingxinnvsheng_uranus_bigtts",  # 自动化：清新女生
+    "claude": "volcano:zh_male_yangguangqingnian_uranus_bigtts",     # Claude Code：阳光青年
 }
 
 
@@ -737,7 +739,7 @@ def reload_voice_config() -> None:
     VOICE_CONFIG.clear()
     VOICE_CONFIG.update(_load_voice_config())
     VOICE_TTS_MODEL = _voice_with_override("VOICE_TTS_MODEL", "tts_model", "seed-tts-2.0")
-    VOICE_TTS_VOICE = _voice_with_override("VOICE_TTS_VOICE", "tts_voice", "zh_female_xiaohe_uranus_bigtts")
+    VOICE_TTS_VOICE = _voice_with_override("VOICE_TTS_VOICE", "tts_voice", "tide")
     VOICE_TTS_VOICE_BOT = _voice_with_override("VOICE_TTS_VOICE_BOT", "tts_voice_bot", "zh_male_shaonianzixin_uranus_bigtts")
     VOICE_ASR_RESOURCE_ID = _voice_with_override("VOICE_ASR_RESOURCE_ID", "asr_resource", "volc.bigasr.sauc.concurrent")
     VOICE_TTS_RESOURCE_ID = _voice_with_override("VOICE_TTS_RESOURCE_ID", "tts_resource", "volc.service_type.10029")

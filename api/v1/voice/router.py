@@ -315,26 +315,25 @@ def append_voice_message(req: VoiceMessageRequest, request: Request):
         raise HTTPException(status_code=500, detail=_SAFE_ERROR)
 
 
-@router.post("/tts")
-def voice_tts(req: VoiceTtsRequest, request: Request):
-    # C6 内容安全闸（2026-10-29）：任意文本合成语音前拦截
-    from yuanai_core.pure.content_safety import check_content, audit_log, BLOCK_MESSAGE
-    _b, _h = check_content(req.text or "")
-    if _b:
-        from api.v1.middleware import get_user_id as _gid
-        audit_log(_gid(request) or 0, "voice_tts", _h, req.text or "")
-        raise HTTPException(status_code=400, detail=BLOCK_MESSAGE)
-
-    """文字转语音（消息气泡「朗读」按钮）：默认 DeepSeek TTS（2026-11-14 用户拍板换源，
-    根治读不全——裸 wav 字节流无 JSON 分片错位），VOICE_TTS_PROVIDER=volcano 回退旧豆包链路。
+def _tts_response(text: str, speaker: str, request: Request):
+    """TTS 合成链（/tts 与 /preview 共用）：内容安全 → 音色解析分流（T60 双源）
+    → 流式帧输出。
 
     流式帧协议（api/v1/voice/tts_proto.py）：音频聚合到 ≥VOICE_TTS_CHUNK_BYTES 再发一帧
     （碎帧是断续根源）；合成中途失败/异常发显式错误帧（不再静默断流）；EOF 冲刷残余 buf
     （修丢尾段）。nginx /api/v1/ 已 proxy_buffering off，帧可实时透传；前端首字节嗅探
     兼容旧裸 mp3 与新 wav。
     """
+    # C6 内容安全闸（2026-10-29）：任意文本合成语音前拦截
+    from yuanai_core.pure.content_safety import check_content, audit_log, BLOCK_MESSAGE
+    _b, _h = check_content(text or "")
+    if _b:
+        from api.v1.middleware import get_user_id as _gid
+        audit_log(_gid(request) or 0, "voice_tts", _h, text or "")
+        raise HTTPException(status_code=400, detail=BLOCK_MESSAGE)
+
     from config.settings import (VOICE_TTS_PROVIDER, VOICE_TTS_APP_ID, VOICE_TTS_ACCESS_TOKEN,
-                                 VOICE_TTS_VOICE, VOICE_TTS_MODEL, AGENT_VOICE_MAP, VOICE_ENABLED,
+                                 VOICE_TTS_MODEL, VOICE_ENABLED,
                                  VOICE_TTS_MAX_CHARS, VOICE_TTS_CHUNK_BYTES,
                                  VOICE_TTS_SPEECH_RATE_BUBBLE)
     from fastapi.responses import StreamingResponse
@@ -342,11 +341,15 @@ def voice_tts(req: VoiceTtsRequest, request: Request):
                                         clamp_speech_rate)
     if not VOICE_ENABLED:
         raise HTTPException(status_code=503, detail="语音功能已关闭")
-    if VOICE_TTS_MAX_CHARS > 0 and len(req.text) > VOICE_TTS_MAX_CHARS:
+    if VOICE_TTS_MAX_CHARS > 0 and len(text) > VOICE_TTS_MAX_CHARS:
         raise HTTPException(status_code=400,
-                            detail=f"文本过长（{len(req.text)} 字，上限 {VOICE_TTS_MAX_CHARS} 字）")
-    # 音色按 Agent 查表（用户设置页可改，两档），未知 sender 回退默认音色
-    speaker = AGENT_VOICE_MAP.get(req.sender, VOICE_TTS_VOICE) if req.sender else VOICE_TTS_VOICE
+                            detail=f"文本过长（{len(text)} 字，上限 {VOICE_TTS_MAX_CHARS} 字）")
+    # T60 双源分流（2026-12-10）：speaker 带 provider 前缀（volcano:/deepseek:），
+    # 裸名自动识别（zh_*→volcano 存量配置自愈）；豆包凭据缺失回退 DeepSeek tide
+    from yuanai_core.pure.voice_providers import parse_speaker
+    provider, voice = parse_speaker(speaker, default_provider=VOICE_TTS_PROVIDER)
+    if provider == "volcano" and not (VOICE_TTS_APP_ID and VOICE_TTS_ACCESS_TOKEN):
+        provider, voice = "deepseek", "tide"
 
     def gen_deepseek():
         """DeepSeek TTS：POST /v1/tools/tts 流式裸 wav 字节——直接聚合发帧，
@@ -356,8 +359,8 @@ def voice_tts(req: VoiceTtsRequest, request: Request):
         yielded_audio = False
         try:
             body = {
-                "text": req.text,
-                "voice_id": speaker if speaker in ("stella", "tide") else "tide",
+                "text": text,
+                "voice_id": voice,
                 # format 只认 wav/pcm（真机实测 400 拒绝 mp3 值）；请求 wav 时
                 # 官方实际返回 mp3 流（ID3 头）——前端首字节嗅探已兼容 ID3，
                 # 无需与官方返回值强绑定
@@ -407,8 +410,8 @@ def voice_tts(req: VoiceTtsRequest, request: Request):
         body = {
             "user": {"uid": f"tts_{getattr(request.state, 'user_id', 0)}"},
             "req_params": {
-                "text": req.text,
-                "speaker": speaker,
+                "text": text,
+                "speaker": voice,
                 "audio_params": {
                     "format": "mp3",
                     "sample_rate": 24000,
@@ -492,7 +495,34 @@ def voice_tts(req: VoiceTtsRequest, request: Request):
                 yield pack_error(0, "语音合成失败，请稍后重试")
             yield pack_end()
 
-    gen = gen_volcano if VOICE_TTS_PROVIDER == "volcano" else gen_deepseek
+    gen = gen_volcano if provider == "volcano" else gen_deepseek
     return StreamingResponse(gen(), media_type="application/octet-stream",
                              headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"})
+
+
+@router.post("/tts")
+def voice_tts(req: VoiceTtsRequest, request: Request):
+    """文字转语音（消息气泡「朗读」按钮）：默认 DeepSeek TTS（2026-11-14 用户拍板换源，
+    根治读不全——裸 wav 字节流无 JSON 分片错位）。T60 双源（2026-12-10）：按 speaker
+    分流 DeepSeek / 豆包（火山）两源，音色由 AGENT_VOICE_MAP 按 Agent 查表。"""
+    from config.settings import AGENT_VOICE_MAP, VOICE_TTS_VOICE
+    # 音色按 Agent 查表（管理端可改），未知 sender 回退默认音色
+    speaker = AGENT_VOICE_MAP.get(req.sender, VOICE_TTS_VOICE) if req.sender else VOICE_TTS_VOICE
+    return _tts_response(req.text, speaker, request)
+
+
+class VoicePreviewRequest(BaseModel):
+    speaker: str = Field(..., min_length=1, description="音色（volcano:zh_... / deepseek:tide 或裸名）")
+    text: str = Field(..., min_length=1, max_length=100, description="试听文本（≤100 字）")
+
+
+@router.post("/preview")
+def voice_preview(req: VoicePreviewRequest, request: Request):
+    """音色试听（T60 C1，管理端音色分配卡专用）：与 /tts 同一合成链，仅管理员可用"""
+    from api.v1.middleware import require_admin
+    require_admin(request)
+    from yuanai_core.pure.voice_providers import is_valid_speaker
+    if not is_valid_speaker(req.speaker):
+        raise HTTPException(status_code=400, detail="未知音色：请在音色列表中选择")
+    return _tts_response(req.text, req.speaker, request)
 

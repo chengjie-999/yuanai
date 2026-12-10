@@ -46,4 +46,11 @@ StartVoiceChat 已按 chat_mode 换人设（work/entertainment，E5）。「切�
 
 ## 五、状态
 
-🔍 **调研完成（2026-12-10），方案已登记看板 T60，待用户拍板 D1-D3 后开工**（用户已定「先做：生成笔记」=T59 先行）。来源：火山豆包语音音色列表文档、豆包 RTC AI 聊天机器人方案、littlewhitebox 多音色混用、ChatGPT/豆包音色设置形态。
+✅ **已落地（2026-12-10，拍板 D1-D3 全按推荐）**：
+
+- **C1 双源注册表**：`yuanai_core/pure/voice_providers.py`（VOICE_PROVIDERS 14 音色 + 中文名 + `parse_speaker` 前缀解析/裸名自动识别/未知回退 + `is_valid_speaker` 管理端严格校验 + `voice_options` 前端单一事实源）；`/voice/tts` 重构为 `_tts_response` 共用链——按 speaker 逐请求分流 DeepSeek/豆包，豆包凭据缺失自动回退 DeepSeek tide；`_DEFAULT_AGENT_VOICE_MAP` 恢复 e4a1b69 per-agent 差异化（豆包前缀 6 角色 5 音色：小元=少年梓辛、分析=小鹤、采集=开朗弟弟、自动化=清新女生、CC=阳光青年）；顺带修复 `reload_voice_config` 默认音色漂移（zh_female_xiaohe 残留 → tide）。
+- **C2 管理端音色卡**：后台 ModelsTab 新增「Agent 音色分配」卡（T23-P0 口径：admin 专属）——每 Agent 下拉 14 音色（DeepSeek/豆包 前缀分组标注）+ 试听按钮（POST /voice/preview 与朗读同一流式帧协议，前端 `voicePreview` 复用 `_voiceStream` 零重复）；GET /auth/agent-voices 下发 options、PUT 改注册表校验（替换 stella/tide 白名单）。
+- **C3a 文本对话自主路由**：链核实已存在（N3 auto 桥接 → 意图 delegate_claude/delegate_all → 统筹加载 CC 委派工具 → `_tool_sender` 事件 sender=claude 可见可闻）——补回归锁 4 项（意图加载/闲聊兜底组/托盘开关禁用/sender 归属）+ 默认音色表差异化锁 1 项。
+- **挂账**：C3b 语音通话切后端（小元 Ark ↔ 本地 CC，语音流桥接大工程）；D2b 用户指令切音色。
+
+验证：test_voice_providers.py 14 项 + test_orchestrator_intent.py 新增 4 项 + P0 音色测试扩双源 48 绿；前端 tsc/build 绿；全量 pytest / E2E 随批次空闲档执行。

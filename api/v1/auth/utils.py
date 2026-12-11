@@ -135,3 +135,22 @@ def _cleanup_sse_tokens():
     expired = [k for k, v in _sse_tokens.items() if now - v[2] > 5]
     for k in expired:
         _sse_tokens.pop(k, None)
+
+
+# ===================== T28 灰度发布「看新版」cookie（2026-11-28） =====================
+# xy_fe=next：nginx map $cookie_xy_fe 据此把管理员分流到 next 前端目录（验收新版）。
+# - 非 HttpOnly：nginx 要读；仅 UI 分流、不涉鉴权
+# - domain 带主域（2026-11-28 修复）：不带时 cookie 仅对当前 host 生效，
+#   管理员从 www.cjyuanai.cn 访问拿不到 xy_fe=next，永远看 stable 旧版
+
+FE_COOKIE_DOMAIN = ".cjyuanai.cn"
+
+
+def set_fe_cookie(response, max_age: int = 86400) -> None:
+    """给响应打 xy_fe=next cookie（管理员「看新版」分流标记）。
+
+    T63-C1（2026-12-11）：登录端点（密码/邮箱两通道）与 auth 中间件共用——
+    中间件在 admin 每个响应上刷新 Max-Age，解决「登录时只设一次、1 天后
+    过期被浏览器删除 → 分流回 stable 老版」的续期缺口。
+    """
+    response.set_cookie("xy_fe", "next", max_age=max_age, path="/", domain=FE_COOKIE_DOMAIN)

@@ -197,9 +197,10 @@ def login(req: AuthRequest, request: Request):
         },
     })
     if user.role == "admin":
-        # domain 带上主域（2026-11-28 修复）：不带时 cookie 仅对当前 host 生效，
-        # 管理员从 www.cjyuanai.cn 访问拿不到 xy_fe=next，永远看 stable 旧版
-        _resp.set_cookie("xy_fe", "next", max_age=86400, path="/", domain=".cjyuanai.cn")
+        # T28 灰度发布：管理员登录标记「看新版」cookie——nginx 据此分流到 next
+        # 前端目录（domain/非 HttpOnly 等说明见 utils.set_fe_cookie）
+        from api.v1.auth.utils import set_fe_cookie
+        set_fe_cookie(_resp)
     return _resp
 
 
@@ -269,7 +270,9 @@ def email_login_endpoint(req: EmailLoginRequest, request: Request):
                 _agreed = bool(_u and _u.agreed_at)
         except Exception:
             _agreed = False
-    return {
+    _role = result.get("role") or "user"
+    from fastapi.responses import JSONResponse
+    _resp = JSONResponse(content={
         "token": result["token"],
         "is_new": result["is_new"],
         "user": {
@@ -279,11 +282,17 @@ def email_login_endpoint(req: EmailLoginRequest, request: Request):
             "email": email,
             "avatar": result.get("avatar", ""),
             "has_password": result.get("has_password", False),
-            "role": "user",
+            "role": _role,
             "theme": "",
             "agreed": bool(_agreed),
         },
-    }
+    })
+    # T63-C1（2026-12-11）：邮箱验证码登录同密码登录——管理员带 xy_fe=next
+    # cookie（此前该通道漏设，管理员走邮箱登录永远看 stable 老版）
+    if _role == "admin":
+        from api.v1.auth.utils import set_fe_cookie
+        set_fe_cookie(_resp)
+    return _resp
 
 
 class AppealRequest(BaseModel):

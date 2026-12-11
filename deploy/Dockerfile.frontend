@@ -43,7 +43,12 @@ COPY --from=builder /app/dist /dist-image/next
 # 无 ARG 用构建时间戳——每次构建唯一，后台「版本发布」页靠 stable/next
 # 版本号差异判定待验收（2026-11-28 教训：写死 dev-build 导致两目录永远
 # 同名、放量按钮永远禁用）
-RUN echo "{\"version\": \"${FRONTEND_VERSION:-build-$(date +%Y%m%d%H%M%S)}\"}" > /usr/share/nginx/html/next/version.json \
+# T63（2026-12-11）：tag 自动取 docs/acceptance/ 最新批次文件名（去掉 .md，
+# 排除 README）——「当前 next 构建 ↔ 最新验收清单」自动绑定零人工维护，
+# 后台验收批次状态（已验收/待验收）按 stable_tag 动态判定靠它
+COPY docs/acceptance/ /tmp/acceptance-docs/
+RUN TAG=$(ls /tmp/acceptance-docs/ 2>/dev/null | grep '\.md$' | grep -v '^README\.md$' | sed 's/\.md$//' | sort | tail -1) \
+ && echo "{\"version\": \"${FRONTEND_VERSION:-build-$(date +%Y%m%d%H%M%S)}\", \"tag\": \"${TAG:-unknown}\"}" > /usr/share/nginx/html/next/version.json \
  && cp /usr/share/nginx/html/next/version.json /dist-image/next/version.json
 
 # T28 修复（2026-11-28）：文件操作（stable 初始化/放量/回滚）收口到前端

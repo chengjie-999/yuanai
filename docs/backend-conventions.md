@@ -9,7 +9,7 @@
 | 分组 | 页面 | 路由 | 内容 |
 |------|------|------|------|
 | 概览 | 仪表盘 | `/admin/dashboard` | 用户数/会话数/消息数/在线Agent + 30天消息量图 + **账号监控卡（2026-11-19）：今日注册/冻结中账号名单含原因/今日登录成败/最近登录失败锁定事件** |
-| 概览 | 验收规范 | `/admin/acceptance` | 部署验收规范清单 |
+| 概览 | 验收规范 | `/admin/acceptance` | 部署验收规范清单（T63 起分版本：批次列表 + ✅已验收/⏳待验收状态徽章动态算 + 流程规范 README） |
 | 概览 | 版本发布 | `/admin/release` | 版本发布记录 |
 | 用户维度 | 用户管理 | `/admin/users` | 创建/冻结/删除用户 + **重置密码**（`POST /admin/users/{id}/reset-password`，bcrypt 单向哈希不可反解显示，忘记密码直接重置 + token_version+1 吊销旧会话）+ **角色 Tab 分组（全部/管理员/普通用户/未注册游客，T52）** |
 | 用户维度 | 用户对话 | `/admin/user-chats` | **T53 全站会话分类查看（全部/普通对话/反馈/违规）+ 聊天窗看完整对话（MessageBubble 照搬）+ 管理员回复（写会话尾部 assistant+sender=admin，用户侧同形态可见）** |
@@ -34,6 +34,15 @@
 **模型淘汰可更换（2026-10-16）**：后台「模型配置」页分三张卡——① 模型清单（添加新模型+API Key 加密存储 / 删除；`get_llm` 前缀匹配 deepseek-*/doubao-* 自动走对应通道）② **Agent 模型分配**（7 键：5 执行体 + memory_fold/planet_article 辅助任务，下拉切换存 models.json `_agent_models`，`PUT /admin/agent-models` 热更新 `settings.reload_agent_models()` 无需重启）③ **语音配置**（tts_model/气泡音色/通话机器人音色/ASR 资源/TTS 资源，`PUT /admin/voice-config` 热更新 `reload_voice_config()`；voice router 的 X-Api-Resource-Id 用 `VOICE_TTS_MODEL`）。删除保护：被分配引用的模型 400 拒绝删除。选择链：**env 优先 → 分配表/语音配置 → 代码默认**；用户侧设置页分配接口（/auth/agent-models）只暴露 5 个执行体（`AGENT_ROLE_KEYS`）。测试 test/test_agent_models_api.py 10 项。
 
 **模型自动检查更新（2026-10-16，确认后自动添加和更换）**：升级知识表 `yuanai_core/pure/model_upgrades.py`（MODEL_UPGRADES 旧→新映射 / UPSTREAM_MODELS 上游清单 / VOICE_UPGRADES 语音模型）由 AI 维护——模型换代时改这一处登记。后台「自动检查更新」卡：`GET /admin/models/upgrade-plan` 对照知识表出升级清单（在用旧模型/语音升级/可添加新模型）→ 管理员点「确认自动更换」→ `POST /admin/models/upgrade` 自动执行（加新模型 + 切分配固化 `_agent_models` + 移旧登记 + 热更新 + 审计 `data/logs/model_upgrade.log`）。`get_llm` 对退役 ID 静默路由到新 ID（存量配置/历史数据不报错）。**2026-10-16 换代**：豆包 2.0→2.1（`doubao-seed-2-0-pro-260628`/`doubao-seed-2-0-lite-260915`）、DeepSeek V4 Flash→V4.1（新 ID `deepseek-flash`，v4-pro 保留）；语音合成 seed-tts-2.0 仍为官方最新（可配置待换）。**主模型定位（2026-10-22 修正）**：ChatRequest 默认模型 = `deepseek-flash`（曾默认豆包 pro——不带 model 字段的请求全落豆包，与「主模型永远 deepseek」相悖）；前端 DEFAULT_MODEL 同为 deepseek-flash；豆包只做多模态/审核/自动化分工。
+
+## 灰度发布与验收流（T28 建，T63 修复，2026-12-11）
+
+- **分流机制**：nginx `map $cookie_xy_fe $fe_root`（`"next" next; default stable`，整站 root 含 /version.json 都按 cookie 分流）——新构建进 `next/` 目录，`stable/` 全体用户版不动；管理员登录带 `xy_fe=next` cookie 即看新版（先行验收），后台「版本发布」页放量时 next→stable（先备份 .bak 可回滚）
+- **cookie 补全+续期（T63-C1，修「部署了管理员还是老版」根因）**：① 密码/邮箱两登录通道 `role==admin` 都 Set-Cookie（此前 email-login 漏设，R1' 以来邮箱是主推登录方式）② auth 中间件在 admin 每个响应统一刷新 Max-Age=86400（此前登录时只设一次、1 天后过期被浏览器删掉分流回 stable）——共享助手 `api/v1/auth/utils.py set_fe_cookie()`（`FE_COOKIE_DOMAIN=".cjyuanai.cn"`）；cookie 仅 UI 分流无安全含义，非 HttpOnly 是 nginx 读取的既有决策
+- **版本 tag 自动绑定（T63-C3）**：Dockerfile.frontend 构建时取 `docs/acceptance/` 最新批次文件名（去 .md、排除 README）写进 version.json `{"version": ..., "tag": ...}`——「当前 next 构建 ↔ 最新验收清单」零人工维护
+- **release.py**：`GET /admin/release` 返回 stable/stable_tag/next/next_tag/pending_review/history；promote/rollback 落 tag 进 models.json 发布历史
+- **验收批次端点（T63-C3）**：`GET /api/v1/admin/acceptance/list`（require_admin）——后端目录列举 docs/acceptance/*.md（不接受用户路径，防穿越），按 stable_tag 动态算每批状态（stable_tag 及更早=已验收/之后=待验收，**攒批口径：一次部署覆盖自上次放量以来全部已交付批次**）；内容端点复用 agents 白名单查表模式（`/api/v1/agents/acceptance-<tag>.md`，tag 命中目录真实文件名才放行）
+- **部署冒烟（T63-C5）**：`scripts/deploy_smoke.py`（--url 必填 + 管理员账号经参数/环境变量）——部署后验收前跑，零 LLM 消耗；管理员登录拿 xy_fe cookie 且页面=待验收版（回归锁）+ 普通账号仍看 stable + 后台两页渲染；出口码 0/1
 
 ## WebSocket 桥接
 

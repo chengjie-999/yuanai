@@ -282,4 +282,5 @@ def email_login(email: str, code: str, agreement_accepted: bool = False) -> dict
                 user.username, email, is_new)
     return {"token": _token_for(user), "user_id": user.id, "username": user.username,
             "display_name": user.display_name or user.username, "is_new": is_new,
-            "avatar": user.avatar or "", "has_password": bool(user.password_hash)}
+            "avatar": user.avatar or "", "has_password": bool(user.password_hash),
+            "role": user.role}

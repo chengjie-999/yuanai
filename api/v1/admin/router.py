@@ -14,6 +14,8 @@ router.include_router(agent_devices_router)
 router.include_router(resources_router)
 from api.v1.admin.release import router as release_router  # T28 灰度发布（2026-11-28）
 router.include_router(release_router)
+from api.v1.admin.acceptance import router as acceptance_router  # T63 验收批次列表（2026-12-11）
+router.include_router(acceptance_router)
 from api.v1.admin.chats import router as chats_router  # T53 用户对话管理（2026-12-09）
 router.include_router(chats_router)
 from api.v1.admin.moderation import router as moderation_router  # T54 内容安全（2026-12-09）
@@ -131,14 +133,18 @@ async def admin_dashboard(request: Request):
             }
             # 登录审计监控（0036）：今日成功/失败/锁定 + 最近失败事件
             la_today = func.date(LoginAttempt.create_time) == today
+            from yuanai_core.pure.ip_region import lookup as _ip_lookup
             login = {
                 "today_success": int(sess.query(func.count(LoginAttempt.id))
                                      .filter(la_today, LoginAttempt.result == "success").scalar() or 0),
                 "today_fail": int(sess.query(func.count(LoginAttempt.id))
                                   .filter(la_today, LoginAttempt.result.in_(["fail", "locked", "frozen"])).scalar() or 0),
+                # T64（2026-12-11）：登录监控补 IP 地区（ip_region 纯内存查询，
+                # 失败降级 None——与 user-analytics 同款口径，定位是增值展示）
                 "recent": [
                     {"username": r.username, "ip": r.ip, "result": r.result,
-                     "reason": r.reason, "time": str(r.create_time)[:16]}
+                     "reason": r.reason, "time": str(r.create_time)[:16],
+                     "location": _ip_lookup(r.ip) if r.ip else None}
                     for r in sess.query(LoginAttempt)
                     .filter(LoginAttempt.result.in_(["fail", "locked", "frozen"]))
                     .order_by(LoginAttempt.id.desc()).limit(8).all()

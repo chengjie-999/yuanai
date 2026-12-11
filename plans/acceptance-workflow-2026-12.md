@@ -3,6 +3,12 @@
 > 2026-12-11 用户四问：「这版本验收是怎样的？为啥部署了管理员也是老版的？
 > 验收成功后验收文档应该显示已验收；现在不同版本的验收文档是写在一起的，
 > 这样验收不方便吧。要验收，负责验收的管理员应该先体验到部署后的能力吧」
+>
+> **状态：✅ 已落地（2026-12-11 谷时开工当日完成，用户拍板「go 全按推荐」）**——
+> C1 cookie 补全+续期 / C2 顶栏验收预览徽章 / C3 验收文档分版本 / C5 部署冒烟脚本全落地；
+> C6 工作流文档已先行落地（d1c3a39/fe3c5cd）；C4 打包随本批交付收尾执行。
+> 验证：test_release 6 绿 + test_agent_docs 10 绿 + 后端全量 pytest 1688 绿 3 skip +
+> 前端 tsc/build 绿 + 冒烟脚本本地链路实测健康（生产 cjyuanai.cn 部署后正式跑）。
 
 ## 一、现状盘查（T28 灰度发布机制，2026-11-28 建）
 
@@ -84,11 +90,11 @@ docs/acceptance/
 
 ## 四、实施清单（拍板后开工）
 
-1. C1：auth/router.py email-login 补 cookie（从 email_login 结果取 role）+ middleware auth 层 admin 响应统一 Set-Cookie；测试 test_release.py 补两用例（email 登录 admin 带 cookie / admin 普通请求响应带续期 cookie）
-2. C2：App.tsx 顶栏徽章组件（admin 拉 /admin/release，pending_review 才显示，点击进后台版本发布）；tsc/build
-3. C3：docs/acceptance/ 拆分五批次 + README 规范面；Dockerfile.frontend 写 tag 进 version.json；release.py status/promote 带 tag；新端点 acceptance/list + agents 白名单扩展；AcceptanceTab 重做列表+状态徽章；test_release.py 同步
-4. C4：build_agent.py 打包（本批交付时）
-5. 文档五件套：features.md（后台管理节补验收流）/ backend-conventions.md（灰度发布节同步）/ acceptance README / 方案状态段 / 看板 T63 行 / 交接单
+1. ✅ C1：auth/router.py email-login 补 cookie（从 email_login 结果取 role）+ middleware auth 层 admin 响应统一 Set-Cookie；测试 test_release.py 补两用例（email 登录 admin 带 cookie / admin 普通请求响应带续期 cookie）
+2. ✅ C2：App.tsx 顶栏徽章组件（admin 拉 /admin/release，pending_review 才显示，点击进后台版本发布）；tsc/build
+3. ✅ C3：docs/acceptance/ 拆分五批次 + README 规范面；Dockerfile.frontend 写 tag 进 version.json；release.py status/promote 带 tag；新端点 acceptance/list + agents 白名单扩展；AcceptanceTab 重做列表+状态徽章；test_release.py 同步
+4. ⏳ C4：build_agent.py 打包（本批交付时）
+5. ✅ 文档五件套：features.md（后台管理节补验收流）/ backend-conventions.md（灰度发布节同步）/ acceptance README / 方案状态段 / 看板 T63 行 / 交接单
 
 ## 五、验证口径
 

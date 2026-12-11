@@ -139,7 +139,15 @@ async def auth_middleware(request: Request, call_next):
     except Exception:
         logger.exception("冻结检查时数据库异常")
 
-    return await call_next(request)
+    response = await call_next(request)
+    # T63-C1（2026-12-11）：admin 的每个响应统一刷新 xy_fe cookie（Max-Age 重置
+    # 为 1 天）——登录时只设一次、到期被浏览器删除后管理员会分流回 stable 老版；
+    # 管理员每天用页面/API 即自动续期，token 有效期内永远看 next。cookie 仅 UI
+    # 分流无安全含义，任何响应（含 4xx/流式）刷新均无风险。
+    if getattr(request.state, "role", "") == "admin":
+        from api.v1.auth.utils import set_fe_cookie
+        set_fe_cookie(response)
+    return response
 
 
 def _check_frozen_cached(uid: int) -> bool:

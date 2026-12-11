@@ -28,14 +28,20 @@ def _require_admin(request: Request):
     require_admin(request)
 
 
-def _version_of(sub: str) -> str:
-    """读目录下 version.json 的 version 字段；缺失返回 '未知'"""
+def _meta_of(sub: str) -> tuple:
+    """读目录下 version.json 的 (version, tag)；缺失返回 ('未知', '')。
+    T63（2026-12-11）：tag 由构建时取 docs/acceptance/ 最新批次文件名注入——
+    「已验收」判定与验收文档分版本靠它对齐。"""
     try:
         with open(os.path.join(_HTML_ROOT, sub, "version.json"), "r", encoding="utf-8") as f:
             data = json.load(f)
-            return str(data.get("version", "未知"))
+            return str(data.get("version", "未知")), str(data.get("tag") or "")
     except Exception:
-        return "未知"
+        return "未知", ""
+
+
+def _version_of(sub: str) -> str:
+    return _meta_of(sub)[0]
 
 
 def _history() -> list:
@@ -87,11 +93,11 @@ def _dispatch_ops(name: str, script: str, timeout: float = 20.0):
                         detail="前端容器未响应（ops 指令 20 秒未执行）")
 
 
-def _record(action: str, version: str, username: str) -> None:
+def _record(action: str, version: str, username: str, tag: str = "") -> None:
     """发布历史落 models.json _release（新在前，上限 20 条）"""
     from yuanai_core.pure.beijing_time import beijing_now
     from api.v1.models_file import update_models_file
-    entry = {"action": action, "version": version,
+    entry = {"action": action, "version": version, "tag": tag,
              "username": username or "admin",
              "time": beijing_now().strftime("%Y-%m-%d %H:%M:%S")}
 
@@ -106,9 +112,11 @@ def _record(action: str, version: str, username: str) -> None:
 @router.get("")
 def release_status(request: Request):
     _require_admin(request)
-    return {"stable": _version_of("stable"),
-            "next": _version_of("next"),
-            "pending_review": _version_of("stable") != _version_of("next"),
+    st_ver, st_tag = _meta_of("stable")
+    nx_ver, nx_tag = _meta_of("next")
+    return {"stable": st_ver, "stable_tag": st_tag,
+            "next": nx_ver, "next_tag": nx_tag,
+            "pending_review": st_ver != nx_ver,
             "history": _history()[:10]}
 
 
@@ -139,9 +147,10 @@ mv stable.new stable
         logger.error("release promote ops 失败 rc=%s: %s", rc, out)
         raise HTTPException(status_code=500,
                             detail=f"版本切换失败（退出码 {rc}，旧版未受影响）：{out[-200:]}")
-    ver = _version_of("stable")
-    _record("promote", ver, getattr(request.state, "username", "") or "")
-    return {"ok": True, "stable": ver, "message": f"已放量版本 {ver}——全体用户下次访问生效"}
+    ver, tag = _meta_of("stable")
+    _record("promote", ver, getattr(request.state, "username", "") or "", tag)
+    return {"ok": True, "stable": ver, "tag": tag,
+            "message": f"已放量版本 {ver}——全体用户下次访问生效"}
 
 
 @router.post("/rollback")
@@ -166,6 +175,7 @@ mv stable.new stable
         logger.error("release rollback ops 失败 rc=%s: %s", rc, out)
         raise HTTPException(status_code=500,
                             detail=f"回滚失败（退出码 {rc}）：{out[-200:]}")
-    ver = _version_of("stable")
-    _record("rollback", ver, getattr(request.state, "username", "") or "")
-    return {"ok": True, "stable": ver, "message": f"已退回版本 {ver}——全体用户下次访问生效"}
+    ver, tag = _meta_of("stable")
+    _record("rollback", ver, getattr(request.state, "username", "") or "", tag)
+    return {"ok": True, "stable": ver, "tag": tag,
+            "message": f"已退回版本 {ver}——全体用户下次访问生效"}

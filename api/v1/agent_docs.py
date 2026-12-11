@@ -28,13 +28,29 @@ _PUBLIC_DOCS = {
     "readme": "README.md",
     "claude": "CLAUDE.md",
     "terminal-guide": "docs/terminal-guide.md",
-    "acceptance": "docs/acceptance-checklist.md",  # 部署验收规范（2026-11-28 用户立规，验收清单不敏感公开）
+    # T63（2026-12-11）验收文档分版本：入口改指 README（流程规范面）；
+    # 批次清单 acceptance-<tag> 由 _acceptance_files() 目录查表动态提供
+    "acceptance": "docs/acceptance/README.md",
     "project-overview": "docs/agents/project-overview.md",  # T37 C3（2026-12-04）项目说明书（注入主对话同源）
 }
 _CREDENTIAL_DOCS = {
     "todo": "plans/todo-2026-11.md",
 }
 _ALL = {**_PUBLIC_DOCS, **_CREDENTIAL_DOCS}
+
+_ACCEPTANCE_DIR = "docs/acceptance"
+
+
+def _acceptance_files() -> list:
+    """docs/acceptance/ 下批次文件名（不含 README，按字典序=交付序）。
+    目录列举即白名单——用户输入 tag 只能命中真实存在的文件名，路径由后端
+    拼接，天然防穿越（与 _PUBLIC_DOCS 查表同口径）。"""
+    try:
+        names = [n for n in os.listdir(os.path.join(root_path(), _ACCEPTANCE_DIR))
+                 if n.endswith(".md") and n != "README.md"]
+    except OSError:
+        return []
+    return sorted(names)
 
 
 def _serve(path: str) -> Response:
@@ -85,12 +101,21 @@ def _device_admin_ok(request: Request) -> bool:
 @router.get("/api/v1/agents/{name}.md")
 async def serve_agent_doc(name: str, request: Request):
     """智能体面 markdown 直链。凭据文档先校验（403 说明需什么凭据），
-    白名单外一律 404（不泄露文档是否存在）。"""
+    白名单外一律 404（不泄露文档是否存在）。
+
+    T63（2026-12-11）：`acceptance-<tag>` 形态 = 验收批次清单（目录查表，
+    验收清单不敏感公开，与旧 acceptance.md 同口径）。
+    """
     if name in _CREDENTIAL_DOCS:
         if not (_admin_jwt_ok(request) or _device_admin_ok(request)):
             raise HTTPException(
                 status_code=403,
                 detail="待办看板需凭据：设备凭据（X-Agent-Id/X-Agent-Secret，绑定管理员）或管理员登录")
-    if name not in _ALL:
-        raise HTTPException(status_code=404, detail="文档不存在")
-    return _serve(_ALL[name])
+    if name in _ALL:
+        return _serve(_ALL[name])
+    if name.startswith("acceptance-"):
+        tag = name[len("acceptance-"):]
+        fname = f"{tag}.md"
+        if fname in _acceptance_files():
+            return _serve(f"{_ACCEPTANCE_DIR}/{fname}")
+    raise HTTPException(status_code=404, detail="文档不存在")

@@ -141,6 +141,23 @@ def test_todo_device_bound_non_admin_403(client):
             sess.commit()
 
 
+def test_acceptance_batch_docs(client):
+    """T63（2026-12-11）：验收文档分版本——acceptance 入口=流程规范 README；
+    acceptance-<tag> 批次清单公开可读（目录查表）；不存在的 tag / 穿越一律 404"""
+    r = client.get("/api/v1/agents/acceptance.md")
+    assert r.status_code == 200
+    assert "部署三要点" in r.text
+
+    r2 = client.get("/api/v1/agents/acceptance-2026-12-11-connection-batch.md")
+    assert r2.status_code == 200
+    assert "M1" in r2.text  # 批次清单内容来自仓库文件
+
+    # 不存在的 tag 404（不泄露目录）
+    assert client.get("/api/v1/agents/acceptance-9999-99-99-nope.md").status_code == 404
+    # 路径穿越：tag 命中目录查表（真实文件名）才放行，%2F 编码的 ../ 不解析
+    assert client.get("/api/v1/agents/acceptance-..%2F..%2F.env.md").status_code in (400, 404, 422)
+
+
 def test_todo_bad_device_secret_403(client, device):
     """设备凭据错误 → 403（不是 401 泄露分支）"""
     r = client.get("/api/v1/agents/todo.md",

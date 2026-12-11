@@ -6,6 +6,7 @@ import { ThemeProvider } from './contexts/ThemeContext'
 import AgentStatus from './components/AgentStatus'
 import AnnouncementBar from './components/AnnouncementBar'
 import ContextUsageBadge from './components/chat/ContextUsageBadge'
+import AcceptanceBadge from './components/AcceptanceBadge'  // T63-C2 顶栏「验收预览」徽章（2026-12-11）
 import AccountSwitcher from './components/AccountSwitcher'  // T48 账号切换器（2026-12-08）
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { useAutoRead, toggleAutoRead } from './hooks/useAutoRead'
@@ -150,6 +151,9 @@ function AppLayout() {
         </nav>
         <div style={{ flex: 1 }} />
         <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? 4 : 8 }}>
+          {/* T63-C2 验收预览徽章（2026-12-11）：仅 admin 且有待验收版本时显示，
+              验收者随时知道自己在看哪一版、点开直达版本发布页 */}
+          {isAdmin && <AcceptanceBadge />}
           {/* 上下文用量徽标（2026-11-06）：仅主聊天页显示（ChatPage 挂载写入
               当前会话 id；独立面板/后台无会话上下文不显示）；移动端隐藏
               （2026-11-08：信息密度低价值，留宽度给导航横滚） */}

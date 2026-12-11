@@ -51,7 +51,7 @@ docs/acceptance/
 
 - **版本 tag 自动绑定**：Dockerfile.frontend 构建时取 `docs/acceptance/` 最新文件名做 tag 写入 version.json（`{"version": "build-...", "tag": "2026-12-11-connection-batch"}`）——构建上下文自带仓库，零人工维护。「当前 next 版本 ↔ 最新验收文件」自动对上
 - **release.py**：status 返回 stable_tag/next_tag；promote 历史记录 tag
-- **AcceptanceTab 重做**：批次列表视图——每行 tag + 状态徽章（✅ 已验收=stable_tag 匹配 / ⏳ 待验收=next_tag 匹配 / 更早批次=历史归档），点开看该批次清单。**放量后自动变「已验收」**（满足用户诉求），不需要人工改文档
+- **AcceptanceTab 重做**：批次列表视图——每行 tag + 状态徽章（✅ 已验收=stable_tag 及更早 / ⏳ 待验收=stable_tag 之后全部批次——**攒批部署口径（2026-12-11 用户定版：定期统一部署，一次部署覆盖自上次放量以来全部已交付批次），待验收清单=累积批次并集**），点开看该批次清单。**放量后全部自动变「已验收」**（满足用户诉求），不需要人工改文档
 - 列表端点 `/api/v1/admin/acceptance/list`：后端目录列举 docs/acceptance/*.md（不接受用户路径，防穿越）；内容端点复用 agents 白名单查表模式（`acceptance-<tag>` → 目录内查表，路径由后端拼接）
 - agent_docs.py 白名单「acceptance」入口改指 README.md（规范面），批次清单走 admin 端点
 

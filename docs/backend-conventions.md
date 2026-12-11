@@ -117,6 +117,23 @@ python -m agent.claude_bridge --server-url wss://cjyuanai.cn --agent-id <用户i
 | admin | ✅   | ✅      |
 | user  | ✅   | ❌      |
 
+## 统一异常体与请求追踪（T66-4，2026-12-11）
+
+所有错误响应统一结构 `{"code", "detail", "request_id"}`，四来源全覆盖（`api/v1/exceptions.py` 注册于 `api/main.py`）：
+
+- **AppError**（应用内 raise）→ code=status_code，detail=user_msg
+- **HTTPException**（FastAPI 原生）→ 同结构
+- **RequestValidationError 422** → detail=「请求参数校验失败」总提示 + `errors` 字段级明细（loc/msg/type，前端 `_errorDetail` 优先取 errors[0].msg 展示具体字段错误）
+- **兜底 Exception 500** → 人话「服务器内部错误，请稍后重试」不泄露内部信息，堆栈仅服务端日志
+
+**request_id**：request_id_middleware（最外层）每请求生成 uuid，响应头 `X-Request-Id`（CORS 已 expose）+ 错误体同值——用户报错可回传排查对应日志。中间件直返的 401/403/429 同口径带 request_id。
+
+新端点 raise 错误一律用 AppError 子类（Unauthorized/Forbidden/NotFound/BadRequest/InternalError），不再裸 raise HTTPException；中间件内不可 raise（ASGI 层不被 handler 接管，直接返回 JSONResponse 并用 `_err` helper）。
+
+## 异步纪律（T66-1，2026-12-11）
+
+单 worker 下事件循环是全局命脉——**async 路径内禁止直接调用同步 DB/Redis 操作**：一律 `await asyncio.to_thread(...)`（中间件鉴权查库/限流 INCR/并发登录校验已全部改造为范式）。认证态缓存 `authstate:{uid}`（tv/frozen/exists，TTL 60s）命中则零 DB 查询；**改密/吊销 token/冻结解冻三端点必须调 `invalidate_auth_state(uid)` 主动失效**（新加 token_version/frozen 变更点同步补，否则缓存延迟 ≤60s 才生效）。
+
 ## 安全须知
 
 - `.env` 已被 gitignore，永不提交

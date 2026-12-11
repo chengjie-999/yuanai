@@ -105,7 +105,11 @@ def db():
 
 
 def test_revoke_invalidates_tokens(client, db):
-    """签发 → 200 → token_version+1 → 同 token 401（吊销生效）"""
+    """签发 → 200 → admin 端点吊销（token_version+1 + 认证态缓存主动失效）→ 同 token 401
+
+    T66-1（2026-12-11）：吊销改走真实 admin 端点——中间件 60s 认证态缓存后，
+    直接改库的等价模拟会被缓存延迟 ≤60s；真实系统全部吊销路径都走端点并
+    主动失效缓存，此测试验证端到端链路（含 invalidate_auth_state）。"""
     from db.session import User
     from api.v1.auth.utils import create_token
 
@@ -113,13 +117,23 @@ def test_revoke_invalidates_tokens(client, db):
     uid = r["id"]
     token = create_token(uid, "user")
 
+    # admin 用户（复用注册；重复注册返回 error 亦可）
+    db.register_user("__revoke_admin_test__", "test123", role="admin")
+    sess = db.Session()
+    try:
+        admin_uid = sess.query(User).filter_by(username="__revoke_admin_test__").first().id
+    finally:
+        sess.close()
+    admin_token = create_token(admin_uid, "admin")
+
     def cleanup():
         sess = db.Session()
         try:
-            u = sess.query(User).filter_by(id=uid).first()
-            if u:
-                sess.delete(u)
-                sess.commit()
+            for name in ("__revoke_test__", "__revoke_admin_test__"):
+                u = sess.query(User).filter_by(username=name).first()
+                if u:
+                    sess.delete(u)
+                    sess.commit()
         finally:
             sess.close()
 
@@ -128,16 +142,13 @@ def test_revoke_invalidates_tokens(client, db):
         resp = client.get("/api/v1/data/datasets", headers={"Authorization": f"Bearer {token}"})
         assert resp.status_code == 200, resp.text
 
-        # 吊销（等价 admin 端点：token_version +1）
-        sess = db.Session()
-        try:
-            u = sess.query(User).filter_by(id=uid).first()
-            u.token_version = (u.token_version or 0) + 1
-            sess.commit()
-        finally:
-            sess.close()
+        # 吊销（真实 admin 端点：token_version +1 + invalidate_auth_state）
+        resp = client.post("/api/v1/admin/users/revoke-tokens",
+                           headers={"Authorization": f"Bearer {admin_token}"},
+                           json={"user_id": uid, "days": 0})
+        assert resp.status_code == 200, resp.text
 
-        # 旧 token 立即失效
+        # 旧 token 立即失效（不等 60s TTL）
         resp = client.get("/api/v1/data/datasets", headers={"Authorization": f"Bearer {token}"})
         assert resp.status_code == 401, f"吊销未生效: {resp.status_code}"
     finally:

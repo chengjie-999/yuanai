@@ -206,7 +206,10 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
           {messages.map((msg, i) => {
             const divider = timeDividerLabel(i > 0 ? messages[i - 1] : undefined, msg)
             return (
-            <Fragment key={`${currentSid}-${i}`}>
+            <Fragment key={msg.msg_id != null ? String(msg.msg_id) : `${currentSid}-${i}`}>
+              {/* T66-2（2026-12-11）：key 从下标改 msg_id——身份稳定，消息
+                  插入/删除/编辑时其他气泡不重挂载（下标 key 会让 React 全量
+                  重建）；无 id 的旧消息回落下标 key */}
               {divider && (
                 <div style={{
                   textAlign: 'center', fontSize: 11, color: 'var(--text-muted)',

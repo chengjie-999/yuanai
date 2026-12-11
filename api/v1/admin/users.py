@@ -125,6 +125,9 @@ async def revoke_user_tokens(req: FreezeRequest, request: Request):
             raise HTTPException(status_code=404, detail="用户不存在")
         user.token_version = (user.token_version or 0) + 1
         sess.commit()
+        # T66-1（2026-12-11）：主动失效认证态缓存——旧 token 立即 401
+        from api.v1.middleware import invalidate_auth_state
+        invalidate_auth_state(req.user_id)
         return {"ok": True, "token_version": user.token_version,
                 "message": f"用户 {user.username} 的全部登录令牌已失效"}
 @router.post("/users/freeze")
@@ -149,6 +152,10 @@ async def freeze_user(req: FreezeRequest, request: Request):
             user.freeze_reason = (req.reason or "").strip()[:500]
             msg = f"已冻结用户 {user.username} {req.days} 天"
         sess.commit()
+        # T66-1（2026-12-11）：主动失效认证态+freeze 缓存——冻结即时生效、
+        # 解冻不再延迟 ≤60s（原 T23-P2 口径的改善）
+        from api.v1.middleware import invalidate_auth_state
+        invalidate_auth_state(req.user_id)
         return {"ok": True, "message": msg}
 @router.post("/users/create")
 async def admin_create_user(req: AdminCreateUser, request: Request):
@@ -182,6 +189,9 @@ async def admin_reset_password(user_id: int, body: ResetPasswordBody, request: R
         user.password_hash = _bcrypt.hashpw(body.password.encode(), _bcrypt.gensalt()).decode()
         user.token_version = (user.token_version or 0) + 1
         sess.commit()
+        # T66-1（2026-12-11）：主动失效认证态缓存——旧 token 立即 401
+        from api.v1.middleware import invalidate_auth_state
+        invalidate_auth_state(user_id)
         return {"ok": True, "message": f"已重置用户 {user.username} 的密码（旧登录会话已失效）"}
 
 

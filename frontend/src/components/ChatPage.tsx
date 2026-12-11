@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
+import { useState, useRef, useEffect, useCallback, startTransition, lazy, Suspense } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, getStoredPaceMode, getStoredPaceSpeed, API_BASE, getToken, authHeaders, shareSession, shareMessage, shareCodeBlock, fetchUserPrefs, putUserPrefs, agentCalls as fetchAgentCalls, fetchFollowups, fetchAgentCwd, setAgentCwd, type AgentCwdInfo, listProjects, createProject, switchProject, type ProjectItem } from '../api'
 import type { ChatMessage } from '../types'
@@ -15,6 +15,7 @@ import ZoomableImage from './chat/ZoomableImage'
 import { useVoiceCall } from './chat/useVoiceCall'
 import { useAutoRead, setAutoReadValue, wasAutoReadTouched } from '../hooks/useAutoRead'
 import { useStreamingRead } from '../hooks/useStreamingRead'
+import { useStableCallback } from '../hooks/useStableCallback'  // T66-2：稳定引用回调（memo 防打穿）
 import { useAnswerTone, playAnswerTone } from '../hooks/useAnswerTone'
 import { useTheme } from '../contexts/ThemeContext'
 import { ChevronLeftIcon, ChevronRightIcon, ArrowLeftIcon, LinkIcon, ClipboardIcon, BookIcon, FolderIcon, EditIcon, CheckIcon, XIcon, LoaderIcon, PlusIcon, ChevronDownIcon } from './icons'
@@ -1198,7 +1199,7 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
   // 该智能体还没有会话则自动新建（豆包式点智能体即有对话）。
   // 返回是否切换成功（toggleEntMode 需要——guard 取消时防「半切换」）
   const switchSeqRef = useRef(0)
-  const handleSwitchKind = async (kind: 'chat' | 'claude' | 'automation' | 'feedback', sidOverride?: string): Promise<boolean> => {
+  const handleSwitchKind = useStableCallback(async (kind: 'chat' | 'claude' | 'automation' | 'feedback', sidOverride?: string): Promise<boolean> => {
     if (kind === agentKindRef.current && !sidOverride) return true
     // sweep 审查修复：娱乐模式不进入执行窗口——切换器/模式菜单在娱乐下隐藏，
     // 进窗后无出口（历史任务卡/指示条 chip 仍可触发），困住用户
@@ -1267,7 +1268,7 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
       setMessages([{ role: 'assistant', content: '这里是问题反馈窗口：你发的内容会被管理员看到并回复。使用过程中遇到问题、建议或不满，都可以在这里说。', sender: 'orchestrator', toolCalls: [] }])
     }
     return true
-  }
+  })
 
   // U2 会话重命名（2026-10-25）：prompt 输入新标题 → 后端归属校验更新 →
   // 刷新列表；改名后 /chat/save 的自动标题不会覆盖（_is_auto_title 不命中）
@@ -1291,7 +1292,7 @@ ${full}
 
   // 单条消息分享（2026-11-29）：与会话分享同架构，生成公开链接并复制；
   // 确定性 ID 幂等——同一条消息重复分享返回同一链接
-  const handleShareMessage = async (msgId: string) => {
+  const handleShareMessage = useStableCallback(async (msgId: string) => {
     try {
       const { url } = await shareMessage(currentSid, msgId)
       const full = window.location.origin + url
@@ -1303,11 +1304,11 @@ ${full}
     } catch (e: any) {
       window.alert(e.message || '分享失败，请重试')
     }
-  }
+  })
 
   // 代码块粒度分享（2026-11-29 用户拍板「代码块应该只分享代码」）：
   // 分享页只含该代码块本身，标题「代码分享」
-  const handleShareCodeBlock = async (msgId: string, fenceIndex: number) => {
+  const handleShareCodeBlock = useStableCallback(async (msgId: string, fenceIndex: number) => {
     try {
       const { url } = await shareCodeBlock(currentSid, msgId, fenceIndex)
       const full = window.location.origin + url
@@ -1319,7 +1320,7 @@ ${full}
     } catch (e: any) {
       window.alert(e.message || '分享失败，请重试')
     }
-  }
+  })
 
   const handleRenameSession = async (sid: string, oldTitle: string) => {
     const title = window.prompt('新标题', oldTitle)
@@ -1740,11 +1741,12 @@ ${full}
     // 思考时长结算/sender 落定），后续块纯追加；messagesRef 同步更新（done
     // 收尾与揭示同任务执行，等 render 再同步会读到缺尾段的旧快照）。
     revealRef.current = (text: string) => {
+      let firstToken = false
       const next = (() => {
         const last = [...messagesRef.current]
         const i = last.length - 1
         if (i < 0) return last
-        const firstToken = !last[i].content && !last[i].finalReasoning
+        firstToken = !last[i].content && !last[i].finalReasoning
         const reasoningTime = firstToken && last[i].reasoningTime === undefined && thinkingStartRef.current
           ? Math.max(1, Math.round((Date.now() - thinkingStartRef.current) / 1000)) : undefined
         last[i] = {
@@ -1757,7 +1759,11 @@ ${full}
         return last
       })()
       messagesRef.current = next
-      setMessages(next)
+      // T66-2（2026-12-11）：节奏揭示渲染降优先级——首块（firstToken）同步
+      // 渲染保证首字秒出；后续块走 startTransition（React 18 concurrent 下
+      // 高频流式更新可被输入/滚动等紧急更新打断，防每 40ms 阻塞主线程）
+      if (firstToken) setMessages(next)
+      else startTransition(() => setMessages(next))
       // 流式同步朗读（2026-11-26 用户拍板）：主对话云端小元开启自动朗读时
       // 边生成边读——feed 揭示块而非网络块，视觉与朗读同步；CC/执行窗口/
       // 本地模式保持完成后再读
@@ -2154,7 +2160,7 @@ ${full}
     streamRef.current = { sid, controller }
   }
 
-  const handleSend = (textOverride?: string, voiceMsgId?: string) => {
+  const handleSend = useStableCallback((textOverride?: string, voiceMsgId?: string) => {
     const text = (textOverride ?? input).trim()
     if (!currentSid) { flashNotice('请先选择或创建一个会话'); return }
     // sweep 审查修复：历史加载失败时禁止发送——/chat/save 全量替换会清空既有历史
@@ -2190,10 +2196,14 @@ ${full}
     setSendTick((t) => t + 1)
     setImages([]); setInput('')
     sendMessages(prevMsgs, text, sentImages)
-  }
+  })
+
+  // T66-2（2026-12-11）：「继续生成」回调稳定化——原 inline arrow 每次渲染
+  // 新引用打穿 MessageBubble memo（onContinue 传给每个气泡）
+  const continueSend = useStableCallback(() => handleSend('继续'))
 
   // 修改用户消息：替换内容 → 截断其后所有消息 → 重新发送
-  const handleEditMessage = (index: number, newContent: string) => {
+  const handleEditMessage = useStableCallback((index: number, newContent: string) => {
     if (loading || !newContent.trim() || !currentSid) return
     // 2026-10-25 数据保护：修改会截断其后所有消息（语义必然）——有后续消息时
     // 先确认，避免误触静默丢对话（重新生成已改为只替换本条，不再截断）
@@ -2218,13 +2228,13 @@ ${full}
     setSendTick((t) => t + 1)
     setEditingIndex(null)
     sendMessages(truncated, newContent.trim(), base[index].images)
-  }
+  })
 
   // 重新生成（AI 气泡，点踩后）：只替换本条气泡——其后的对话保留（2026-10-25
   // 修复：此前截断其后所有消息 = 静默数据丢失）；重发它前面的最后一条用户消息
   // （复用修改重发的 SSE 链路；Claude 桥接模式同修改重发一样是续接语义，
   // 无法真正回退）
-  const handleRegenerate = (index: number) => {
+  const handleRegenerate = useStableCallback((index: number) => {
     if (loading || !currentSid) return
     const ai = messages[index]
     if (!ai || ai.role !== 'assistant') return
@@ -2251,7 +2261,7 @@ ${full}
     setEditingIndex(null)
     setSendTick((t) => t + 1)
     sendMessages(messages.slice(0, index), String(userMsg.content || ''), (userMsg as any).images)
-  }
+  })
 
   // 重新生成回挂（2026-10-25）：流结束后把暂存的其后消息按原序接回，
   // 并重映射反馈下标（新回答气泡数与原来不同时整体平移）
@@ -2277,7 +2287,7 @@ ${full}
   // 点赞/点踩 三态互斥：乐观更新 + 失败回滚 + pending 防并发（流式期间禁止索引操作）
   // #30（2026-11-14）：反馈按消息 id 定位（msg_id 作键，消息增删不错位）；
   // 旧数据无 id 时回落下标键
-  const handleFeedback = async (msgId: string | number, index: number, kind: 'like' | 'dislike') => {
+  const handleFeedback = useStableCallback(async (msgId: string | number, index: number, kind: 'like' | 'dislike') => {
     const key = typeof msgId === 'string' && msgId ? msgId : String(index)
     if (loading || feedbackPendingRef.current.has(key) || !currentSid) return
     const cur = feedback[key] || { liked: false, disliked: false }
@@ -2290,7 +2300,7 @@ ${full}
     const ok = await setFeedback(currentSid, index, state, typeof msgId === 'string' ? msgId : undefined)
     if (!ok) setFeedbackState((p) => ({ ...p, [key]: cur }))
     feedbackPendingRef.current.delete(key)
-  }
+  })
 
   // ---- 举报（C7 投诉举报机制，2026-10-29）：AI 气泡举报按钮 → 弹窗选原因 → 落工单 ----
   const REPORT_REASONS = ['违法违规内容', '虚假信息', '有害内容', '侵犯个人权益', '其他']
@@ -2301,14 +2311,14 @@ ${full}
   const [reportSubmitting, setReportSubmitting] = useState(false)
   const [reportError, setReportError] = useState('')
 
-  const handleReport = (index: number) => {
+  const handleReport = useStableCallback((index: number) => {
     if (loading || !currentSid) return
     setReportIndex(index)
     setReportReason('')
     setReportDetail('')
     setReportDone(false)
     setReportError('')
-  }
+  })
 
   const submitReport = async () => {
     if (!reportReason || reportIndex === null || !currentSid || reportSubmitting) return
@@ -2383,7 +2393,7 @@ ${full}
         pendingApproval={pendingApproval} handleDecision={handleDecision}
         likes={feedback} editingIndex={editingIndex} setEditingIndex={setEditingIndex}
         onEditMessage={handleEditMessage} onFeedback={handleFeedback} onReport={handleReport}
-        onRegenerate={handleRegenerate} onContinue={() => handleSend('继续')}
+        onRegenerate={handleRegenerate} onContinue={continueSend}
         onStartVoiceCall={startVoiceCallWithPermission}
         // T33-C2：微信式按住说话与 VoiceCall 弹卡同一桥接（落库/发送链路同源）
         voiceBridge={{

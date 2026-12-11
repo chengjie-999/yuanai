@@ -610,6 +610,10 @@ def update_password(req: PasswordUpdate, request: Request):
     ok, err = db.change_password(uid, req.old_password or "", req.new_password)
     if not ok:
         raise HTTPException(status_code=400, detail=err)
+    # T66-1（2026-12-11）：改密后 token_version+1，主动失效认证态缓存——
+    # 旧 token 立即 401，不等 60s TTL
+    from api.v1.middleware import invalidate_auth_state
+    invalidate_auth_state(uid)
     return {"ok": True}
 
 

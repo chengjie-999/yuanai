@@ -55,8 +55,16 @@ export async function _errorDetail(res: Response): Promise<string> {
     try {
       const data = await res.json()
       if (data?.detail) {
-        if (typeof data.detail === 'string') return data.detail
-        // pydantic 422：detail 是错误对象数组，取第一条 msg（如「密码至少 8 个字符」）
+        if (typeof data.detail === 'string') {
+          // T66-4（2026-12-11）：统一异常体 422 带 errors 字段级明细——
+          // 优先首条具体错误（如「密码至少 8 个字符」），否则用总提示
+          if (Array.isArray(data.errors) && data.errors.length
+              && typeof data.errors[0]?.msg === 'string' && data.errors[0].msg) {
+            return data.errors[0].msg
+          }
+          return data.detail
+        }
+        // pydantic 旧 422 结构兜底：detail 是错误对象数组，取第一条 msg
         if (Array.isArray(data.detail) && data.detail.length) {
           const first = data.detail[0]
           return typeof first?.msg === 'string' ? first.msg : JSON.stringify(data.detail)

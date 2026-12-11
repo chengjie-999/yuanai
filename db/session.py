@@ -625,7 +625,11 @@ class AgentDatabase:
         port = cfg.get("port", 3306)
         database = cfg.get("database", "ai_agent")
         conn_url = f"mysql+pymysql://{user}:{password}@{host}:{port}/{database}"
-        self.engine = create_engine(conn_url, pool_size=5, max_overflow=10)
+        # T66-1（2026-12-11）：pool_pre_ping 防「MySQL 8 小时断连后首个请求 500」、
+        # pool_recycle 兜底回收陈旧连接、pool_timeout 显式化等待上限（默认 30s 过久）
+        self.engine = create_engine(conn_url, pool_size=5, max_overflow=10,
+                                    pool_pre_ping=True, pool_recycle=1800,
+                                    pool_timeout=10)
         Base.metadata.create_all(self.engine)  # 全新数据库首次建表
         self._run_alembic_migrations()         # Alembic 增量迁移（替代原始 ALTER TABLE）
         Base.metadata.create_all(self.engine)  # 迁移后兜底：幂等补建缺失的新表（如无迁移文件的模型）

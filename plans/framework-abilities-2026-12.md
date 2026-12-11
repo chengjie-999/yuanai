@@ -2,7 +2,7 @@
 
 > 2026-12-11 用户问「现在项目还有哪些能力没发挥出来吗，fastapi 和 react 等框架的能力有没有完全发挥」→ Explore 全仓审计（2026-12-11 当日完成，报告 20K 字符）。
 
-**状态：已立项（2026-12-11 用户拍板「先做见效快一批」= Top 1-4）；执行按峰谷纪律排谷时开工，不立即烧 token。**
+**状态：Top 1-4 已落地（2026-12-11 谷时开工执行完成，见第七节执行记录）；Top 5-10 挂账待排期。**
 
 ## 一、审计基线
 
@@ -54,3 +54,32 @@
 - 异步去阻塞：压测/诊断日志验证中间件路径无同步阻塞（Redis 缓存命中后 DB 零查询）。
 - ChatView：长会话（数百条）+ 流式输出场景输入框响应无卡顿。
 - orjson/统一异常：全量 pytest + 冒烟（SSE 流式、文件下载、错误响应格式）。
+
+## 七、执行记录（2026-12-11 谷时开工，Top 1-4 一批完成）
+
+**T66-1 异步去阻塞**（`api/v1/middleware.py` / `db/session.py` / `api/v1/auth/router.py` / `api/v1/admin/users.py`）
+- 认证中间件同步查库 → `asyncio.to_thread` 工作线程；限流三档同步 Redis INCR → to_thread；并发登录校验 is_login_session_valid → to_thread。
+- 新增用户认证态缓存 `authstate:{uid}`（tv/frozen/exists，TTL 60s）：命中则冻结/tv/存在性检查零 DB 查询；改密/吊销/冻结解冻三端点主动失效（`invalidate_auth_state`，同时清 freeze 缓存——解冻延迟 ≤60s 旧口径改善为即时）。
+- 连接池补 `pool_pre_ping=True, pool_recycle=1800, pool_timeout=10`。
+- 验证：后端全量 1695 passed / 3 skipped；token 吊销测试改走真实 admin 端点（直接改库的模拟被缓存延迟——真实链路全部覆盖主动失效）。
+
+**T66-2 ChatView 渲染减负**（`ChatView.tsx` / `ChatPage.tsx` / 新增 `hooks/useStableCallback.ts`）
+- 消息 key `${currentSid}-${i}` → msg_id（插入/删除/编辑不再全量重挂载）。
+- 新增 useStableCallback（渲染期 ref 快照 + 空依赖 useCallback，useEvent RFC 同款）——8 个传给 memo 气泡的回调稳定化（handleSend/handleEditMessage/handleRegenerate/handleFeedback/handleReport/handleSwitchKind/handleShareMessage/handleShareCodeBlock + onContinue inline arrow）；此前普通函数声明每渲染新引用 100% 击穿 MessageBubble memo。
+- 节奏揭示 setMessages：首块同步渲染保证首字秒出，后续块 `startTransition` 降优先级（流式高频更新可被输入/滚动打断）。
+- 长会话虚拟化（react-virtuoso）**挂账**——后续立项时先调研再定。
+- 验证：tsc 零错误 + vite build 绿。
+
+**T66-3 orjson**（`api/main.py`）
+- 方案调整：FastAPI 0.136 官方 ORJSONResponse 已标 deprecated（框架对带 response_model 的端点内置 Pydantic 直序列化更快）——改自研 15 行 `ORJSONFastResponse(JSONResponse)`：orjson 原生 datetime/date；Decimal → float（与标准 jsonable_encoder 同口径）；未知类型 default=str 兜底（不 500）。
+- 收益面：项目大量裸 dict/list 端点（无 response_model）仍走 default_response_class——orjson（Rust）比标准 json.dumps 快数倍。
+
+**T66-4 统一异常体 + request_id**（`api/v1/exceptions.py` / `api/main.py` / `middleware.py` / 前端 `api/index.ts`）
+- 统一错误体 `{code, detail, request_id}` 四来源全覆盖：AppError / HTTPException / RequestValidationError 422（detail 人话总提示 + errors 字段级明细）/ 兜底 Exception（记堆栈、不泄露内部信息）。
+- 新增 request_id_middleware（最外层）：每请求 uuid + X-Request-Id 响应头（CORS 已 expose）——客户端报错可回传排查；中间件直返 401/403/429 同口径带 request_id。
+- 前端 `_errorDetail`：422 优先取 errors[0].msg（具体字段提示），旧 pydantic 数组结构兜底保留。
+- 新增 `test/test_unified_errors.py` 6 用例全绿。
+
+**验证总览**：后端全量 1701 passed / 3 skipped（含 6 个新增统一异常用例）；E2E 19 用例 18 过 + 1 flaky（气泡对齐用例，单跑绿——并发下 AI 回复时序，非确定性回归）；前端 tsc + build 绿。
+
+**挂账**：Top 5-10（请求模型加固/上传流式落盘/response_model 补全/Depends 安全方案/TanStack Query/低成本收尾批次）按证据排期；react-virtuoso 长会话虚拟化待立项调研。

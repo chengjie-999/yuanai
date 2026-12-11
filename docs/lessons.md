@@ -76,3 +76,9 @@
 
 50. **Windows bash → Python argv 传中文 = mojibake 崩雷——上传类脚本的中文参数必须在入口层清洗，且已入库的历史数据要有修复脚本**（2026-12-11 用户指出 v20261128 版本备注整条乱码「ÐÞ¸´£º...」）：根因链——Git Bash 里 `python build_agent.py --note "中文"` 的 argv 中文被按 GBK 误读成 latin-1 mojibake，requests form 字段（UTF-8）和 FastAPI Form() 解析链路都无辜，乱码发生在 argv 进 Python 那一刻（内联 `python -c` 硬编码 UTF-8 字符串反而没事——v20261211 备注正常即此）。定稿三条：①`build_agent.py` 加 `_fix_mojibake`（latin-1 编码回字节再 GBK 解码 + CJK 特征判定，正常中文/ASCII 原样返回），version/note 入口统一过一遍；②新建 `scripts/fix_version_notes.py` 修已入库数据（--apply 才写回，versions.json 每次请求读文件改完即生效，无需重启；加 --path 支持测试）；③脚本 print 混排 mojibake 字符时 Windows GBK 控制台会 UnicodeEncodeError——脚本入口 `sys.stdout.reconfigure(encoding="utf-8", errors="replace")`。延伸：v20261128 乱码备注还原后正是 e6e0e93 的 certifi 打包修复说明——修数据前先确认乱码原文对应哪次 commit，避免把历史修复记录再传一遍。
 
+## 2026-12-11 批次教训（T66 框架补强 Top 1-4）
+
+51. **框架「官方推荐」会随版本漂移——动手前查当前版本现状，审计快照会过期**（2026-12-11 T66-3）：审计报告建议启用 orjson（依据 FastAPI 惯例），实现时发现 FastAPI 0.136 已把官方 ORJSONResponse 标 deprecated（框架对带 response_model 的端点内置 Pydantic 直序列化，更快）——照抄官方类会背 deprecation 警告 + 未来版本删类风险。定稿：自研 15 行 `ORJSONFastResponse(JSONResponse)` 绕开警告；orjson 对 Decimal 直接 TypeError（官方类 default 转 float），自研类 default=str 兜底未知类型「宁可降级成字符串也不 500」。教训：审计结论里的技术选型照做前先验目标版本的 API 状态（deprecated/行为变化），一条 `DeprecationWarning` 就能在动手前暴露。
+52. **引入缓存后「直接改库」的测试模拟会失效——状态变更测试必须走真实端点链路**（2026-12-11 T66-1）：认证态缓存 authstate:{uid}（60s）上线后，test_token_revoke 原用例「直接 UPDATE token_version 模拟吊销」被缓存延迟 ≤60s 而红。真实系统全部变更路径都走端点（主动失效全覆盖），测试改为走真实 admin 端点（顺带端到端验证 invalidate_auth_state 链路）。教训：加缓存必同时画「所有写路径是否都带失效」；单测模拟绕过写路径时，要么改走真实端点，要么显式补失效调用并注释「模拟端点行为」。
+53. **小坑三条**（2026-12-11 T66 批次）：①JSX 注释 `{/* */}` 不能作为 `return (` 括号内第一个 token——与后续 JSX 元素并列成两个表达式直接语法错（要放元素内部或 return 前）；②TestClient 默认 `raise_server_exceptions=True` 会把 500 异常 re-raise——测兜底 500 handler 要自建 `TestClient(app, raise_server_exceptions=False)`，且临时路由挂公开前缀下（否则被鉴权中间件 401 拦）；③临时路由清理用 `app.routes.remove(route)`——FastAPI 新版 `app.routes` 是只读属性不可整体赋值。
+

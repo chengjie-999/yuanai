@@ -4,7 +4,35 @@ import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+
+class ORJSONFastResponse(JSONResponse):
+    """T66-3（2026-12-11）：orjson 快速响应类（自研 15 行同款）。
+
+    背景：FastAPI 0.136 官方 ORJSONResponse 已标 deprecated（框架对带
+    response_model 的端点内置 Pydantic 直序列化，更快）；但本项目大量端点
+    裸返回 dict/list（无 response_model）仍走 default_response_class——
+    标准 json.dumps 纯 Python 慢数倍，orjson（Rust）仍是有效收益。
+    自研绕开 deprecation 警告：orjson 原生 datetime/date/uuid；Decimal 转
+    float（与标准 jsonable_encoder 链路同口径）；未知类型 default=str
+    兜底（宁可降级成字符串也不 500）。
+    """
+    media_type = "application/json"
+
+    def render(self, content) -> bytes:
+        import orjson
+        from decimal import Decimal
+
+        def _default(obj):
+            if isinstance(obj, Decimal):
+                return float(obj)
+            return str(obj)
+
+        return orjson.dumps(content, default=_default)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -42,8 +70,9 @@ from api.v1.agent.workspace import router as agent_workspace_router  # T26 工�
 from api.v1.agent.projects import router as agent_projects_router  # T56 项目工作台（2026-12-09）
 from api.v1.agent import jobs as agent_jobs  # T61 云边连接 v2（2026-12-10）
 from api.v1.agent import pairing as agent_pairing  # T61-C3 设备码配对（2026-12-10）
-from api.v1.middleware import auth_middleware, rate_limit_middleware
-from api.v1.exceptions import AppError, app_error_handler
+from api.v1.middleware import auth_middleware, rate_limit_middleware, request_id_middleware
+from api.v1.exceptions import (AppError, app_error_handler, http_exception_handler,
+                               validation_error_handler, unhandled_exception_handler)
 from api.v1.announcements import router as announcements_router, auto_deploy_announcement
 from utils.data_path import root_path
 
@@ -66,12 +95,20 @@ async def _lifespan(app: FastAPI):
         pass
 
 
+# T66-3（2026-12-11）：默认响应类换 orjson（比标准 json 快数倍；requirements
+# 已有 orjson==3.11.7）。仅影响「直接 return dict/list 的端点」；SSE 流式/
+# FileResponse/各处显式 JSONResponse 不受影响。
 app = FastAPI(title="小元AI API", version="1.0.0",
               lifespan=_lifespan,
+              default_response_class=ORJSONFastResponse,
               docs_url=None if _PROD else "/docs",
               redoc_url=None if _PROD else "/redoc",
               openapi_url=None if _PROD else "/openapi.json")
+# T66-4（2026-12-11）：统一异常体 {code, detail, request_id}——四种来源全覆盖
 app.add_exception_handler(AppError, app_error_handler)
+app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+app.add_exception_handler(RequestValidationError, validation_error_handler)
+app.add_exception_handler(Exception, unhandled_exception_handler)
 
 _CORS_ORIGINS = os.getenv("CORS_ORIGINS", "").split(",") if os.getenv("CORS_ORIGINS") else [
     "https://cjyuanai.cn",
@@ -85,6 +122,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-Id"],  # T66-4：前端可读 request_id 上报排查
 )
 
 # 部署自动公告（2026-10-31）：检测 git HEAD 变化，首次部署/每次更新各发一条
@@ -135,6 +173,7 @@ app.include_router(agent_docs_router)  # T22：网站智能体面 /agents/{name}
 
 app.middleware("http")(rate_limit_middleware)  # 先限流
 app.middleware("http")(auth_middleware)        # 再鉴权
+app.middleware("http")(request_id_middleware)  # T66-4：最外层（最先执行，全部路径覆盖）
 
 # T43-C3（2026-12-06）：内置数据集幂等 seed（元素周期表 CSV → datasets 表）。
 # 失败仅告警不阻断启动——seed 是分析管线的增值数据，缺了不影响主链路。

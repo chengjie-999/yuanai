@@ -3,6 +3,8 @@ JWT 鉴权中间件。
 公开路径：/、/health、/api/v1/auth/*、/api/v1/knowledge/img、/api/v1/analysis/rfm-chart
 其他所有路径需要 Authorization: Bearer <token> 或 ?token=<token>
 """
+import asyncio
+import json
 import logging
 from datetime import datetime
 from fastapi import Request
@@ -88,9 +90,15 @@ async def auth_middleware(request: Request, call_next):
     #（ServerErrorMiddleware 对非 HTTPException 一律 500），必须直接返回 JSONResponse
     from fastapi.responses import JSONResponse
 
+    def _err(status_code: int, detail: str) -> JSONResponse:
+        # T66-4（2026-12-11）：中间件直返错误也带 request_id（与统一异常体
+        # 同口径；request_id_middleware 最外层先行，state 已设置）
+        return JSONResponse(status_code=status_code, content={
+            "detail": detail, "request_id": getattr(request.state, "request_id", "")})
+
     token = _extract_token(request)
     if not token:
-        return JSONResponse(status_code=401, content={"detail": "未提供 token"})
+        return _err(401, "未提供 token")
 
     payload = verify_token(token)
     if payload:
@@ -104,7 +112,7 @@ async def auth_middleware(request: Request, call_next):
             request.state.role = sse[1]
             request.state.username = ""
         else:
-            return JSONResponse(status_code=401, content={"detail": "token 无效或已过期"})
+            return _err(401, "token 无效或已过期")
 
     # 冻结检查（S1.2 修复：sse token 分支 payload 为 None，原来在此抛 TypeError 被
     # except 吞掉 → 冻结检查失效；统一改读 request.state.user_id）
@@ -116,26 +124,46 @@ async def auth_middleware(request: Request, call_next):
     try:
         uid = request.state.user_id
         if _check_frozen_cached(uid):
-            return JSONResponse(status_code=403, content={"detail": "账号已被冻结"})
-        db = get_db()
-        with db.session() as sess:
-            user = sess.query(User).filter_by(id=uid).first()
-            if user and user.frozen_until and user.frozen_until > datetime.utcnow():
-                _cache_frozen(uid, user.frozen_until)
-                return JSONResponse(status_code=403, content={"detail": "账号已被冻结"})
-            if payload and user and user.token_version and int(payload.get("tv") or 0) < user.token_version:
-                return JSONResponse(status_code=401, content={"detail": "token 已失效，请重新登录"})
-            # 并发登录数限制（2026-10-30）：仅登录签发的 token（sess 标记）校验——
-            # 超过 5 台时最旧会话被踢，此处 401；桥接/长令牌不带标记不受影响；
-            # Redis 故障 fail-open（不限流）
-            if payload and payload.get("sess") == 1:
-                from api.v1.auth.utils import is_login_session_valid
-                if not is_login_session_valid(uid, payload.get("jti") or ""):
-                    return JSONResponse(status_code=401, content={"detail": "账号已在其他设备登录（最多 5 台），当前会话已下线，请重新登录"})
-            # 2026-10-19 修复：admin 删除用户后 user 为 None 仍放行——JWT 过期前
-            # 可以已删用户身份继续工作；补 401 收口
-            if payload and not user:
-                return JSONResponse(status_code=401, content={"detail": "账号不存在，请重新登录"})
+            return _err(403, "账号已被冻结")
+
+        # T66-1（2026-12-11）：用户认证态（tv/frozen/exists）缓存 60s——命中则
+        # 冻结/tv/存在性检查零 DB 查询；未命中查库走 asyncio.to_thread（同步
+        # 查库放工作线程，防阻塞事件循环——单 worker 高并发吞吐关键）；
+        # 改密/吊销/冻结解冻端点主动失效缓存（invalidate_auth_state）
+        state = _get_auth_state_cached(uid)
+        if state is None:
+            def _query_user():
+                db = get_db()
+                with db.session() as sess:
+                    return sess.query(User).filter_by(id=uid).first()
+
+            user = await asyncio.to_thread(_query_user)
+            state = {
+                "tv": user.token_version or 0 if user else 0,
+                "frozen": user.frozen_until.isoformat() if user and user.frozen_until else None,
+                "exists": user is not None,
+            }
+            _cache_auth_state(uid, state)
+
+        frozen = state.get("frozen")
+        if frozen and datetime.fromisoformat(frozen) > datetime.utcnow():
+            _cache_frozen(uid, datetime.fromisoformat(frozen))
+            return _err(403, "账号已被冻结")
+        tv = state.get("tv") or 0
+        if payload and tv and int(payload.get("tv") or 0) < tv:
+            return _err(401, "token 已失效，请重新登录")
+        # 2026-10-19 修复：admin 删除用户后仍放行——JWT 过期前可以已删用户
+        # 身份继续工作；补 401 收口（exists=False 已进缓存，60s 内免查库）
+        if payload and state.get("exists") is False:
+            return _err(401, "账号不存在，请重新登录")
+        # 并发登录数限制（2026-10-30）：仅登录签发的 token（sess 标记）校验——
+        # 超过 5 台时最旧会话被踢，此处 401；桥接/长令牌不带标记不受影响；
+        # Redis 故障 fail-open（不限流）
+        if payload and payload.get("sess") == 1:
+            from api.v1.auth.utils import is_login_session_valid
+            valid = await asyncio.to_thread(is_login_session_valid, uid, payload.get("jti") or "")
+            if not valid:
+                return _err(401, "账号已在其他设备登录（最多 5 台），当前会话已下线，请重新登录")
     except Exception:
         logger.exception("冻结检查时数据库异常")
 
@@ -178,6 +206,41 @@ def _cache_frozen(uid: int, frozen_until) -> None:
         pass
 
 
+def _get_auth_state_cached(uid: int):
+    """T66-1（2026-12-11）：用户认证态缓存读——命中返回 dict（tv/frozen/exists），
+    未命中/Redis 故障返回 None（回落查库路径）"""
+    try:
+        from db.redis_client import get_redis
+        v = get_redis().get(f"authstate:{uid}")
+        if v is not None:
+            return json.loads(v)
+    except Exception:
+        pass
+    return None
+
+
+def _cache_auth_state(uid: int, state: dict) -> None:
+    """T66-1：用户认证态缓存写（TTL 60s）；失败静默（缓存是优化面）"""
+    try:
+        from db.redis_client import get_redis
+        get_redis().set(f"authstate:{uid}", json.dumps(state), ex=60)
+    except Exception:
+        pass
+
+
+def invalidate_auth_state(uid: int) -> None:
+    """T66-1：主动失效用户认证态缓存——改密/吊销/冻结解冻端点调用，
+    token_version/frozen 变更即时生效（不等 60s TTL）；同时清 freeze 缓存
+    使解冻立即生效（原口径解冻延迟 ≤60s）。失败静默（最坏回落查库/60s 延迟）。"""
+    try:
+        from db.redis_client import get_redis
+        rds = get_redis()
+        rds.delete(f"authstate:{uid}")
+        rds.delete(f"freeze:{uid}")
+    except Exception:
+        pass
+
+
 async def rate_limit_middleware(request: Request, call_next):
     """API 全局限流中间件（在认证中间件之前执行）"""
     from api.v1.ratelimit import api_limiter, auth_limiter, upload_limiter, get_client_ip
@@ -209,17 +272,32 @@ async def rate_limit_middleware(request: Request, call_next):
         if path.startswith("/api/v1/auth/register") \
                 or path.startswith("/api/v1/agent/register") \
                 or path.startswith("/api/v1/agent/pair/init"):  # T61-C3 防刷行（建行严格限流）
-            auth_limiter.check(ip)
+            # T66-1（2026-12-11）：同步 Redis INCR 放工作线程，防阻塞事件循环；
+            # AppError 经 await 传播至下方 except 捕获
+            await asyncio.to_thread(auth_limiter.check, ip)
         # 上传端点使用中等限流
         elif path.startswith("/api/v1/data/upload"):
-            upload_limiter.check(ip)
+            await asyncio.to_thread(upload_limiter.check, ip)
         # 其他 API 使用通用限流
         elif path.startswith("/api/"):
-            api_limiter.check(ip)
+            await asyncio.to_thread(api_limiter.check, ip)
     except AppError as e:
-        return JSONResponse(status_code=e.status_code, content={"detail": e.user_msg})
+        # T66-4（2026-12-11）：限流 429 同统一口径（request_id 头由外层保证）
+        return JSONResponse(status_code=e.status_code, content={
+            "detail": e.user_msg, "request_id": getattr(request.state, "request_id", "")})
 
     return await call_next(request)
+
+
+async def request_id_middleware(request: Request, call_next):
+    """T66-4（2026-12-11）：每请求生成 request_id——异常统一体回传同值 +
+    X-Request-Id 响应头（客户端报错可回传排查；CORS 已 expose）。
+    注册在最外层（最后 add，最先执行）。"""
+    import uuid
+    request.state.request_id = uuid.uuid4().hex[:12]
+    response = await call_next(request)
+    response.headers["X-Request-Id"] = request.state.request_id
+    return response
 
 
 def get_user_id(request: Request) -> int:

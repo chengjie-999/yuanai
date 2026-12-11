@@ -66,9 +66,9 @@
 **T66-2 ChatView 渲染减负**（`ChatView.tsx` / `ChatPage.tsx` / 新增 `hooks/useStableCallback.ts`）
 - 消息 key `${currentSid}-${i}` → msg_id（插入/删除/编辑不再全量重挂载）。
 - 新增 useStableCallback（渲染期 ref 快照 + 空依赖 useCallback，useEvent RFC 同款）——8 个传给 memo 气泡的回调稳定化（handleSend/handleEditMessage/handleRegenerate/handleFeedback/handleReport/handleSwitchKind/handleShareMessage/handleShareCodeBlock + onContinue inline arrow）；此前普通函数声明每渲染新引用 100% 击穿 MessageBubble memo。
-- 节奏揭示 setMessages：首块同步渲染保证首字秒出，后续块 `startTransition` 降优先级（流式高频更新可被输入/滚动打断）。
+- 节奏揭示 setMessages 的 `startTransition` **已回退（2026-12-12，用户实机反馈「用户气泡没了」）**：transition 排队期间用户发消息（紧急更新先 commit）→ pending transition 用不含用户消息的旧快照覆盖 state → 用户气泡消失（lessons #54）。回退后渲染减负收益由 msg_id key + useStableCallback（memo 生效）承担；后续如需降优先级改走 useDeferredValue（渲染层延迟，状态层保持同步）。
 - 长会话虚拟化（react-virtuoso）**挂账**——后续立项时先调研再定。
-- 验证：tsc 零错误 + vite build 绿。
+- 验证：tsc 零错误 + vite build 绿；回退后 Playwright 探针实测（登录→发消息→用户气泡行存在/accent 背景/靠右缘/文字完整 4 断言全过）。
 
 **T66-3 orjson**（`api/main.py`）
 - 方案调整：FastAPI 0.136 官方 ORJSONResponse 已标 deprecated（框架对带 response_model 的端点内置 Pydantic 直序列化更快）——改自研 15 行 `ORJSONFastResponse(JSONResponse)`：orjson 原生 datetime/date；Decimal → float（与标准 jsonable_encoder 同口径）；未知类型 default=str 兜底（不 500）。

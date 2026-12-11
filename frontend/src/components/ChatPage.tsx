@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, startTransition, lazy, Suspense } from 'react'
+import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, getStoredPaceMode, getStoredPaceSpeed, API_BASE, getToken, authHeaders, shareSession, shareMessage, shareCodeBlock, fetchUserPrefs, putUserPrefs, agentCalls as fetchAgentCalls, fetchFollowups, fetchAgentCwd, setAgentCwd, type AgentCwdInfo, listProjects, createProject, switchProject, type ProjectItem } from '../api'
 import type { ChatMessage } from '../types'
@@ -1741,12 +1741,11 @@ ${full}
     // 思考时长结算/sender 落定），后续块纯追加；messagesRef 同步更新（done
     // 收尾与揭示同任务执行，等 render 再同步会读到缺尾段的旧快照）。
     revealRef.current = (text: string) => {
-      let firstToken = false
       const next = (() => {
         const last = [...messagesRef.current]
         const i = last.length - 1
         if (i < 0) return last
-        firstToken = !last[i].content && !last[i].finalReasoning
+        const firstToken = !last[i].content && !last[i].finalReasoning
         const reasoningTime = firstToken && last[i].reasoningTime === undefined && thinkingStartRef.current
           ? Math.max(1, Math.round((Date.now() - thinkingStartRef.current) / 1000)) : undefined
         last[i] = {
@@ -1759,11 +1758,12 @@ ${full}
         return last
       })()
       messagesRef.current = next
-      // T66-2（2026-12-11）：节奏揭示渲染降优先级——首块（firstToken）同步
-      // 渲染保证首字秒出；后续块走 startTransition（React 18 concurrent 下
-      // 高频流式更新可被输入/滚动等紧急更新打断，防每 40ms 阻塞主线程）
-      if (firstToken) setMessages(next)
-      else startTransition(() => setMessages(next))
+      // T66-2 回退（2026-12-12）：startTransition 版有「快照覆盖竞态」——
+      // transition 排队期间用户发消息（紧急更新）先 commit，随后 pending
+      // transition 用不含用户消息的旧快照覆盖 state → 用户气泡消失（用户
+      // 实机反馈）。transition 只适合派生状态，不适合「整体快照替换」。
+      // 渲染减负收益由 msg_id key + useStableCallback（memo 真正生效）承担。
+      setMessages(next)
       // 流式同步朗读（2026-11-26 用户拍板）：主对话云端小元开启自动朗读时
       // 边生成边读——feed 揭示块而非网络块，视觉与朗读同步；CC/执行窗口/
       // 本地模式保持完成后再读

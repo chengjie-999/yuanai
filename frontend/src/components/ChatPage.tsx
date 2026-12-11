@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { streamChat, createSession, listSessions, ensureMainSession, deleteSession, renameSession, loadMessages, saveMessages, loadFeedback, setFeedback, reportMessage, getStoredModel, getStoredEffort, setStoredEffort, getStoredPaceMode, getStoredPaceSpeed, API_BASE, getToken, authHeaders, shareSession, shareMessage, shareCodeBlock, fetchUserPrefs, putUserPrefs, agentCalls as fetchAgentCalls, fetchFollowups, fetchAgentCwd, setAgentCwd, type AgentCwdInfo, listProjects, createProject, switchProject, type ProjectItem } from '../api'
 import type { ChatMessage } from '../types'
 import { senderFromTool, AGENT_CONFIG, SCRIPT_LABELS } from '../config/agents'
-import { encodeMsg, newMsgId, buildHistoryWithToolContext, copyText, FENCE_OPEN_RE, FENCE_CLOSE_RE } from './chat/helpers'
+import { encodeMsg, newMsgId, buildHistoryWithToolContext, copyText, FENCE_OPEN_RE, FENCE_CLOSE_RE, parseStoredEnvelope, loadDraft, saveDraft } from './chat/helpers'
 import { setContextSid } from './chat/ContextUsageBadge'
 import Modal from './Modal'
 import Sidebar from './chat/Sidebar'
@@ -84,26 +84,24 @@ function parseHistory(history: any[]): ChatMessage[] {
     let truncated: boolean | undefined
     let windowSession: string | undefined
     let windowKind: any = undefined
+    // T64（2026-12-11）：信封剥离共用 helpers.parseStoredEnvelope
+    //（后台用户对话查看同款——此前后台直渲原始 content 显示乱码）
     let content = m.content || ''
-    if (typeof content === 'string' && content.startsWith('\x00META\x00')) {
-      const end = content.indexOf('\x00', 6)
-      if (end > 6) {
-        try {
-          const meta = JSON.parse(content.substring(6, end))
-          sender = meta.s; toolCalls = meta.t; reasoning = meta.r
-          finalReasoning = meta.fr
-          pageLink = normalizePageLink(meta.p)
-          recipient = meta.rp; turn = meta.tn; msgType = meta.ty
-          if (meta.e) error = meta.e
-          if (meta.sp) stopped = true
-          if (meta.h) htmls = meta.h
-          if (meta.tr) truncated = true
-          // 多窗口 #16：委派任务卡摘要 → 执行窗口会话引用
-          if (meta.w) windowSession = meta.w
-          if (meta.wk) windowKind = meta.wk
-        } catch {}
-        content = content.substring(end + 1)
-      }
+    const stored = parseStoredEnvelope(content)
+    content = stored.content
+    {
+      const meta = stored.meta
+      sender = meta.s; toolCalls = meta.t; reasoning = meta.r
+      finalReasoning = meta.fr
+      pageLink = normalizePageLink(meta.p)
+      recipient = meta.rp; turn = meta.tn; msgType = meta.ty
+      if (meta.e) error = meta.e
+      if (meta.sp) stopped = true
+      if (meta.h) htmls = meta.h
+      if (meta.tr) truncated = true
+      // 多窗口 #16：委派任务卡摘要 → 执行窗口会话引用
+      if (meta.w) windowSession = meta.w
+      if (meta.wk) windowKind = meta.wk
     }
     // 服务端列（迁移 0014 后）优先于 META 短键
     if (m.sender) sender = m.sender
@@ -132,6 +130,13 @@ export default function ChatPage({ user }: { user?: any }) {
   const [loadFailed, setLoadFailed] = useState(false)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
+  // T64（2026-12-11）：输入框草稿 per-session——input 内容所属会话（草稿键）。
+  // 切换瞬间 setCurrentSid 先生效、input 还是旧会话内容，效应若按 currentSid
+  // 落盘会把旧会话内容写进新会话草稿——故以 owner ref 对齐，只在两者一致时保存
+  const inputOwnerSidRef = useRef('')
+  useEffect(() => {
+    if (currentSid && inputOwnerSidRef.current === currentSid) saveDraft(currentSid, input)
+  }, [input, currentSid])
   const [loading, setLoading] = useState(false)
   const [model, setModel] = useState(getStoredModel)
   // 模型/推理强度选择已子页面化（2026-11-14）：状态仅供发送链路读取，
@@ -1064,6 +1069,9 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
         }
         if (main && !sidRef.current) {
           setCurrentSid(main.session_id)
+          // T64：主对话草稿恢复（deepAsk 深链预填优先——用户显式输入覆盖旧草稿）
+          inputOwnerSidRef.current = main.session_id
+          if (!deepAsk) setInput(loadDraft(main.session_id))
           const historyResp = await loadMessages(main.session_id)
           if (historyResp == null) { setLoadFailed(true); return }  // 同上：失败态阻断发送
           setLoadFailed(false)
@@ -1108,6 +1116,8 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
 
   const handleNewSession = async () => {
     if (!guardBusySession()) return
+    // T64：新建会话前先把当前输入存为旧会话草稿（新会话是全新现场，从空输入开始）
+    if (inputOwnerSidRef.current) saveDraft(inputOwnerSidRef.current, input)
     // 新建当前窗口的会话并立即打开（登录已直接落主对话，新对话按钮=另开一个会话）
     const kind = agentKindRef.current
     const isExec = kind === 'claude' || kind === 'automation'
@@ -1122,6 +1132,7 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     saveLastSid(kind, sid)
     setCurrentSid(sid)
     setMessages(isExec ? [{ role: 'assistant', content: `已打开「${cfg.label}」独立窗口：本窗口内的消息都将直接交给${cfg.label}处理，执行过程与结果不占用主对话历史。`, sender: kind as any, toolCalls: [] }] : [])
+    inputOwnerSidRef.current = sid
     setInput('')
     setImages([])
     setFeedbackState({})
@@ -1131,6 +1142,11 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
 
   // 打开一个会话（切换器/会话列表/新建共用）：加载消息与点赞态
   const openSession = async (sid: string) => {
+    // T64（2026-12-11）：切会话前把输入框内容存为旧会话草稿（per-session，
+    // 业界 ChatGPT/豆包口径）——此前切换/刷新直接丢内容或串到别的会话
+    if (inputOwnerSidRef.current && inputOwnerSidRef.current !== sid) {
+      saveDraft(inputOwnerSidRef.current, input)
+    }
     // T16 批次 2：切会话清空排队队列（防串会话——排队消息发进新会话）
     pendingSendQueueRef.current = []
     setCurrentSid(sid)
@@ -1156,6 +1172,11 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     setMessages(history.length === 0
       ? []  // 空对话显示吉祥物 logo（2026-10-31）
       : parseHistory(history))
+    // T64：恢复本会话草稿（刷新/切回都有；图片附件不跨会话保留——业界惯例
+    // 附件只在当前编辑现场有效，且 dataURL 落 localStorage 会打爆配额）
+    inputOwnerSidRef.current = sid
+    setInput(loadDraft(sid))
+    setImages([])
     // 多端同步：以刚加载的历史为指纹基线，首个轮询周期直接比对增量
     pollMsgSigRef.current = {
       sid, count: history.length,

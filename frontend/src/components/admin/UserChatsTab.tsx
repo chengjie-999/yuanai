@@ -6,6 +6,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { Spinner, Empty, ErrorMsg, Card, badge, headers, API_BASE } from './shared'
 import Modal from '../Modal'
 import { DiagramMdContent } from '../chat/DiagramBlocks'
+import { parseStoredEnvelope } from '../chat/helpers'
 
 type Row = {
   session_id: string; title: string; agent_kind: string
@@ -161,7 +162,10 @@ export default function UserChatsTab() {
                     border: '1px solid var(--border-light)',
                     wordBreak: 'break-word',
                   }}>
-                    <DiagramMdContent content={m.content} />
+                    {/* T64（2026-12-11）：与主对话同款信封剥离——落库 content 带
+                        \x00META\x00{json}\x00 前缀，此前直渲显示乱码；复用
+                        helpers.parseStoredEnvelope（ChatPage 解析同一函数） */}
+                    <DiagramMdContent content={parseStoredEnvelope(m.content).content} />
                   </div>
                 </div>
               ))}

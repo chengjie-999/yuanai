@@ -184,7 +184,11 @@ export default function DashboardTab({ isAdmin }: { isAdmin: boolean }) {
                     <tr key={i} style={{ color: 'var(--text-primary)' }}>
                       <td style={{ padding: '4px 8px', borderBottom: '1px solid var(--border-light)', color: 'var(--text-muted)', fontSize: 11 }}>{r.time}</td>
                       <td style={{ padding: '4px 8px', borderBottom: '1px solid var(--border-light)' }}>{r.username}</td>
-                      <td style={{ padding: '4px 8px', borderBottom: '1px solid var(--border-light)', fontFamily: 'monospace', fontSize: 11 }}>{r.ip}</td>
+                      {/* T64（2026-12-11）：IP + 地区并显（后端 dashboard 补 location，
+                          ip_region 离线定位与用户行为分析同款口径） */}
+                      <td style={{ padding: '4px 8px', borderBottom: '1px solid var(--border-light)', fontFamily: 'monospace', fontSize: 11 }}>
+                        {r.ip}{r.location ? `（${r.location}）` : ''}
+                      </td>
                       <td style={{ padding: '4px 8px', borderBottom: '1px solid var(--border-light)', color: r.result === 'locked' ? 'var(--danger)' : 'var(--warning)' }}>
                         {r.result === 'locked' ? '锁定' : r.result === 'frozen' ? '冻结' : '失败'}
                       </td>

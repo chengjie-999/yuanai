@@ -391,19 +391,29 @@ async def _bridge_sse(queue: asyncio.Queue, request_id: str, user_id: int = 0,
         for _pe in (prefix_events or []):
             if _pe:
                 yield f"data: {_sse(_pe)}\n\n"
+        # T64（2026-12-11 生产故障）：30s 粒度心跳注释帧——CC 长思考静默期
+        # 超过 nginx proxy_read_timeout 300s 会断流（前端报「服务端提前结束」），
+        # 心跳帧保持连接有数据流动；累计 10 次（300s）无事件才是真超时。
+        # SSE 注释帧以 ":" 开头，前端按 `line.startsWith('data: ')` 解析自然跳过。
+        idle_ticks = 0
         while True:
             try:
-                event = await asyncio.wait_for(queue.get(), timeout=300)
+                event = await asyncio.wait_for(queue.get(), timeout=30)
+                idle_ticks = 0
             except asyncio.TimeoutError:
-                # T30 P0-3：超时收尾同样补 cancelled（不残留 working 通话行）
-                from api.v1.chat.call_log import record_task_event
-                for _te in _flush_open_calls(open_delegates, journals, user_id,
-                                             session_id, request_id, user_prompt,
-                                             user_images):
-                    record_task_event(_te.get("data") or {}, user_id, session_id,
-                                      request_id)
-                yield f"data: {_sse({'type': 'error', 'data': 'Agent 响应超时'})}\n\n"
-                break
+                idle_ticks += 1
+                if idle_ticks >= 10:
+                    # T30 P0-3：超时收尾同样补 cancelled（不残留 working 通话行）
+                    from api.v1.chat.call_log import record_task_event
+                    for _te in _flush_open_calls(open_delegates, journals, user_id,
+                                                 session_id, request_id, user_prompt,
+                                                 user_images):
+                        record_task_event(_te.get("data") or {}, user_id, session_id,
+                                          request_id)
+                    yield f"data: {_sse({'type': 'error', 'data': 'Agent 响应超时'})}\n\n"
+                    break
+                yield ": ping\n\n"
+                continue
 
             if event.get("type") == "token" and isinstance(event.get("data"), str):
                 full_text.append(event["data"])
@@ -1380,9 +1390,22 @@ async def chat_stream(req: ChatRequest, request: Request):
                 _q_put(None)  # 哨兵：中继收尾退出
 
         async def _relay():
+            # T64（2026-12-11 生产故障）：30s 心跳注释帧（与 _bridge_sse 同款）——
+            # 云端直连分支模型/工具静默期同样会被 nginx 300s 空闲超时切断；
+            # 累计 20 次（10 分钟）无事件判真挂起，发错误帧收尾（不让 loading 永久卡住）
+            idle_ticks = 0
             try:
                 while True:
-                    event = await ev_queue.get()
+                    try:
+                        event = await asyncio.wait_for(ev_queue.get(), timeout=30)
+                        idle_ticks = 0
+                    except asyncio.TimeoutError:
+                        idle_ticks += 1
+                        if idle_ticks >= 20:
+                            yield f"data: {_sse({'type': 'error', 'data': '响应超时，请重试'})}\n\n"
+                            return
+                        yield ": ping\n\n"
+                        continue
                     if event is None:
                         return
                     frame = f"data: {_sse(event)}\n\n"

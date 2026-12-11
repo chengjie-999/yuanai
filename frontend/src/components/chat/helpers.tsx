@@ -276,6 +276,39 @@ export function downloadChat(messages: ChatMessage[], filename: string) {
   downloadBlob(filename, AIGC_HEADER + text, 'text/plain;charset=utf-8')
 }
 
+/** 落库信封剥离（T64 2026-12-11 从 ChatPage.parseHistory 提取）：
+    消息 content 可能带 `\x00META\x00{json}\x00` 信封前缀（encodeMsg 写入）。
+    主对话解析与后台「用户对话」查看共用本函数——后台此前直渲原始 content，
+    信封 JSON 与 \x00 控制符直接显示成乱码。返回 { meta, content }。 */
+export function parseStoredEnvelope(raw: string): { meta: Record<string, any>; content: string } {
+  const content = raw || ''
+  if (typeof content === 'string' && content.startsWith('\x00META\x00')) {
+    const end = content.indexOf('\x00', 6)
+    if (end > 6) {
+      let meta: Record<string, any> = {}
+      try { meta = JSON.parse(content.substring(6, end)) } catch { /* 坏信封按空元数据处理 */ }
+      return { meta, content: content.substring(end + 1) }
+    }
+  }
+  return { meta: {}, content }
+}
+
+// ---- 输入框草稿（T64 2026-12-11）：per-session localStorage，业界惯例 ----
+// ChatGPT/豆包口径：草稿按会话保存，切换会话各自恢复、发送成功即清除、刷新不丢。
+// 截断上限 8000 字符（工具输出三截断纪律）；localStorage 不可用（隐私模式）静默降级。
+const DRAFT_MAX = 8000
+export function draftKey(sid: string): string { return `xy-draft-${sid}` }
+export function loadDraft(sid: string): string {
+  try { return localStorage.getItem(draftKey(sid)) || '' } catch { return '' }
+}
+export function saveDraft(sid: string, text: string): void {
+  try {
+    const t = (text || '').slice(0, DRAFT_MAX)
+    if (t) localStorage.setItem(draftKey(sid), t)
+    else localStorage.removeItem(draftKey(sid))  // 空草稿不占键（发送成功即清）
+  } catch { /* 配额满/隐私模式：草稿是增值体验，不阻塞主链路 */ }
+}
+
 /** 新消息 id 单一生成点（2026-11-18 起：创建即赋，不再等保存时才补——
     保存时才 encodeMsg 补 id 曾是「整段对话重复 12 遍」事故的一环：
     X5 无 crypto.randomUUID，每次保存生成的 id 不稳定） */

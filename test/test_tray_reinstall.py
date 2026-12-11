@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""T3 注销/停用兜底测试（2026-11-09）——凭据被拒停止盲重连 + 重新注册引导（零网络）
+"""T3 注销/停用兜底测试（2026-11-09）——凭据被拒停止盲重连 + 引导重新配对（零网络）
+
+T61-C3（2026-12-10）：安装码重注册链路换成设备码配对——_inputbox_ps/
+_reinstall_flow 已移除，兜底改 _on_auth_rejected → _start_pairing → 面板 ?pair 锚点。
 
 运行：pytest test/test_tray_reinstall.py -v
 """
@@ -80,105 +83,73 @@ def test_ws_handshake_5xx_not_auth_rejected(monkeypatch):
     asyncio.run(main())
 
 
-# ---------------- 输入框（独立进程，绕开回调线程 tkinter 坑） ----------------
-
-def test_inputbox_ps_non_windows(monkeypatch):
-    monkeypatch.setattr(tray.os, "name", "posix")
-    assert tray._inputbox_ps("t", "p") == ""
+# ---------------- 托盘兜底流程（T61-C3 设备码配对） ----------------
 
 
-def test_inputbox_ps_reads_result(monkeypatch, tmp_path):
-    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
-    monkeypatch.setattr(tray.os, "name", "nt")
+def _fake_pair_device(identity):
+    """pair_device 打桩工厂（异步签名与 agent/pairing.py 一致）"""
 
-    def fake_run(cmd, **k):
-        (tmp_path / f"yuanai_input_{os.getpid()}.txt").write_text("YUAN-123", encoding="utf-8")
-        return SimpleNamespace()
+    async def _fake(server_url, on_code=None):
+        return identity
 
-    monkeypatch.setattr(tray.subprocess, "run", fake_run)
-    assert tray._inputbox_ps("t", "p") == "YUAN-123"
+    return _fake
 
-
-def test_inputbox_ps_cancel_empty(monkeypatch, tmp_path):
-    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
-    monkeypatch.setattr(tray.os, "name", "nt")
-    monkeypatch.setattr(tray.subprocess, "run", lambda *a, **k: SimpleNamespace())
-    assert tray._inputbox_ps("t", "p") == ""  # 用户取消（无结果文件）
-
-
-# ---------------- 托盘兜底流程 ----------------
 
 def test_auth_rejected_notify_once(monkeypatch):
     t = tray.AgentTray("ws://localhost", "1", "t")
     notes = []
     t._icon = SimpleNamespace(notify=lambda msg, title: notes.append(msg))
-    # 面板已启动（网页化 2026-11-11：兜底改为打开设置面板引导重注册）
-    t._panel = SimpleNamespace(url="http://127.0.0.1:12345/panel")
-    opened = []
-    monkeypatch.setattr(tray.webbrowser, "open", lambda url: opened.append(url))
+    started = []
+    t._start_pairing = lambda: started.append(1)  # 配对循环打桩
 
     t._on_auth_rejected("403")
     assert t._reinstall_prompted is True
     assert any("解除关联" in n for n in notes)  # 人话通知
-    assert opened and "reinstall" in opened[0]  # 自动打开面板重注册区
+    assert started == [1]  # 进入设备码重新配对
 
     t._on_auth_rejected("403")  # 每次进程只提示一次
-    assert len(notes) == 1 and len(opened) == 1
+    assert len(notes) == 1 and len(started) == 1
 
 
-def test_reinstall_flow_success(monkeypatch):
-    import agent.main as am
+def test_pairing_success_swaps_identity(monkeypatch):
+    from agent import pairing
     t = tray.AgentTray("ws://localhost", "1", "t")
     notes = []
     t._icon = SimpleNamespace(notify=lambda msg, title: notes.append(msg))
-    installed = {}
-
-    def fake_install(server_url, code):
-        installed["code"] = code
-
-    monkeypatch.setattr(am, "do_install", fake_install)
-    monkeypatch.setattr(am, "load_identity",
-                        lambda: {"agent_id": "99", "agent_secret": "s2"})
+    t._panel = SimpleNamespace(url="http://127.0.0.1:12345/panel")
+    opened = []
+    monkeypatch.setattr(tray.webbrowser, "open", lambda url: opened.append(url))
+    monkeypatch.setattr(pairing, "pair_device",
+                        _fake_pair_device({"agent_id": "99", "agent_secret": "s2"}))
     restarted = []
     t._restart_loops = lambda: restarted.append(1)
+    t._start_side_loops = lambda: None
     t._reinstall_prompted = True  # 之前已提示过
 
-    ok, err = t._reinstall_flow("测试", "YUAN-TEST-CODE")  # 面板直传码路径
+    ok = asyncio.run(t._run_pairing())
 
-    assert (ok, err) == (True, "")
-    assert installed["code"] == "YUAN-TEST-CODE"
+    assert ok is True
     assert t.agent_id == "99" and t.agent_token == "s2"  # 身份已换
+    assert t._pair_state["state"] == "bound"
+    assert t._reinstall_prompted is False  # 配对成功复位，未来可再提示
     assert restarted == [1]  # 全循环重建（持旧 secret 的线程同换）
-    assert t._reinstall_prompted is False  # 注册成功复位，未来可再提示
-    assert any("注册成功" in n for n in notes)
+    assert any("配对成功" in n for n in notes)
+    assert opened and opened[0].endswith("?pair")  # 自动打开面板配对卡
 
 
-def test_reinstall_flow_empty_code(monkeypatch):
+def test_pairing_failure_marks_error(monkeypatch):
+    from agent import pairing
     t = tray.AgentTray("ws://localhost", "1", "t")
-    monkeypatch.setattr(tray, "_inputbox_ps", lambda *a, **k: "")  # 取消路径
-    ok, err = t._reinstall_flow("测试")
-    assert ok is False and "未输入" in err
+    t._icon = SimpleNamespace(notify=lambda msg, title: None)
+    t._panel = SimpleNamespace(url="http://127.0.0.1:12345/panel")
+    monkeypatch.setattr(tray.webbrowser, "open", lambda url: None)
 
+    async def _boom(server_url, on_code=None):
+        raise RuntimeError("配对失败测试")
 
-def test_inputbox_ps_strips_bom(monkeypatch, tmp_path):
-    """2026-11-11 真机踩坑：PowerShell Encoding.UTF8 自带 BOM——旧版脚本写的
-    文件带 EF BB BF，读入后污染首字符（路径不再以盘符开头）"""
-    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
-    monkeypatch.setattr(tray.os, "name", "nt")
+    monkeypatch.setattr(pairing, "pair_device", _boom)
 
-    def fake_run(cmd, **k):
-        (tmp_path / f"yuanai_input_{os.getpid()}.txt").write_bytes(
-            b"\xef\xbb\xbfYUAN-123")
-
-    monkeypatch.setattr(tray.subprocess, "run", fake_run)
-    assert tray._inputbox_ps("t", "p") == "YUAN-123"  # BOM 已剥
-
-
-def test_inputbox_ps_uses_bomless_encoding(monkeypatch, tmp_path):
-    captured = {}
-    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
-    monkeypatch.setattr(tray.os, "name", "nt")
-    monkeypatch.setattr(tray.subprocess, "run",
-                        lambda cmd, **k: captured.update(cmd=cmd) or SimpleNamespace())
-    tray._inputbox_ps("t", "p")
-    assert "UTF8Encoding" in captured["cmd"][4]  # 改用无 BOM 编码写回
+    ok = asyncio.run(t._run_pairing())
+    assert ok is False
+    assert t._pair_state["state"] == "pairing"
+    assert "配对失败" in t._pair_state["error"]

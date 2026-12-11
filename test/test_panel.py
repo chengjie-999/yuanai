@@ -26,7 +26,8 @@ class FakeTray:
         self._profile_label = "测试用户"
         self._update_available = None
         self._update_forced = False
-        self._reinstall_prompted = True
+        # T61-C3（2026-12-10）：设备码配对状态（面板 /api/pair 数据源）
+        self._pair_state = {"state": "idle", "code": "", "error": ""}
         self.server_url = "wss://example.test"
         self.agent_id = "1"
         self.agent_token = "s"
@@ -40,8 +41,8 @@ class FakeTray:
     def _restart_loops(self):
         self.restarted.append(1)
 
-    def _reinstall_flow(self, why, code=""):
-        return (True, "") if code else (False, "未输入安装码")
+    def _start_pairing(self):
+        self._pair_state.update(state="pairing", code="", error="")
 
     def _check_update_once(self, manual=False):
         self._update_available = "20261111"
@@ -133,13 +134,15 @@ def test_pick_workspace(panel):
     assert data["ok"] is True and "repo" in data["path"]
 
 
-def test_reinstall_with_code(panel):
+def test_pair_state_and_restart(panel):
+    """T61-C3（2026-12-10）：配对卡端点——状态直出 + 重新配对触发（替换旧 /api/reinstall）"""
     srv, _ = panel
-    status, data = _post(f"http://127.0.0.1:{srv._port}/api/reinstall",
-                         {"code": "YUAN-123"})
-    assert data["ok"] is True
-    status, data2 = _post(f"http://127.0.0.1:{srv._port}/api/reinstall", {"code": ""})
-    assert data2["ok"] is False and "不能为空" in data2["error"]
+    status, data = _get(f"http://127.0.0.1:{srv._port}/api/pair")
+    assert status == 200 and data["state"] == "idle"
+    status, data2 = _post(f"http://127.0.0.1:{srv._port}/api/pair-restart", {})
+    assert data2["ok"] is True
+    status, data3 = _get(f"http://127.0.0.1:{srv._port}/api/pair")
+    assert data3["state"] == "pairing"
 
 
 def test_check_update(panel):

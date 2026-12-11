@@ -133,6 +133,13 @@ python -m agent.claude_bridge --server-url wss://cjyuanai.cn --agent-id <用户i
 - 语音总开关：`VOICE_ENABLED`（voice/start 与 voice/tts 检查，关闭返回 503）
 - 网站访问统计：`visit_log` 表（Alembic 0005）+ 公开 `POST /api/v1/stats/visit`（前端 LandingPage/AboutPage 埋点，全局限流保护）+ 后台仪表盘 PV/UV/7 天趋势
 
+## 高并发预案（2026-12-10 立项，方案 plans/scalability-transition-2026-12.md，阶段 0 已落地）
+
+- **消息表归档**：迁移 0046 `ai_chat_archive` 冷表 + `scripts/archive_messages.py`（N 月无活动会话整体搬冷表，默认演练、`--apply` 才动、按 id 段分批、主键=原 id 天然幂等）。**读路径 db.get_chats 热冷合并**——归档会话回看无感、归档后继续发言（会话复活）历史不丢。触发口径：ai_chat 行数逼近 `CHAT_TABLE_WARN_ROWS`（500 万）才归档，平时不动
+- **/health 监控告警**：DB 连通 + ai_chat/archive 行数 + 作业积压（60s 缓存防监控高频重查询），超阈值 `CHAT_TABLE_WARN_ROWS`/`JOBS_BACKLOG_WARN` 或 DB 不通 → `degraded`——火山云监控拉 `/health` 配置告警（launch checklist 挂账项闭合）
+- **LLM key 池接口预留**：lc.py `get_provider_keys`（env `{PROVIDER}_API_KEYS` 逗号池 + 存储单 key 去重保序）+ `KeyRotator`（pick/mark_failed 占位）——阶段 2（LLM 并发瓶颈）接入轮询/故障摘除，阶段 0 行为零变化
+- **优雅停机**：api/main.py lifespan 关停时清扫器收尾 + 全部 WS `close(1001, "服务器重启")`；客户端（job_poller）jitter 退避 `[backoff, 1.5×backoff]` 防重启雪崩（实测：后端重启 20s 内设备自动恢复轮询）
+
 ## 数据库迁移
 
 使用 Alembic 管理增量迁移（替代原来的原始 ALTER TABLE + try/except）。

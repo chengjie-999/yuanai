@@ -18,7 +18,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from api.v1.agent.router import (get_agent, get_pending_queue, cleanup_pending,
-                                 _require_bound_agent)
+                                 _require_bound_agent, _get_bound_agent_id)
+from api.v1.agent import jobs
 from yuanai_core.pure.project_name import validate_project_name
 
 router = APIRouter(prefix="/api/v1/agent/projects", tags=["agent-projects"])
@@ -35,6 +36,15 @@ class ProjectCreate(BaseModel):
 class ProjectUpdate(BaseModel):
     description: str = ""
     status: str = ""
+
+
+def _normalize_snap(snap) -> dict:
+    """作业协议 RPC 结果归一化（WS 路径由 _ws_project_call 归一）"""
+    if not isinstance(snap, dict):
+        return {"ok": False, "path": "", "detail": "本机返回异常"}
+    return {"ok": bool(snap.get("ok")), "path": str(snap.get("path") or ""),
+            "created": bool(snap.get("created")),
+            "detail": str(snap.get("detail") or "")}
 
 
 async def _ws_project_call(ws, msg: dict, timeout: float) -> dict:
@@ -87,12 +97,24 @@ async def create_project(request: Request, body: ProjectCreate):
         raise HTTPException(status_code=400, detail=r.get("detail", "创建失败"))
     project = r["project"]
     machine = {"ready": False, "path": "", "detail": ""}
-    ws = get_agent(uid)
-    if ws is not None:
-        snap = await _ws_project_call(
-            ws, {"type": "create_project",
-                 "project_id": int(project["id"]), "name": name},
-            _CREATE_TIMEOUT_S)
+    # T61 双协议：作业队列在线优先（新客户端），WS 兜底（老客户端）
+    bound_id = _get_bound_agent_id(uid)
+    if bound_id and jobs.is_job_online(bound_id):
+        snap = await jobs.agent_rpc(
+            bound_id, "create_project",
+            {"project_id": int(project["id"]), "name": name},
+            _CREATE_TIMEOUT_S,
+            {"ok": False, "path": "", "created": False, "detail": "本机 Agent 离线"})
+        snap = _normalize_snap(snap)
+    else:
+        ws = get_agent(uid)
+        snap = None
+        if ws is not None:
+            snap = await _ws_project_call(
+                ws, {"type": "create_project",
+                     "project_id": int(project["id"]), "name": name},
+                _CREATE_TIMEOUT_S)
+    if snap is not None:
         if snap.get("ok"):
             machine = {"ready": True, "path": snap["path"],
                        "detail": "文件夹已就绪" if snap.get("created") else "复用已有文件夹"}
@@ -118,14 +140,22 @@ async def switch_project(request: Request, pid: int):
         raise HTTPException(status_code=404, detail="项目不存在")
     if project["status"] != "active":
         raise HTTPException(status_code=400, detail="项目已归档，无法切换")
-    ws = get_agent(uid)
-    if ws is None:
-        raise HTTPException(status_code=503,
-                            detail="本机 Agent 不在线——请确认电脑开机且小元AI Agent 运行中")
-    snap = await _ws_project_call(
-        ws, {"type": "switch_project",
-             "project_id": int(project["id"]), "name": project["name"]},
-        _SWITCH_TIMEOUT_S)
+    # T61 双协议：作业队列在线优先（新客户端），WS 兜底（老客户端）
+    if jobs.is_job_online(agent_id):
+        snap = _normalize_snap(await jobs.agent_rpc(
+            agent_id, "switch_project",
+            {"project_id": int(project["id"]), "name": project["name"]},
+            _SWITCH_TIMEOUT_S,
+            {"ok": False, "path": "", "detail": "本机 Agent 离线"}))
+    else:
+        ws = get_agent(uid)
+        if ws is None:
+            raise HTTPException(status_code=503,
+                                detail="本机 Agent 不在线——请确认电脑开机且小元AI Agent 运行中")
+        snap = await _ws_project_call(
+            ws, {"type": "switch_project",
+                 "project_id": int(project["id"]), "name": project["name"]},
+            _SWITCH_TIMEOUT_S)
     if not snap.get("ok"):
         detail = snap.get("detail") or "本机处理失败"
         raise HTTPException(status_code=502, detail=detail)

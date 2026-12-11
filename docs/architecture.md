@@ -5,13 +5,15 @@
 ## 智能体架构（2026-10-14 融合重构：脚本工具直调，对齐业界）
 
 ```
-用户 → Web 对话界面 → SSE → FastAPI → WebSocket → 本地 Agent
+用户 → Web 对话界面 → SSE → FastAPI → 作业队列（agent_jobs 表 + HTTPS 长轮询）→ 本地 Agent
                                                         │
                                               统筹 Agent（意图路由 + function calling）
                                               ┌──────┼──────────┐
                                          脚本工具直调   自动化 Agent   Claude Code
                                         （分析/采集/医学）
 ```
+
+**云边连接 v2（2026-12-10 T61，方案 plans/cloud-local-connection-v2-2026-12.md）**：连接=作业队列 + HTTPS 长轮询（GitHub runner 同款，云端无状态、离线排队不丢）；配对=设备码（本地显示 6 位码，已登录网站 cjyuanai.cn/device 输码，RFC 8628 同款，替换安装码）。**双协议过渡**：老 WS 端点（/ws/agent/{id}）保留一至两个版本兼容旧客户端，pending 队列单一事实源在 api/v1/agent/jobs.py，路由按在线状态自动分流（新客户端走作业 RPC，老客户端走 WS）。
 
 **执行体分配：**
 

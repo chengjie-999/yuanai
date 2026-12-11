@@ -226,7 +226,7 @@ function AgentDownloadCard() {
         ) : code?.code ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-              你的安装码{code.device_count ? `（本账号已绑定 ${code.device_count} 台设备，新码用于另一台电脑）` : ''}
+              旧版安装码{code.device_count ? `（本账号已绑定 ${code.device_count} 台设备，新码用于另一台电脑）` : ''}
             </span>
             <code style={{ fontFamily: 'monospace', fontSize: 14, fontWeight: 700, color: 'var(--accent)', background: 'var(--bg-secondary)', padding: '6px 12px', borderRadius: 6 }}>{code.code}</code>
             <button onClick={copyCode} title="复制" aria-label="复制"
@@ -264,6 +264,75 @@ function AgentDownloadCard() {
           <div>① 点上方「下载默认版本」→ 双击运行 → 一路「下一步」→ 右下角出现「小元AI」图标即成功（自动注册，不用输码；下载后勿改安装包文件名）</div>
           <div style={{ color: 'var(--warning)' }}>如提示「Windows 已保护你的电脑」：更多信息 → 仍要运行（软件未签名的正常提示）</div>
           <div>② 终端（开发者）：<span style={{ fontFamily: 'monospace', fontSize: 11.5, color: 'var(--text-primary)' }}>yuan --install &lt;安装码&gt;（注册）· yuan --tray（托盘常驻）· yuan --update（更新）</span></div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+
+/* 设备绑定卡（T61-C3 2026-12-10）：已绑定设备清单 + 解绑 + 添加设备入口
+   （/device 输码配对，方向与安装码相反——码从本地长出来）。 */
+function DeviceBindCard() {
+  const [devices, setDevices] = useState<{ device_id: number; machine_name: string; last_seen: string }[] | null>(null)
+  const [busy, setBusy] = useState<number | null>(null)
+  const [msg, setMsg] = useState('')
+
+  const load = () => {
+    fetch(`${API_BASE}/agent/pair/devices`, { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setDevices(d?.devices ?? null))
+      .catch(() => {})
+  }
+  useEffect(() => { load() }, [])
+
+  const unbind = async (id: number) => {
+    if (busy !== null || !window.confirm('解绑后本机 Agent 将停止云端功能，需要重新配对才能使用。确定解绑？')) return
+    setBusy(id); setMsg('')
+    try {
+      const res = await fetch(`${API_BASE}/agent/pair/unbind`, {
+        method: 'POST', headers: authHeaders(),
+        body: JSON.stringify({ device_id: id }),
+      })
+      const d = await res.json().catch(() => ({}))
+      if (res.ok && d.ok) { load(); setMsg('已解绑') }
+      else setMsg(d.detail || '解绑失败')
+    } catch { setMsg('网络异常，请稍后重试') }
+    finally { setBusy(null) }
+  }
+
+  return (
+    <div style={_C.card}>
+      <div style={_C.title}>我的设备 <span style={_C.sub}>— 本机 Agent 绑定管理</span></div>
+      <div style={{ padding: '14px 20px' }}>
+        {devices === null ? (
+          <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>加载中...</div>
+        ) : devices.length === 0 ? (
+          <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.8 }}>
+            还没有绑定设备——在本机启动小元AI Agent，把面板显示的 6 位配对码输入到{' '}
+            <Link to="/device" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>cjyuanai.cn/device</Link>{' '}
+            即可绑定
+          </div>
+        ) : (
+          devices.map((d) => (
+            <div key={d.device_id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: '1px solid var(--border-light)' }}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                <rect x="4" y="2" width="16" height="20" rx="2" />
+                <line x1="12" y1="18" x2="12.01" y2="18" />
+              </svg>
+              <span style={{ fontSize: 13, color: 'var(--text-primary)', flex: 1 }}>{d.machine_name}</span>
+              <button onClick={() => unbind(d.device_id)} disabled={busy !== null}
+                style={{ padding: '4px 12px', borderRadius: 6, border: '1px solid var(--border)', background: 'none', color: 'var(--danger)', cursor: 'pointer', fontSize: 12 }}>
+                {busy === d.device_id ? '解绑中...' : '解绑'}
+              </button>
+            </div>
+          ))
+        )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10 }}>
+          <Link to="/device" style={{ padding: '7px 16px', borderRadius: 999, background: 'var(--accent)', color: '#fff', textDecoration: 'none', fontSize: 12.5, fontWeight: 600 }}>
+            添加设备
+          </Link>
+          {msg && <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{msg}</span>}
         </div>
       </div>
     </div>
@@ -432,6 +501,9 @@ export default function AgentPage({ userId }: { userId?: number }) {
 
         {/* 下载与安装（2026-10-30 自设置页迁入）：版本列表 + 安装码 + 使用指南 */}
         <AgentDownloadCard />
+
+        {/* 我的设备（T61-C3 2026-12-10）：绑定列表 + 解绑 + /device 输码入口 */}
+        <DeviceBindCard />
 
         {/* 运行状态 */}
         <div style={{ background: 'var(--bg-primary)', borderRadius: 12, border: '1px solid var(--border)', padding: '20px 24px' }}>

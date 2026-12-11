@@ -21,7 +21,9 @@ PUBLIC_PATHS = ["/", "/health", "/docs", "/openapi.json", "/api/v1/auth/login", 
                  "/api/v1/auth/user-avatar",  # 用户头像公开端点（uid 白名单，非敏感）
                  "/api/v1/share",  # V1-4 会话分享公开页（用户主动分享产物，含 AI 标识与举报入口）
                  "/api/v1/payment-qr",  # 收款码（公开展示给用户扫码，非敏感）
-                 "/api/v1/agents"]  # T22 智能体面（2026-11-20）：公开白名单文档端点自鉴权（todo.md 凭据校验在端点内）
+                 "/api/v1/agents",  # T22 智能体面（2026-11-20）：公开白名单文档端点自鉴权（todo.md 凭据校验在端点内）
+                 "/api/v1/agent/pair/init",  # T61-C3 设备码配对：本地首启（无凭据，码即凭证）
+                 "/api/v1/agent/pair/poll"]  # T61-C3 设备码配对：本地轮询（码即凭证）
 
 
 def is_public(path: str) -> bool:
@@ -75,6 +77,7 @@ async def auth_middleware(request: Request, call_next):
             or path.startswith("/api/v1/agent/my-theme")  # T2 终端主题（设备凭据自鉴权，2026-11-18）
             or path.startswith("/api/v1/agent/billing")  # 0037 脚本计费检查（设备凭据自鉴权，2026-11-19）
             or path.startswith("/api/v1/agent/chat-token")  # 终端第三端：设备凭据换会话 JWT（#40，2026-11-12）
+            or path.startswith("/api/v1/agent/jobs")  # T61 作业队列（设备凭据自鉴权，2026-12-10）
             or path.startswith("/api/v1/agent/activity")):  # O1 活动上报（设备凭据自鉴权）
         return await call_next(request)
 
@@ -196,7 +199,8 @@ async def rate_limit_middleware(request: Request, call_next):
         # 2026-10-19 修复：login 移出中间件——auth/login 端点自身已 check 一次，
         # 此前双计导致 5 次/分钟实际约 3 次即 429
         if path.startswith("/api/v1/auth/register") \
-                or path.startswith("/api/v1/agent/register"):
+                or path.startswith("/api/v1/agent/register") \
+                or path.startswith("/api/v1/agent/pair/init"):  # T61-C3 防刷行（建行严格限流）
             auth_limiter.check(ip)
         # 上传端点使用中等限流
         elif path.startswith("/api/v1/data/upload"):

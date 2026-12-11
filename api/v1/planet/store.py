@@ -11,6 +11,7 @@
 """
 import base64
 import json
+import logging
 import os
 import re
 import shutil
@@ -28,6 +29,7 @@ from yuanai_core.pure.mindmap_parser import (
 from utils.data_path import root_path
 
 PLANET_DIR = os.path.join(root_path(), "data", "planet")
+logger = logging.getLogger(__name__)
 MAX_ORIGIN_MB = 50
 JOB_TIMEOUT_S = 1200
 _DATA_URI_RE = re.compile(r"^data:([a-zA-Z0-9/+.-]+);base64,(.+)$", re.S)
@@ -185,6 +187,22 @@ def run_import(job_id: int, uid: int, planet_id: int, items: list[tuple[str, str
                auto_planet: str = "") -> None:
     """导入执行体（在 planet 线程池中运行）：分组择优 → 解析 → 落盘 → 建行。"""
     db = _db()
+    try:
+        _run_import_inner(job_id, uid, planet_id, items, auto_planet)
+    except Exception as e:
+        # 2026-12-11：兜底防 job 永久 running——线程内任何意外异常都标 failed，
+        # 否则 409 守卫（已有导入任务进行中）会永久锁死该用户的后续导入。
+        logger.exception("导入任务 %s 异常: %s", job_id, e)
+        try:
+            db.update_job(job_id, uid, status="failed", error=f"导入异常：{str(e)[:300]}")
+        except Exception:
+            pass
+
+
+def _run_import_inner(job_id: int, uid: int, planet_id: int, items: list[tuple[str, str, bytes]],
+                      auto_planet: str = "") -> None:
+    """run_import 实际执行体（异常兜底在 run_import）"""
+    db = _db()
     results = []
 
     def report(done: int, total: int, msg: str):
@@ -286,7 +304,9 @@ def index_map(db, uid: int, pid: int, mid: int, tree: dict) -> int:
         remove_source(src, user_id=uid)
         return add_source_chunks(chunks) if chunks else 0
     except Exception as e:
-        print(f"⚠️ 导图 {mid} 索引失败（Milvus 不可用？）: {e}")
+        # 2026-12-11：print emoji 在 Windows GBK 控制台必炸（UnicodeEncodeError）
+        # → 曾致导入线程崩溃、job 永久 running、409 守卫锁死后续导入。改 logger。
+        logger.warning("导图 %s 索引失败（Milvus 不可用？）: %s", mid, e)
         return 0
 
 
@@ -302,7 +322,7 @@ def index_note(db, uid: int, pid: int, mid: int, content: str) -> int:
         remove_source(src, user_id=uid)
         return add_source_chunks(chunks) if chunks else 0
     except Exception as e:
-        print(f"⚠️ 笔记 {mid} 索引失败: {e}")
+        logger.warning("笔记 %s 索引失败: %s", mid, e)
         return 0
 
 
@@ -314,7 +334,7 @@ def deindex_map(db, uid: int, pid: int, mid: int):
         remove_source(source_of_map(uid, pid, mid), user_id=uid)
         remove_source(source_of_note(uid, pid, mid), user_id=uid)
     except Exception as e:
-        print(f"⚠️ 导图 {mid} 去索引失败: {e}")
+        logger.warning("导图 %s 去索引失败: %s", mid, e)
 
 
 # ---------------- LLM 文章化转换 ----------------

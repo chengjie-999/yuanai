@@ -38,6 +38,7 @@ const PlanPage = lazy(() => import('./pages/PlanPage'))
 const MemoryPage = lazy(() => import('./pages/MemoryPage'))  // T30 P1-9 智能体记忆（2026-12-01）
 const PeriodicTablePage = lazy(() => import('./pages/PeriodicTablePage'))  // T43 元素周期表（2026-12-06）
 const EcoSimPage = lazy(() => import('./pages/EcoSimPage'))  // T44 生态模拟（2026-12-06）
+const DevicePairPage = lazy(() => import('./components/DevicePairPage'))  // T61-C3 设备码配对（2026-12-10）
 
 /* 懒加载页面统一的加载占位（保持 Header 不闪） */
 function PageLoading() {
@@ -266,6 +267,7 @@ function AppInner() {
             （静态快照仅供爬虫，避免挂载后被 NotFound 替换） */}
         <Route path="/docs" element={<Navigate to="/api-docs" replace />} />
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/device" element={<DevicePairPage />} />
         <Route path="/chat/*" element={<ProtectedRoute><AppLayout /></ProtectedRoute>} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>

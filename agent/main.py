@@ -21,7 +21,8 @@ import urllib.request
 # 确保项目根目录在 sys.path 中
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from agent.ws_client import AgentWSClient
+from agent.job_poller import AgentJobClient  # T61-C2：作业队列客户端（新默认）
+from agent.pairing import pair_device  # T61-C3：设备码配对（首启/解绑后重新配对）
 from agent.orchestrator import Orchestrator
 from utils.data_path import root_path
 
@@ -109,6 +110,15 @@ def clear_install_code_file() -> None:
         pass
 
 
+def save_identity(identity: dict) -> dict:
+    """保存身份文件（注册/配对共用）；exe 冻结模式与源码模式同路径
+    （data_path 纪律 #5：一切数据写 root_path 的 data 目录）"""
+    os.makedirs(os.path.dirname(IDENTITY_FILE), exist_ok=True)
+    with open(IDENTITY_FILE, "w", encoding="utf-8") as f:
+        json.dump(identity, f, ensure_ascii=False, indent=2)
+    return identity
+
+
 def register_device(server_url: str, install_code: str) -> dict:
     """设备注册核心（do_install 与托盘静默注册共用）：消费安装码 → 保存身份。
     失败抛异常（调用方决定 exit / 兜底弹窗）。"""
@@ -122,16 +132,12 @@ def register_device(server_url: str, install_code: str) -> dict:
     )
     resp = json.loads(urllib.request.urlopen(req, timeout=30).read().decode("utf-8"))
 
-    os.makedirs(os.path.dirname(IDENTITY_FILE), exist_ok=True)
-    identity = {
+    return save_identity({
         "server_url": server_url,
         "agent_id": resp["agent_id"],
         "agent_secret": resp["agent_secret"],
         "machine_name": resp.get("machine_name", socket.gethostname()),
-    }
-    with open(IDENTITY_FILE, "w", encoding="utf-8") as f:
-        json.dump(identity, f, ensure_ascii=False, indent=2)
-    return identity
+    })
 
 
 def do_install(server_url: str, install_code: str):
@@ -198,40 +204,77 @@ async def main():
     # 机器模式：优先使用安装注册保存的身份（凭据优先级：命令行 > 身份文件 > AGENT_TOKEN 环境变量）
     identity = load_identity()
     server_url = args.server_url or identity.get("server_url") or "wss://cjyuanai.cn"
-    agent_id = args.agent_id or str(identity.get("agent_id") or socket.gethostname())
-    agent_token = args.agent_token or identity.get("agent_secret", "") or os.getenv("AGENT_TOKEN", "")
 
     _setup_agent_logging()
-    handle = await run_agent(server_url=server_url, agent_id=agent_id,
-                             agent_token=agent_token, agent_name=args.agent_name,
-                             no_plan_executor=args.no_plan_executor)
 
-    # 优雅退出（兼容 Windows：add_signal_handler 不可用时退回到 signal.signal）
-    loop = asyncio.get_running_loop()
-    stop = loop.create_future()
+    # T61-C3 设备码配对（2026-12-10）：本机显示 6 位码 → 已登录网站输码
+    # （cjyuanai.cn/device），本地轮询拿凭据——方向与安装码相反
+    if not identity.get("agent_id") or not identity.get("agent_secret"):
+        if args.agent_token or os.getenv("AGENT_TOKEN"):
+            pass  # 显式凭据直连模式（开发联调）不需要配对
+        else:
+            print_pair_banner()
+            identity = await pair_device(server_url, machine_name=socket.gethostname(),
+                                         on_code=print_pair_code)
+            if not identity:
+                print("配对未完成，已退出——重新运行本命令可再次配对")
+                return
 
-    def _shutdown():
-        logger.info("收到退出信号，正在关闭...")
-        stop.set_result(True)
+    # 连接-凭据失效-重新配对-重连 循环（T61-C3：网站解绑后本地自动引导重新配对）
+    while True:
+        identity = load_identity()
+        agent_id = args.agent_id or str(identity.get("agent_id") or socket.gethostname())
+        agent_token = args.agent_token or identity.get("agent_secret", "") or os.getenv("AGENT_TOKEN", "")
 
-    _signal_ok = False
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
-            loop.add_signal_handler(sig, _shutdown)
-            _signal_ok = True
-        except NotImplementedError:
-            pass
-    if not _signal_ok:
-        # Windows fallback: signal.signal + call_soon_threadsafe
+        loop = asyncio.get_running_loop()
+        stop = loop.create_future()
+        repair = {"needed": False}
+
+        def _shutdown():
+            logger.info("收到退出信号，正在关闭...")
+            stop.set_result(True)
+
+        def _on_auth_rejected(code: str):
+            logger.warning("云端拒绝设备凭据（HTTP %s）：设备已解绑或账号注销", code)
+            repair["needed"] = True
+            loop.call_soon_threadsafe(lambda: stop.done() or stop.set_result(True))
+
+        handle = await run_agent(server_url=server_url, agent_id=agent_id,
+                                 agent_token=agent_token, agent_name=args.agent_name,
+                                 no_plan_executor=args.no_plan_executor,
+                                 on_auth_rejected=_on_auth_rejected)
+
+        # 优雅退出（兼容 Windows：add_signal_handler 不可用时退回到 signal.signal）
+        _signal_ok = False
         for sig in (signal.SIGINT, signal.SIGTERM):
-            signal.signal(sig, lambda s, f: loop.call_soon_threadsafe(_shutdown))
+            try:
+                loop.add_signal_handler(sig, _shutdown)
+                _signal_ok = True
+            except NotImplementedError:
+                pass
+        if not _signal_ok:
+            # Windows fallback: signal.signal + call_soon_threadsafe
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                signal.signal(sig, lambda s, f: loop.call_soon_threadsafe(_shutdown))
 
-    try:
-        await stop
-    except asyncio.CancelledError:
-        pass
-    finally:
-        await handle.shutdown()
+        try:
+            await stop
+        except asyncio.CancelledError:
+            pass
+        finally:
+            await handle.shutdown()
+
+        if not repair["needed"]:
+            break
+        if args.agent_token or os.getenv("AGENT_TOKEN"):
+            logger.warning("显式凭据模式不自动重新配对，已退出")
+            break
+        print_pair_banner()
+        identity = await pair_device(server_url, machine_name=socket.gethostname(),
+                                     on_code=print_pair_code)
+        if not identity:
+            break
+        # 配对成功 → 回到循环顶部重连
 
     logger.info("Agent 已退出")
 
@@ -283,6 +326,24 @@ def _setup_agent_logging() -> None:
     logging.getLogger("openai").setLevel(logging.WARNING)
 
 
+# ── T61-C3 设备码配对 CLI 展示（2026-12-10）─────────────────────────────
+
+def print_pair_banner():
+    """首次配对提示横幅（CLI 形态；托盘形态由设置面板配对卡展示）"""
+    print("=" * 52)
+    print("本机尚未绑定小元AI 账号")
+    print("请用已登录的手机或电脑打开:  cjyuanai.cn/device")
+    print("输入下面出现的 6 位配对码（15 分钟内有效）")
+    print("=" * 52)
+
+
+def print_pair_code(code: str, expires_in: int, device_id: int):
+    print()
+    print(f"    配对码: {code}")
+    print("    （输入后本机自动开始运行；码过期会自动换新）")
+    print()
+
+
 def agent_capabilities() -> list:
     """WS hello 能力清单：skill 注册表 + claude_code。claude_code 是本机
     Claude Code 桥接/终端 /claude 直连的观测键——/chat/cc-activity 过滤与
@@ -297,7 +358,8 @@ def agent_capabilities() -> list:
 
 async def run_agent(*, server_url: str, agent_id: str, agent_token: str,
                     agent_name: str = "小元AI 本地 Agent",
-                    no_plan_executor: bool = False) -> AgentHandle:
+                    no_plan_executor: bool = False,
+                    on_auth_rejected=None) -> AgentHandle:
     """后台 Agent 启动（2026-10-25 从 main() 抽出——yuan 终端形态同进程复用：
     终端对话 + 云端 WebSocket 联动一体，不再是两个独立入口）。
 
@@ -317,7 +379,9 @@ async def run_agent(*, server_url: str, agent_id: str, agent_token: str,
     # T30 P2-10 C4（2026-12-01）：声明 cloud_intent_v1 → 云端才为本端生成
     # 第一跳意图决策（本地 orchestrator 消费后转型执行体）
     from yuanai_core.pure.intent_router import AGENT_FEATURE_CLOUD_INTENT
-    client = AgentWSClient(
+    # T61-C2（2026-12-10）：作业队列客户端（长轮询取活）——云端无作业端点
+    # （旧版本）时自动回退老 WS 协议
+    client = AgentJobClient(
         server_url=server_url,
         agent_id=agent_id,
         agent_name=agent_name,
@@ -337,6 +401,9 @@ async def run_agent(*, server_url: str, agent_id: str, agent_token: str,
     route = make_route(orchestrator, claude_handler)
 
     client.on_chat_request(route)
+    # T61-C3：凭据被拒（解绑/注销/冻结）→ 回调触发重新配对循环（CLI/tray 各自接）
+    if on_auth_rejected:
+        client.on_auth_rejected(on_auth_rejected)
     # B1-12 停止联动：云端 stop 事件 → 终止该请求的脚本子进程
     client.on_stop_request(lambda rid: orchestrator.cancel_request(rid))
     # T26（2026-11-23）：工作台文件浏览器——本机三区数据 WS 入口
@@ -353,6 +420,18 @@ async def run_agent(*, server_url: str, agent_id: str, agent_token: str,
     # T56（2026-12-09）：项目工作台——云端 create/switch 项目 → 本机建文件夹/切目录
     from agent.cc_workspace import handle_project_request
     client.on_project_request(handle_project_request)
+    # T37 C1（2026-12-04）：CC 工作目录查询/切换——注册在主客户端（原桥接
+    # 进程注册，桥接不在线时 cwd 查询会答「未启用」；作业协议下云端 cwd RPC
+    # 优先走本连接，主客户端必须自备）
+    from agent.claude_bridge import _cwd_snapshot
+    from agent.cc_workspace import set_project_dir
+
+    def _on_set_cwd(path: str) -> dict:
+        set_project_dir(path)  # 不合法抛 ValueError（客户端转 ok=False）
+        return _cwd_snapshot()
+
+    client.on_cwd_query(_cwd_snapshot)
+    client.on_cwd_set(_on_set_cwd)
 
     # 把 orchestrator 的活动事件通过 WebSocket 实时上报
     orchestrator._on_activity = lambda ev: client.send_activity(ev)

@@ -55,3 +55,14 @@
 ## 五、状态
 
 ✅ **已拍板（2026-12-10 用户「注意峰谷，谷时再统一开工」——与 T61 合并为统一批次，D1/D2 全按推荐，D3 调整为 MySQL 先行、Redis Streams 挂账阶段 1）**：执行计划已登记（#57 阶段 0 先行项 / #58 验证收尾），与 T61（#53-#56）一起在谷时（18:00 后）统一开工。
+
+🛠 **阶段 0 六项落地（2026-12-10，同一批次）**：
+
+| # | 项 | 落地 |
+|---|---|---|
+| 1 | 本预案 | 本文档 + 看板 T62 |
+| 2 | 长连接无状态化 | 随 T61：agent_jobs/agent_job_events 落库（队列=DB，进程重启不丢） |
+| 3 | 优雅停机 + 健康检查 | api/main.py lifespan：清扫器收尾 + 全部 WS close 1001（router.close_all_ws）；客户端 jitter 退避 `[backoff, 1.5×backoff]`（job_poller.py，实测：后端重启 20s 内设备自动恢复轮询） |
+| 4 | 消息表治理 | 迁移 0046 `ai_chat_archive` 冷表 + `scripts/archive_messages.py`（按「N 月无活动会话」整体归档、默认演练、--apply 才动、按 id 段分批、ODKU 幂等）+ 读路径 db.get_chats 热冷合并（归档/复活会话回看无感）+ /health 大表预警（CHAT_TABLE_WARN_ROWS=500 万） |
+| 5 | 监控告警兜底 | /health 扩展：DB 连通 + ai_chat/archive 行数 + 作业积压（60s 缓存防监控高频重查询），超阈值 degraded——火山云监控拉本端点配置告警 |
+| 6 | LLM key 池预留 | lc.py `get_provider_keys`（env `{PROVIDER}_API_KEYS` 逗号池 + 存储单 key 去重保序）+ `KeyRotator`（pick/mark_failed 接口占位）——阶段 2 启用轮询/摘除，现行为不变 |

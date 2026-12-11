@@ -12,6 +12,10 @@ import time
 from pydantic import BaseModel
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Request, HTTPException
 
+# T61（2026-12-10）：作业队列双协议——pending 队列迁入 jobs 模块（WS/作业共用），
+# 本模块保留 re-export 兼容旧引用（chat/router.py 等）
+from api.v1.agent import jobs
+
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/agent", tags=["agent"])
 
@@ -25,10 +29,9 @@ _agent_info: Dict[str, dict] = {}
 # 经 /agent/activity 上报的元数据活动——agent_id → [{message, detail, time}]（最近 20 条）
 _rest_activities: Dict[str, list] = {}
 
-# request_id → asyncio.Queue（SSE 桥等待 Agent 回传事件）
-_pending: Dict[str, asyncio.Queue] = {}
-# request_id → agent_id（2026-10-19：断线清理按归属而非 UUID startswith）
-_pending_owner: Dict[str, str] = {}
+# T61：pending 队列单一事实源在 api.v1.agent.jobs（双协议共用），此处 re-export
+get_pending_queue = jobs.get_pending_queue
+cleanup_pending = jobs.cleanup_pending
 
 HEARTBEAT_INTERVAL = 30
 
@@ -42,10 +45,17 @@ _commands_cache: Dict[str, tuple] = {}
 _cwd_cache: Dict[str, tuple] = {}
 
 async def query_agent_commands(agent_id: str, timeout: float = 5.0) -> list:
-    """问本机 Agent 要斜杠命令清单（离线/超时返回 []，前端兜底显示内置命令）"""
+    """问本机 Agent 要斜杠命令清单（离线/超时返回 []，前端兜底显示内置命令）。
+    T61 双协议：作业队列在线优先，WS 兜底。"""
     cached = _commands_cache.get(agent_id)
     if cached and time.time() - cached[0] < 60:
         return cached[1]
+    if jobs.is_job_online(agent_id):
+        res = await jobs.agent_rpc(agent_id, "list_commands", {}, timeout,
+                                   {"commands": []})
+        commands = (res.get("commands") or []) if isinstance(res, dict) else []
+        _commands_cache[agent_id] = (time.time(), commands)
+        return commands
     ws = _get_connected(agent_id)
     if not ws:
         return []
@@ -69,8 +79,14 @@ _CWD_OFFLINE = {"ok": False, "cwd": "", "is_git": False, "branch": "", "detail":
 
 
 async def _cwd_ws_call(agent_id: str, msg: dict, timeout: float = 5.0) -> dict:
-    """工作目录 WS 查询/切换公共通道（get_cwd / set_cwd 共用 pending 队列机制；
-    离线/超时/异常一律返回 ok=False + 人话 detail，前端降级「未知目录」）"""
+    """工作目录查询/切换公共通道（get_cwd / set_cwd 共用；T61 双协议：
+    作业队列在线优先，WS 兜底）；离线/超时/异常一律返回 ok=False + 人话 detail，
+    前端降级「未知目录」"""
+    if jobs.is_job_online(agent_id):
+        payload = dict(msg)
+        kind = payload.pop("type", "get_cwd")
+        return await jobs.agent_rpc(agent_id, kind, payload, timeout,
+                                    dict(_CWD_OFFLINE))
     ws = _get_connected(agent_id)
     if not ws:
         return dict(_CWD_OFFLINE)
@@ -114,15 +130,19 @@ async def set_agent_cwd(agent_id: str, path: str, timeout: float = 8.0) -> dict:
 
 
 async def _screenshot_ws_call(agent_id: str, monitor: int, timeout: float = 6.0) -> dict:
-    """T41（2026-12-05）：截屏 WS 请求（pending 队列机制同 cwd；截屏执行含
-    mss 抓取+JPEG 压缩给 6s）。离线/超时/异常一律 ok=False + 人话 detail。
-    单次即焚——响应不落库不缓存（截屏=屏幕全部内容敏感数据）。"""
+    """T41（2026-12-05）：截屏请求（T61 双协议：作业队列在线优先，WS 兜底；
+    截屏执行含 mss 抓取+JPEG 压缩给 6s）。离线/超时/异常一律 ok=False + 人话 detail。
+    单次即焚——作业结果仅经内存回传，响应不落库不缓存（截屏=屏幕全部内容敏感数据）。"""
+    if jobs.is_job_online(agent_id):
+        return await jobs.agent_rpc(agent_id, "take_screenshot",
+                                    {"monitor": int(monitor)}, timeout,
+                                    {"ok": False, "detail": "本机 Agent 离线"})
     ws = _get_connected(agent_id)
     if not ws:
         return {"ok": False, "detail": "本机 Agent 离线"}
     rid = f"shot-{secrets.token_hex(8)}"
     q = get_pending_queue(rid)
-    _pending_owner[rid] = agent_id
+    jobs.set_pending_owner(rid, agent_id)
     try:
         await ws.send_json({"type": "take_screenshot", "request_id": rid,
                             "monitor": int(monitor)})
@@ -192,6 +212,23 @@ def _get_agent_status(request: Request, include_activities: bool = False) -> lis
             if include_activities:
                 entry["activities"] = _merged_activities(bridge_id)
             result.append(entry)
+
+    # T61（2026-12-10）：作业协议在线设备（新客户端无 WS）也进清单——插在
+    # 绑定离线段之前，避免同设备被离线段重复追加
+    for device_id, hello in list(jobs._job_hello.items()):
+        if not jobs.is_job_online(device_id):
+            continue
+        if any(e["agent_id"] == device_id for e in result):
+            continue
+        if not is_admin and device_id not in allowed_ids:
+            continue
+        result.append({
+            "agent_id": device_id,
+            "agent_name": hello.get("agent_name") or f"设备{device_id}",
+            "capabilities": hello.get("capabilities") or [],
+            "online": True,
+            "last_heartbeat": "",
+        })
 
     # T57（2026-12-09 用户拍板「检测用户有没有本地，不要用户有了还给他安装包」）：
     # 已绑定但离线的设备也进用户侧清单（online=False）——前端据此区分
@@ -395,9 +432,14 @@ def get_agent_with_features(user_id: int):
         if bound_id:
             ws = _get_connected(bound_id)
             agent_id = bound_id
-    if ws is None:
-        return None, set()
     features = set(_agent_info.get(agent_id, {}).get("features", []) or [])
+    # T61（2026-12-10）：作业协议在线的新客户端无 WS——合并作业 hello features
+    bound_id = _get_bound_agent_id(user_id)
+    if bound_id and jobs.is_job_online(bound_id):
+        hello = jobs.get_job_hello(bound_id) or {}
+        features |= set(hello.get("features", []) or [])
+    if ws is None:
+        return None, features
     return ws, features
 
 
@@ -406,6 +448,21 @@ def _get_connected(agent_id: str) -> WebSocket | None:
     if ws and ws.client_state.name == "CONNECTED":
         return ws
     return None
+
+
+async def close_all_ws():
+    """T62 阶段 0（2026-12-10）优雅停机：全部 WS close 1001（离开）——
+    客户端收到后走 jitter 退避重连，不误判为鉴权失败（401/403 才停）"""
+    count = 0
+    for aid, ws in list(_agents.items()):
+        try:
+            await ws.close(code=1001, reason="服务器重启")
+        except Exception:
+            pass
+        _agents.pop(aid, None)
+        count += 1
+    if count:
+        logger.info("优雅停机：已关闭 %d 条 WS 连接", count)
 
 
 # 绑定关系缓存：user_id -> (agent_id, ts)，30s TTL（避免每次对话请求都查库）
@@ -740,17 +797,10 @@ async def report_activity(req: ActivityReport, request: Request):
         raise HTTPException(status_code=500, detail="活动上报失败")
 
 
-def get_pending_queue(request_id: str) -> asyncio.Queue:
-    """为指定 request_id 获取或创建等待队列"""
-    if request_id not in _pending:
-        _pending[request_id] = asyncio.Queue()
-    return _pending[request_id]
-
-
-def cleanup_pending(request_id: str):
-    """清理已完成请求的队列"""
-    _pending.pop(request_id, None)
-    _pending_owner.pop(request_id, None)
+# pending 队列单一事实源已迁入 jobs.py（T61 双协议共用）——保留模块级别名
+# 兼容旧引用（测试直接 ar._pending 放事件；jobs.get_pending_queue 同一 dict 对象）
+_pending = jobs._pending
+_pending_owner = jobs._pending_owner
 
 
 @router.websocket("/ws/agent/{agent_id}")
@@ -839,9 +889,9 @@ async def agent_ws(websocket: WebSocket, agent_id: str):
                     _agent_info[agent_id]["vault_sync_time"] = time.strftime("%H:%M:%S")
                 continue
 
-            # 把 Agent 事件投递到对应的等待队列（SSE 桥）
-            if request_id and request_id in _pending:
-                await _pending[request_id].put(event)
+            # 把 Agent 事件投递到对应的等待队列（SSE 桥；T61 双协议共用）
+            if request_id and jobs.put_pending_event(request_id, event):
+                pass
             else:
                 logger.debug("Agent %s 发送了无等待者的消息: %s", agent_id, event_type)
     except WebSocketDisconnect:
@@ -854,13 +904,8 @@ async def agent_ws(websocket: WebSocket, agent_id: str):
         if _agents.get(agent_id) is websocket:
             _agents.pop(agent_id, None)
             _agent_info.pop(agent_id, None)
-            # 清理该 agent 关联的所有 pending 请求。
-            # 2026-10-19 修复：request_id 是 UUID，startswith(agent_id) 永不匹配
-            # （且数字 id 前缀可能误删他人）——改为按注册连接的 agent 归属表清理
-            stale = [rid for rid, a in list(_pending_owner.items())
-                     if a == agent_id and rid in _pending]
-            for rid in stale:
-                cleanup_pending(rid)
+            # 清理该 agent 关联的所有 pending 请求（T61 起归属表在 jobs 模块）
+            jobs.cleanup_pending_by_owner(agent_id)
             logger.info("Agent %s 已移除（当前在线: %d）", agent_id, len(_agents))
 
 
@@ -894,7 +939,15 @@ async def _heartbeat(websocket: WebSocket, agent_id: str):
 
 
 async def forward_to_agent(user_id: int, chat_request: dict) -> str | None:
-    """将对话请求转发给用户对应的 Agent，返回 request_id。Agent 离线返回 None。"""
+    """将对话请求转发给用户对应的 Agent，返回 request_id。Agent 离线返回 None。
+
+    T61（2026-12-10）双协议分流：作业队列在线优先（新客户端）→ WS（老客户端）→
+    离线返回 None。两侧共用同一 pending 队列，SSE 桥零感知。"""
+    # 作业协议优先：绑定设备在作业队列窗口内在线
+    bound_id = _get_bound_agent_id(user_id)
+    if bound_id and jobs.is_job_online(bound_id):
+        return jobs.enqueue_chat_job(int(bound_id), chat_request)
+
     ws = get_agent(user_id)
     if ws is None:
         return None
@@ -908,8 +961,8 @@ async def forward_to_agent(user_id: int, chat_request: dict) -> str | None:
     # 预创建等待队列 + 记录归属 agent（断线清理用；机器模式 agent_id≠user_id，
     # 按 socket 反查真实 agent_id）
     get_pending_queue(request_id)
-    _pending_owner[request_id] = next(
-        (aid for aid, w in _agents.items() if w is ws), str(user_id))
+    jobs.set_pending_owner(request_id, next(
+        (aid for aid, w in _agents.items() if w is ws), str(user_id)))
 
     try:
         await ws.send_json(chat_request)
@@ -921,9 +974,15 @@ async def forward_to_agent(user_id: int, chat_request: dict) -> str | None:
 
 
 async def send_stop_to_agent(user_id: int, request_id: str) -> bool:
-    """B1-12 停止联动：用户中断 SSE（停止生成）时通知本地 Agent 终止该请求的脚本子进程"""
+    """B1-12 停止联动：用户中断 SSE（停止生成）时通知本地 Agent 终止该请求的脚本子进程。
+    T61 双协议分流：作业队列在线 → 入队 stop_request 作业；否则走 WS。"""
     if not user_id or not request_id:
         return False
+    bound_id = _get_bound_agent_id(user_id)
+    if bound_id and jobs.is_job_online(bound_id):
+        jobs.enqueue_job(int(bound_id), "stop_request",
+                         {"request_id": request_id}, request_id)
+        return True
     ws = get_agent(user_id)
     if ws is None:
         return False

@@ -43,6 +43,49 @@ def _get_stored_key(provider: str) -> str | None:
     return None
 
 
+def get_provider_keys(provider: str) -> list:
+    """T62 阶段 0（2026-12-10）key 池接口预留：多 key 轮询的数据源。
+    返回该 provider 的完整 key 列表 = 环境变量逗号分隔池
+    （{PROVIDER}_API_KEYS，如 DEEPSEEK_API_KEYS）+ data/models.json 存储单 key，
+    去重保序。阶段 0 仍只用首 key（get_llm 行为不变）；阶段 2（LLM 并发
+    达瓶颈）接入 KeyRotator 轮询。"""
+    env_name = f"{provider.upper()}_API_KEYS"
+    keys = [k.strip() for k in os.getenv(env_name, "").split(",") if k.strip()]
+    stored = _get_stored_key(provider)
+    if stored:
+        keys.append(stored)
+    seen, out = set(), []
+    for k in keys:
+        if k not in seen:
+            seen.add(k)
+            out.append(k)
+    return out
+
+
+class KeyRotator:
+    """T62 阶段 0（2026-12-10）key 池轮询器——接口预留，阶段 2 启用。
+    多 provider/key 轮询 + 故障摘除的落点：get_llm 实例化前调 pick() 取 key，
+    请求失败（限流/余额不足）调 mark_failed() 摘除冷却。当前默认仅单 key
+    直通（pick 返回池首 key），不改变任何现有行为。"""
+
+    def __init__(self, provider: str):
+        self.provider = provider
+        self._keys = get_provider_keys(provider)
+        self._failed: dict = {}   # key -> 冷却截止时间（阶段 2 使用）
+        self._i = 0
+
+    def pick(self) -> str | None:
+        """取下一个可用 key（阶段 2 实现故障摘除+轮询；现在返回池首 key）"""
+        if not self._keys:
+            return None
+        return self._keys[self._i % len(self._keys)]
+
+    def mark_failed(self, key: str, cooldown: float = 60.0) -> None:
+        """阶段 2 使用：请求失败后冷却该 key（现在为空实现占位）"""
+        import time as _t
+        self._failed[key] = _t.time() + cooldown
+
+
 def _agent_proxy_endpoint():
     """T5（2026-11-06）用户 Agent 云端代理：本机无 API key 时，LLM 走云端
     OpenAI 兼容代理（identity.server_url + agent_secret）。云端进程无 identity

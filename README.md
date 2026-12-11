@@ -157,6 +157,7 @@ skills/
 | `/chat/agent/elements` | 元素周期表（知识线起点，`?element=符号` 直达元素详情） | 需登录 |
 | `/chat/agent/eco` | 生态模拟（知识线终点：狼羊草/LV 模拟 + 动画回放 + 数据集落库） | 需登录 |
 | `/chat/planet` | 知识星球（星球→思维导图→线性笔记，导图 AI 文章化） | 需登录 |
+| `/device` | 设备配对（T61：本地 Agent 显示 6 位码，此处输码绑定账号） | 需登录 |
 | `/chat/admin/dashboard` | 仪表盘 | admin |
 | `/chat/admin/users` | 用户管理 | admin |
 | `/chat/admin/agents` | Agent 状态 | admin |
@@ -164,11 +165,12 @@ skills/
 | `/chat/admin/models` | 模型配置 | admin |
 | `/chat/admin/*` | …其他 6 个管理 Tab | admin |
 
-### WebSocket 桥接
+### 云边连接（T61 作业队列 + WebSocket 兼容并存）
 
-- 本地 Agent 主动连接云端 `ws://<server>/api/v1/agent/ws/agent/{agent_id}`
-- HTTP 对话请求 → 检查 Agent 在线 → WebSocket 转发 → Agent 处理后回传 → SSE 推送前端
-- Agent 离线时自动回退到云端直接调用 LLM
+- **作业队列（2026-12 起主通道）**：本地 Agent 轮询 `POST /api/v1/agent/jobs/poll`（45s 长轮询，每次轮询即存活证明）；云端委派落 `agent_jobs` 表（离线排队 10 分钟超时，进程重启不丢），本地认领执行、流式攒批回传（`jobs/stream`），结果经 `jobs/result` 回写。清扫器 10min 超时重排 3 次、7 天保留。
+- **WebSocket 桥接（老客户端兼容保留）**：本地 Agent 主动连接云端 `ws://<server>/api/v1/agent/ws/agent/{agent_id}`；路由按在线状态分流（作业队列在线走作业 RPC，否则走 WS pending）。
+- HTTP 对话请求 → 检查 Agent 在线 → 转发 → Agent 处理后回传 → SSE 推送前端；Agent 离线时自动回退到云端直接调用 LLM。
+- **设备码配对**：本地 Agent 显示 6 位配对码 → 用户登录网站 `/device` 输码绑定（OAuth Device Flow 同款）；换绑=网站解绑后重新配对，安装码旧流程保留至老客户端兼容期结束。
 
 ---
 
@@ -189,6 +191,10 @@ skills/
 ### 账号切换（T48，顶栏头像下拉 + 登录页选择器双入口）
 
 本机多账号**免密切换**（业界基准=Google/淘宝式）：顶栏头像/昵称点开下拉——当前账号进用户页、其他已存账号**点击即切（免密，首次登录后信任本机）**、「添加账号」登录新账号（旧账号保留可随时切回）、「退出登录」=**从本机移除该账号**（再登录需密码）。登录页同步显示已存账号列表，点选直接进主界面（「使用其他账号」分割线下是登录表单）。本机只存账号标识+会话令牌（**绝不存密码**），上限 5 个；切换=登录状态快照替换+整页刷新，会话/上下文零残留。后端零改动。
+
+### 云边连接 v2 与高并发预案（T61/T62，2026-12）
+
+本地 Agent 与云端的连接重构为**HTTP 作业队列 + 设备码配对**（业界基准=GitHub Actions 自托管 runner + OAuth Device Flow）：队列=DB（`agent_jobs` 表）进程重启不丢、离线排队、长轮询天然穿透 NAT 且每次轮询即心跳；配对=本地显示 6 位码 → 网站 `/device` 输码绑定，换绑解绑即重配对（安装码旧流程保留至老客户端兼容期）。高并发转型路径按证据触发四阶段（预案文档 `plans/scalability-transition-2026-12.md`）：阶段 0 六项已落地（长连接无状态化/优雅停机 close 1001+客户端 jitter 退避/消息表冷归档 `scripts/archive_messages.py`/`/health` 大表与积压预警/LLM key 池接口预留）。
 
 ### 后台管理（仅 admin，嵌套路由 `/chat/admin/*`）
 
@@ -329,8 +335,25 @@ skills/
 ### Agent WebSocket
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| WS | `/api/v1/agent/ws/agent/{id}` | Agent 注册/心跳/中继 |
+| WS | `/api/v1/agent/ws/agent/{id}` | Agent 注册/心跳/中继（老客户端兼容保留） |
 | GET | `/api/v1/agent/status` | Agent 在线状态 |
+
+### Agent 作业队列（T61）
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/v1/agent/jobs/poll` | 长轮询取活（45s 挂起，一次轮询=一次存活证明） |
+| POST | `/api/v1/agent/jobs/claim` | 认领作业（认领后可继续轮询并发执行） |
+| POST | `/api/v1/agent/jobs/stream` | 流式回传（分块上传） |
+| POST | `/api/v1/agent/jobs/result` | 作业结果回写 |
+
+### 设备配对（T61）
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/v1/agent/pairing/init` | 本地发起配对（行复用轮换码） |
+| POST | `/api/v1/agent/pairing/poll` | 配对五态轮询（pending/paired/confirmed/expired/rejected） |
+| POST | `/api/v1/agent/pairing/confirm` | 网站输码确认绑定（消费配对码） |
+| POST | `/api/v1/agent/pairing/unbind` | 解绑设备（作废配对） |
+| GET | `/api/v1/agent/pairing/devices` | 我的设备清单 |
 
 ### 代码监控
 | 方法 | 路径 | 说明 |

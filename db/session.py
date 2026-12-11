@@ -84,6 +84,26 @@ class AIChat(Base):
     create_time = Column(TIMESTAMP, server_default=func.now())
 
 
+class AIChatArchive(Base):
+    """消息冷表（T62 阶段 0，2026-12-10，迁移 0046）：N 月无活动会话整会话
+    归档至此（scripts/archive_messages.py）。id=原 ai_chat.id（主键天然防
+    重复归档）；get_chats 读路径热冷合并，网页回看无感。"""
+    __tablename__ = 'ai_chat_archive'
+    id = Column(Integer, primary_key=True, autoincrement=False)
+    session_id = Column(String(36), nullable=False, index=True)
+    role = Column(String(20), nullable=False)
+    content = Column(Text, nullable=False)
+    images = Column(Text, nullable=True)
+    sender = Column(String(32), default='')
+    recipient = Column(String(32), default='')
+    turn = Column(Integer, default=0)
+    type = Column(String(16), default='chat')
+    aigc = Column(Integer, default=0)
+    msg_id = Column(String(36), nullable=True)
+    create_time = Column(TIMESTAMP, server_default=func.now())
+    archived_at = Column(TIMESTAMP, server_default=func.now(), index=True)
+
+
 class AIChatFeedback(Base):
     """AI 消息反馈表（消息无 id，以数组下标定位，会话内唯一；liked/disliked 三态互斥）"""
     __tablename__ = 'ai_chat_feedback'
@@ -347,6 +367,7 @@ class AgentDevice(Base):
     - id 即 WS 路径的 agent_id（与用户 id 解耦）
     - install_code 由后台预签发（agent_secret 为空 = 未注册），本机注册时消费
     - agent_secret 注册时生成，本机持久化，连接 WS 时校验
+    - T61（2026-12-10）设备码配对：pair_code 由设备发起、网站侧输入消费
     """
     __tablename__ = 'agent_devices'
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -356,6 +377,44 @@ class AgentDevice(Base):
     user_id = Column(Integer, nullable=True, index=True)  # 一对一绑定的云端用户
     enabled = Column(Integer, default=1)  # 0 = 冻结
     last_seen = Column(TIMESTAMP, nullable=True)
+    # T61 设备码配对（RFC 8628 同款）：pair_code 未消费前为 6 位码；绑定即清空
+    pair_code = Column(String(12), default='')
+    pair_expires = Column(TIMESTAMP, nullable=True)
+    pair_failed = Column(Integer, default=0)  # 连续错误次数（5 次锁定）
+    create_time = Column(TIMESTAMP, server_default=func.now())
+
+
+class AgentJob(Base):
+    """本地 Agent 作业队列（T61 2026-12-10）：云端作业表，本地轮询取活。
+
+    - kind 枚举替代 WS 消息类型（chat_request/stop_request/list_commands/
+      get_cwd/set_cwd/take_screenshot/create_project/switch_project/workspace_request）
+    - 生命周期：queued → taken → streaming/done/failed/timeout
+    - 超时 10 分钟自动失败；attempts ≥3 失败；离线作业排队（GitHub runner 同款）
+    """
+    __tablename__ = 'agent_jobs'
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    device_id = Column(Integer, nullable=False, index=True)
+    kind = Column(String(32), nullable=False)
+    payload = Column(Text, default='')          # JSON（ChatRequest / 参数）
+    request_id = Column(String(64), default='', index=True)  # 关联 id（停止联动等）
+    status = Column(String(16), default='queued', index=True)  # queued/taken/streaming/done/failed/timeout
+    attempts = Column(Integer, default=0)
+    result = Column(Text, default='')           # 非流式作业的结果 JSON
+    error = Column(String(500), default='')
+    create_time = Column(TIMESTAMP, server_default=func.now())
+    taken_at = Column(TIMESTAMP, nullable=True)
+    finish_time = Column(TIMESTAMP, nullable=True)
+
+
+class AgentJobEvent(Base):
+    """作业流式事件（T61）：chat_request 的分块事件落库（观测/重启重放），
+    seq 自增防重排；SSE 实时读内存队列，本表为持久层。"""
+    __tablename__ = 'agent_job_events'
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    job_id = Column(Integer, nullable=False, index=True)
+    seq = Column(Integer, default=0)
+    data = Column(Text, nullable=False)         # 单条事件 JSON
     create_time = Column(TIMESTAMP, server_default=func.now())
 
 
@@ -816,12 +875,20 @@ class AgentDatabase:
     def get_chats(self, session_id: str) -> list:
         """获取指定会话的消息（含信封四列；Redis 旧缓存缺键时前端按缺省处理）
         2026-11-18：改按 create_time 排序（同秒内按 id 稳定）——插入顺序在多端
-        并发/语音转录场景下不等于时间顺序（用户实测「藏文轮次跑到最前面」）"""
+        并发/语音转录场景下不等于时间顺序（用户实测「藏文轮次跑到最前面」）
+        T62 阶段 0（2026-12-10）：热冷合并——归档会话（冷表）+ 复活会话
+        （归档后继续发言，新消息落热表）都返回完整历史，回看无感。"""
         session = self.Session()
         try:
             from yuanai_core.pure.beijing_time import beijing_str
-            chats = session.query(AIChat).filter_by(session_id=session_id)\
-                .order_by(AIChat.create_time, AIChat.id).all()
+            chats = list(session.query(AIChat).filter_by(session_id=session_id)
+                         .order_by(AIChat.create_time, AIChat.id).all())
+            chats += list(session.query(AIChatArchive)
+                          .filter_by(session_id=session_id)
+                          .order_by(AIChatArchive.create_time,
+                                    AIChatArchive.id).all())
+            # 热冷按 (create_time, id) 稳定合并（id 无碰撞：冷表 id 来自已删热行）
+            chats.sort(key=lambda c: (c.create_time, c.id))
             result = [{"role": c.role, "content": c.content,
                        "sender": c.sender or "", "recipient": c.recipient or "",
                        "turn": c.turn or 0, "type": c.type or "chat",

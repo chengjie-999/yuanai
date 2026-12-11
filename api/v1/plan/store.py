@@ -38,6 +38,15 @@ def plan_agent_online(user_id: int) -> bool:
     except Exception:
         pass
     try:
+        # T61（2026-12-10）：作业协议在线（新客户端无 WS）也视为在线
+        from api.v1.agent import jobs
+        from api.v1.agent.router import _get_bound_agent_id
+        bound = _get_bound_agent_id(user_id)
+        if bound and jobs.is_job_online(bound):
+            return True
+    except Exception:
+        pass
+    try:
         from datetime import datetime, timedelta
         from db.session import get_db
         last = get_db().get_bound_device_last_seen(user_id)

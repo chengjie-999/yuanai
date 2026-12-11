@@ -2,6 +2,13 @@
 
 > 对话界面/娱乐模式/消息id/多端同步/安装器/知识星球/记忆/计划/桌宠/终端/语音/工具系统/大屏——各功能演进历史。
 
+## 云边连接 v2（2026-12-10 T61，方案 plans/cloud-local-connection-v2-2026-12.md；细节以方案文件为事实源）
+
+- **连接=作业队列**：云端 `agent_jobs` 表 + 本地 HTTPS 长轮询（GitHub runner 同款）——离线任务排队不丢（10 分钟超时重排 3 次）、云端重启队列在 DB、每次轮询即存活证明（心跳/重连调参消失）
+- **配对=设备码（替换安装码）**：本地首启显示 6 位码 + 网址 cjyuanai.cn/device → 已登录网站输码（`/device` 页，6 位数字输入框）→ 本地 5s 轮询拿凭据。码 15 分钟过期、5 次错锁定；网站侧「我的设备」列表可解绑（解绑后本地自动引导重新配对）
+- **双协议过渡**：老 WS 客户端兼容期一至两个版本；云端按在线状态自动分流新旧客户端
+- **Agent 页**：设备绑定卡（设备列表+解绑）+ 安装码卡标记「旧版」；设置面板重新配对卡（tray 显示码+状态，重新生成按钮）；菜单「重新配对（换账号）」
+
 ## 对话界面
 
 业务入口。域名根路径 `/` 是**免登录的官网公开首页**（LandingPage，静态内容 + 基础 SEO + 神经元网络 Hero 背景 `NeuralBackground.tsx`，零依赖 Canvas，主题跟随明暗），`/about` 是**关于我公开页**（个人简历，匿名署名），两者共享 LandingHeader（首页/关于我们导航）。**SEO 预渲染（2026-10-26）**：`frontend/scripts/prerender.mjs`（puppeteer-core + 本机 Edge/Docker chromium，`npm run prerender`，构建后脚本）——`/` 与 `/api-docs` 渲染为静态 `dist/index.html` / `dist/docs/index.html`（对外 `/docs`，浏览器访问经 /docs 路由重定向 SPA）；`public/robots.txt` + `sitemap.xml`；`usePageMeta` 按路由 title/description/og/canonical；index.html 含 noscript 业务介绍；Dockerfile.frontend 构建链已接（apk chromium）。聊天页在 `/chat`（ProtectedRoute 保护，未登录跳 `/login`，登录后落 `/chat`），Header 按登录态显示「进入对话」/「登录」。聊天欢迎页居中显示输入框，历史对话以群聊形式展示：

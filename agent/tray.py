@@ -142,43 +142,8 @@ def _notify_already_running() -> None:
             "小元AI Agent")
 
 
-def _inputbox_ps(title: str, prompt: str) -> str:
-    """独立进程文本输入框（Microsoft.VisualBasic InputBox 经 PowerShell 弹出，
-    结果 UTF-8 临时文件传回）——绕开 pystray 回调线程弹 tkinter 无焦点不可用
-    （2026-11-09 vault 教训）与控制台 GBK 编码坑。用户取消/失败返回空串。"""
-    if os.name != "nt":
-        return ""
-    import tempfile
-    prompt = str(prompt).replace("'", "''").replace("\n", " ")
-    title = str(title).replace("'", "''")
-    out_file = os.path.join(tempfile.gettempdir(), f"yuanai_input_{os.getpid()}.txt")
-    try:
-        os.remove(out_file)
-    except OSError:
-        pass
-    ps = (
-        "Add-Type -AssemblyName Microsoft.VisualBasic | Out-Null;"
-        f"$r = [Microsoft.VisualBasic.Interaction]::InputBox('{prompt}', '{title}');"
-        "if ($r -ne '') {"
-        # UTF8Encoding($false) = 无 BOM（Encoding.UTF8 自带 BOM 会污染首字符，
-        # 与 pick_directory 同款坑 2026-11-11）
-        f"[System.IO.File]::WriteAllText('{out_file}', $r, "
-        "([System.Text.UTF8Encoding]::new($false)))"
-        "}"
-    )
-    try:
-        subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps],
-                       capture_output=True, timeout=300,
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except Exception:
-        return ""
-    try:
-        with open(out_file, "r", encoding="utf-8") as f:
-            value = f.read().strip().lstrip("﻿")  # 双保险：残留 BOM 也剥
-        os.remove(out_file)
-        return value
-    except OSError:
-        return ""
+# _inputbox_ps 已随 T61-C3 移除（2026-12-10）：安装码输码弹窗被设备码配对
+# （网站输码）取代——本地不再需要任何码输入框
 
 
 def _alloc_console() -> None:
@@ -540,39 +505,8 @@ def _make_icon(status: str = "offline") -> Image.Image:
     return img
 
 
-def _install_dialog(server_url: str, title: str = "小元AI Agent 安装") -> bool:
-    """傻瓜引导：弹窗输入安装码 → 自动注册 → 返回是否成功"""
-    import tkinter as tk
-    from tkinter import simpledialog, messagebox
-
-    root = tk.Tk()
-    root.withdraw()
-    try:
-        code = simpledialog.askstring(
-            title,
-            "首次使用需要安装码：\n\n请到网站后台「Agent 管理」页复制安装码\n（形如 YUAN-XXXX-XXXX-XXXX）",
-            parent=root,
-        )
-        if not code:
-            root.destroy()
-            return False
-        from agent.main import do_install
-        do_install(server_url, code.strip())
-        root.destroy()
-        # 2026-10-19 修复：root 已销毁仍作 parent 弹窗 → TclError 被吞，
-        # 安装成功反而报「失败」；不传 parent 用独立弹窗
-        try:
-            messagebox.showinfo("安装成功", "本机 Agent 已注册，开始运行！\n\n图标会常驻任务栏右下角。")
-        except Exception:
-            pass
-        return True
-    except Exception as e:
-        root.destroy()
-        try:
-            messagebox.showerror("安装失败", f"注册失败：{e}\n\n请检查网络后重试。")
-        except Exception:
-            pass
-        return False
+# _install_dialog 已随 T61-C3 移除（2026-12-10）：首次使用改为设备码配对——
+# 本机长出 6 位码 → 网站输码，方向与安装码相反，本地零码输入
 
 
 class AgentTray:
@@ -596,6 +530,11 @@ class AgentTray:
         self._profile_label = None  # 本机账号归属（2026-11-08，查询成功后显示）
         self._reinstall_prompted = False  # T3 注销兜底：每次进程只弹一次重新注册
         self._panel = None  # 本地设置面板服务（2026-11-11 网页化，网站风格）
+        self._vault_loop = None
+        self._plan_loop = None
+        # T61-C3 设备码配对状态（设置面板配对卡数据源）：idle/pairing/bound
+        self._pair_state = {"state": "idle", "code": "", "error": ""}
+        self._pairing_active = False  # 配对循环并发守卫（面板/兜底双触发防双循环）
 
     def run(self):
         """主入口：启动托盘（阻塞主线程）"""
@@ -638,37 +577,95 @@ class AgentTray:
         update_thread = threading.Thread(target=self._update_check_loop, daemon=True)
         update_thread.start()
 
-        # vault 双向同步线程（Obsidian ↔ 知识星球；agent_config.json 的 vault 节未配置则跳过）
-        self._vault_loop = None
-        try:
-            from agent.vault_sync import build_loop_from_config
-            self._vault_loop = build_loop_from_config(
-                str(_config_file()), str(self.agent_id), self.agent_token, self.server_url,
-                status_cb=self._emit_vault_status)
-            if self._vault_loop:
-                threading.Thread(target=self._vault_loop.run_loop, daemon=True).start()
-                logger.info("vault 同步已启动: %s", self._vault_loop.vault_dir)
-        except Exception as e:
-            logger.warning("vault 同步启动失败: %s", e)
-
-        # 计划执行器线程（手机定计划、电脑执行）：轮询云端队列认领执行；
-        # 技能开关用 callable 实时读托盘 toggles，切换即生效
-        self._plan_loop = None
-        try:
-            from agent.plan_executor import PlanExecutor
-            http_base = self.server_url.replace("wss://", "https://").replace("ws://", "http://")
-            self._plan_loop = PlanExecutor(
-                str(self.agent_id), self.agent_token or "", http_base,
-                enabled_skills=lambda: [o["cap"] for o in AGENT_OPTIONS
-                                        if o["cap"] and self.toggles.get(o["key"], True)])
-            threading.Thread(target=self._plan_loop.run_loop, name="plan-executor",
-                             daemon=True).start()
-            logger.info("计划执行器已启动")
-        except Exception as e:
-            logger.warning("计划执行器启动失败: %s", e)
+        # vault 同步 + 计划执行器（T61-C3：无凭据先配对后启动——配对成功再调
+        # _start_side_loops；凭据失效重配对同理）
+        self._start_side_loops()
 
         # 托盘在主线程运行（阻塞）
         self._icon.run()
+
+    def _start_side_loops(self):
+        """vault 同步 + 计划执行器（run 启动与配对成功后共用；无凭据跳过——
+        T61-C3 无身份先配对，绑定拿到 secret 后再启动）"""
+        if not self.agent_token:
+            return
+        # vault 双向同步（Obsidian ↔ 知识星球；vault 节未配置则跳过）
+        if self._vault_loop is None:
+            try:
+                from agent.vault_sync import build_loop_from_config
+                self._vault_loop = build_loop_from_config(
+                    str(_config_file()), str(self.agent_id), self.agent_token, self.server_url,
+                    status_cb=self._emit_vault_status)
+                if self._vault_loop:
+                    threading.Thread(target=self._vault_loop.run_loop, daemon=True).start()
+                    logger.info("vault 同步已启动: %s", self._vault_loop.vault_dir)
+            except Exception as e:
+                logger.warning("vault 同步启动失败: %s", e)
+        # 计划执行器（手机定计划、电脑执行）：轮询云端队列认领执行；
+        # 技能开关用 callable 实时读托盘 toggles，切换即生效
+        if self._plan_loop is None:
+            try:
+                from agent.plan_executor import PlanExecutor
+                http_base = self.server_url.replace("wss://", "https://").replace("ws://", "http://")
+                self._plan_loop = PlanExecutor(
+                    str(self.agent_id), self.agent_token or "", http_base,
+                    enabled_skills=lambda: [o["cap"] for o in AGENT_OPTIONS
+                                            if o["cap"] and self.toggles.get(o["key"], True)])
+                threading.Thread(target=self._plan_loop.run_loop, name="plan-executor",
+                                 daemon=True).start()
+                logger.info("计划执行器已启动")
+            except Exception as e:
+                logger.warning("计划执行器启动失败: %s", e)
+
+    # ==================== T61-C3 设备码配对（2026-12-10） ====================
+
+    def _start_pairing(self):
+        """触发配对循环（面板按钮/凭据被拒兜底/首启无身份共用）：并发守卫防
+        双循环；配对运行在 asyncio 线程（与连接循环同一 loop）"""
+        if self._pairing_active:
+            return
+        self._pairing_active = True
+        if self._loop and self._loop.is_running():
+            asyncio.run_coroutine_threadsafe(self._run_pairing(), self._loop)
+        else:
+            self._pairing_active = False
+
+    async def _run_pairing(self) -> bool:
+        """配对主流程：面板显示 6 位码 → 用户网站输码 → 轮询绑定 →
+        换身份重启连接循环。返回是否配对成功（失败=超时/取消，调用方可重试）"""
+        from agent.pairing import pair_device
+
+        self._pair_state.update(state="pairing", code="", error="")
+        self._open_panel("?pair")
+
+        def _on_code(code, expires_in, device_id):
+            self._pair_state.update(state="pairing", code=code, error="")
+            self._open_panel("?pair")  # 换新码刷新面板
+
+        try:
+            identity = await pair_device(self.server_url, on_code=_on_code)
+        except Exception as e:
+            logger.warning("配对异常: %s", str(e)[:120])
+            self._pair_state.update(state="pairing", code="", error=f"配对失败：{str(e)[:80]}")
+            return False
+        finally:
+            self._pairing_active = False
+        if not identity:
+            self._pair_state.update(state="idle", code="",
+                                    error="配对超时未完成（30 分钟）——点「重新生成配对码」重试")
+            return False
+        self.agent_id = str(identity["agent_id"])
+        self.agent_token = identity.get("agent_secret", "")
+        self._pair_state.update(state="bound", code="", error="")
+        self._reinstall_prompted = False  # 配对成功：允许未来再次提示
+        logger.info("配对成功（device=%s），重启全部 Agent 循环", self.agent_id)
+        try:
+            self._icon.notify("配对成功，正在连接云端…", "小元AI Agent")
+        except Exception:
+            pass
+        self._restart_loops()
+        self._start_side_loops()  # 拿到凭据后补启 plan/vault
+        return True
 
     # ==================== 自动更新 ====================
 
@@ -1052,8 +1049,8 @@ class AgentTray:
             icon.stop()
 
         def on_reinstall(icon, item):
-            # 网页化（2026-11-11）：打开设置面板重注册区（替代老旧 InputBox）
-            self._open_panel("?reinstall")
+            # T61-C3（2026-12-10）：重新配对——面板显示新 6 位码，网站输码
+            self._start_pairing()
 
         # 菜单分组（2026-11-08 优化）：标题/账号 → 能力开关 → 常用入口 →
         # 工具 → 发现新版时的更新项 → 维护项。状态走图标颜色+悬停标题，
@@ -1103,7 +1100,7 @@ class AgentTray:
             items.append(MenuItem(f"立即更新 v{self._update_available}", self._on_update_click))
         items += [
             TrayMenu.SEPARATOR,
-            MenuItem("重新注册（换安装码）", on_reinstall),
+            MenuItem("重新配对（换账号）", on_reinstall),
             MenuItem("退出 Agent", on_exit),
         ]
         return TrayMenu(*items)
@@ -1136,54 +1133,19 @@ class AgentTray:
     # ==================== T3 注销/停用兜底引导（2026-11-09） ====================
 
     def _on_auth_rejected(self, code: str):
-        """云端拒绝设备凭据（账号注销/设备解绑/冻结）→ 通知 + 打开设置面板
-        引导重新注册（网页化 2026-11-11，替代自动弹 InputBox）。
-        每次进程只提示一次（否则每次重连循环都弹）；注册成功后复位。"""
+        """云端拒绝设备凭据（账号注销/设备解绑/冻结）→ 通知 + 自动进入
+        设备码重新配对（T61-C3 2026-12-10：面板显示 6 位码，用户网站输码）。
+        每次进程只提示一次（否则每次重连循环都弹）；配对成功后复位。"""
         if self._reinstall_prompted:
             return
         self._reinstall_prompted = True
-        logger.warning("云端拒绝设备凭据（HTTP %s），引导重新注册", code)
+        logger.warning("云端拒绝设备凭据（HTTP %s），进入重新配对", code)
         try:
             self._icon.notify("本机 Agent 已与账号解除关联（账号注销或设备解绑），"
-                              "云端功能已停止——正在打开设置面板引导重新注册", "小元AI Agent")
+                              "云端功能已停止——已打开设置面板引导重新配对", "小元AI Agent")
         except Exception:
             pass
-        self._open_panel("?reinstall")
-
-    def _reinstall_flow(self, why: str, code: str = "") -> tuple:
-        """重新注册流程（设置面板 / 注销兜底共用）：code 缺省时弹独立进程
-        输入框（绕开 pystray 回调线程 tkinter 无焦点问题）→ do_install →
-        换身份重启循环。返回 (ok, error)。"""
-        if not code:
-            code = _inputbox_ps(
-                "小元AI Agent 重新注册",
-                "请输入新的安装码（小元AI网站「设置 → 本地 Agent」自取，形如 YUAN-XXXX-XXXX-XXXX）：",
-            )
-        if not code:
-            return False, "未输入安装码"  # 用户取消（兜底提示已给，等用户主动操作）
-        from agent.main import do_install, load_identity
-        try:
-            do_install(self.server_url, code.strip())
-        except Exception as e:
-            logger.warning("重新注册失败（%s）: %s", why, e)
-            try:
-                self._icon.notify(f"注册失败：{e}\n请检查安装码与网络后重试", "小元AI Agent")
-            except Exception:
-                pass
-            return False, f"注册失败：{str(e)[:120]}"
-        identity = load_identity()
-        self.agent_id = str(identity.get("agent_id") or self.agent_id)
-        self.agent_token = identity.get("agent_secret", "") or self.agent_token
-        self._reinstall_prompted = False  # 注册成功：允许未来再次提示
-        logger.info("身份已更新（%s），重启全部 Agent 循环", why)
-        try:
-            self._icon.notify("注册成功，正在重新连接云端…", "小元AI Agent")
-        except Exception:
-            pass
-        # 2026-10-19 修复：plan/vault 循环线程持旧 secret，软重连只换 WS——
-        # 循环持续 401 直到重启进程。身份变更走整循环重建
-        self._restart_loops()
-        return True, ""
+        self._start_pairing()
 
     def _on_autostart_toggle(self, icon, item):
         """切换开机自启（exe 发布版有效）"""
@@ -1234,11 +1196,23 @@ class AgentTray:
 
     async def _agent_main(self):
         """Agent 主逻辑：连接、重连、状态更新（二合一：统筹 + Claude 分支）"""
-        from agent.ws_client import AgentWSClient
+        from agent.job_poller import AgentJobClient  # T61-C2（2026-12-10）
         from agent.orchestrator import Orchestrator
         from agent.claude_bridge import ClaudeBridgeHandler
 
+        # T61-C3（2026-12-10）：无凭据先配对（面板显示 6 位码 + 网址，
+        # 用户网站输码绑定后拿 secret 进连接循环）；配对超时自动重试换新码
+        while self._running and not self.agent_token:
+            if not await self._run_pairing():
+                await asyncio.sleep(15)
+        if not self._running:
+            return
+
         while self._running:
+            # T61-C3：配对进行中不重连（旧凭据必然 401，等新身份再进循环）
+            if self._pairing_active:
+                await asyncio.sleep(2)
+                continue
             self._restart = False
             try:
                 # 按开关过滤：enabled_skills 决定委派工具与 capabilities
@@ -1267,7 +1241,7 @@ class AgentTray:
                 # T30 P2-10 C4（2026-12-01）：声明 cloud_intent_v1 → 云端
                 # 才为本端生成第一跳意图决策（本地 orchestrator 消费转型）
                 from yuanai_core.pure.intent_router import AGENT_FEATURE_CLOUD_INTENT
-                self._client = AgentWSClient(
+                self._client = AgentJobClient(
                     server_url=self.server_url,
                     agent_id=self.agent_id,
                     agent_name=self.agent_name,
@@ -1288,6 +1262,17 @@ class AgentTray:
                 # T56（2026-12-09）：项目工作台（同 main.py 口径）
                 from agent.cc_workspace import handle_project_request
                 self._client.on_project_request(handle_project_request)
+                # T37 C1：CC 工作目录查询/切换（同 main.py 口径，作业协议下
+                # 主客户端必须自备——桥接不在线时 cwd 也能答）
+                from agent.claude_bridge import _cwd_snapshot
+                from agent.cc_workspace import set_project_dir
+
+                def _on_set_cwd(path: str) -> dict:
+                    set_project_dir(path)
+                    return _cwd_snapshot()
+
+                self._client.on_cwd_query(_cwd_snapshot)
+                self._client.on_cwd_set(_on_set_cwd)
                 # T3 注销兜底：凭据被拒（注销/解绑/冻结）→ 通知 + 引导重新注册
                 self._client.on_auth_rejected(self._on_auth_rejected)
                 orchestrator._on_activity = lambda ev: self._set_status("working") or (
@@ -1584,9 +1569,10 @@ def main():
     )
     logging.getLogger("websockets").setLevel(logging.WARNING)
 
-    # 傻瓜引导（T2 2026-11-06 + 安装器 2026-11-07）：无身份时按优先级静默注册
-    # ① install_code.txt（安装器/引导程序写入）② exe 文件名内嵌码
-    # ③ 输码弹窗兜底——零输码零弹窗；注册失败/取消则退出
+    # 傻瓜引导（T2 2026-11-06 + 安装器 2026-11-07）：老安装码静默注册保留
+    # ① install_code.txt（安装器/引导程序写入）② exe 文件名内嵌码——存量
+    # 老客户端安装包平滑；③ T61-C3（2026-12-10）无码时不再弹输码框：进入
+    # 设备码配对（托盘面板显示 6 位码，用户网站输码，见 _agent_main）
     from agent.main import (load_identity, install_code_from_exe_name,
                             install_code_from_file, clear_install_code_file,
                             register_device)
@@ -1608,14 +1594,9 @@ def main():
                 except Exception:
                     pass
             except Exception as e:
-                logger.warning("静默注册失败（转弹窗兜底）: %s", str(e)[:120])
-        if not identity.get("agent_id") or not identity.get("agent_secret"):
-            if not _install_dialog(server_url):
-                logger.info("用户取消安装，进程退出")
-                sys.exit(0)
-            identity = load_identity()
+                logger.warning("静默注册失败（转设备码配对兜底）: %s", str(e)[:120])
 
-    agent_id = args.agent_id or str(identity.get("agent_id") or "1")
+    agent_id = args.agent_id or str(identity.get("agent_id") or "pending")
     agent_token = args.agent_token or identity.get("agent_secret", "") or ""
 
     logger.info("启动托盘模式: server=%s agent=%s", server_url, agent_id)

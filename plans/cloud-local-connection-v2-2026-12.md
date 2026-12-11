@@ -77,3 +77,12 @@ agent_jobs 表                        Agent 启动
 ## 六、状态
 
 ✅ **已拍板（2026-12-10 用户「可以」，D1-D4 全按推荐）**：执行计划已登记（#53 云端作业队列 / #54 本地取活客户端 / #55 设备码配对 / #56 双协议过渡+验证收尾），按「批准先登记、执行另说」纪律待开工。
+
+🛠 **C1-C4 已落地（2026-12-10 谷时统一开工）**：
+
+| 子项 | 落地 | 验证 |
+|---|---|---|
+| C1 作业队列 | agent_jobs/agent_job_events 表（迁移 0045）+ jobs.py 四端点（poll 45s 挂起/claim/stream/result）+ 清扫器（10min 超时重排 3 次/7 天保留） | test_agent_jobs 绿 + 真机轮询 |
+| C2 本地取活客户端 | job_poller.py（作业轮询器：认领即继续轮询并发执行、流式攒批回传、连接异常重排队防丢）+ ws 回退通道 | test_job_poller 绿 + #54 真机迁移（WS 连接消失、jobs/poll 200） |
+| C3 设备码配对 | 后端 pairing.py 5 端点（init 行复用轮换码/poll 五态/confirm 消费/unbind 作废/devices 清单）+ 本地 agent/pairing.py + CLI 横幅 + tray 配对卡 + /device 页面 + AgentPage 设备列表/解绑 | 后端 15 测 + 本地 5 测绿 + CLI 全链路 E2E（配对码→模拟网站确认→bound 落盘→设备上线） |
+| C4 双协议并存 | 老 WS 端点原样保留（/ws/agent/{id} 同凭证）；pending 队列单一事实源迁 jobs.py（router `_pending` 别名兼容旧引用）；路由按在线状态分流（jobs.is_job_online → 作业 RPC，否则 WS pending） | 196 项 agent 回归绿 + E2E 20 绿 + tsc/build 绿 |

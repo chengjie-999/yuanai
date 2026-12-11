@@ -853,3 +853,9 @@ def reload_agent_voices() -> None:
     """Agent 音色分配热更新（修「用户设置页改音色写盘但内存不刷新」的缺口）"""
     AGENT_VOICE_MAP.clear()
     AGENT_VOICE_MAP.update(_load_agent_voices())
+
+
+# T62 阶段 0（2026-12-10）大表/积压预警阈值——/health 超阈值判 degraded，
+# 火山云监控按此告警（ai_chat 行数达预警后跑 scripts/archive_messages.py 归档）
+CHAT_TABLE_WARN_ROWS = 5_000_000
+JOBS_BACKLOG_WARN = 500

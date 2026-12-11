@@ -1,5 +1,7 @@
+import asyncio
 import logging
 import os
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -38,6 +40,8 @@ from api.v1.plan.router import router as plan_router
 from api.v1.agent.plan_sync import router as plan_sync_router
 from api.v1.agent.workspace import router as agent_workspace_router  # T26 工作台（2026-11-23）
 from api.v1.agent.projects import router as agent_projects_router  # T56 项目工作台（2026-12-09）
+from api.v1.agent import jobs as agent_jobs  # T61 云边连接 v2（2026-12-10）
+from api.v1.agent import pairing as agent_pairing  # T61-C3 设备码配对（2026-12-10）
 from api.v1.middleware import auth_middleware, rate_limit_middleware
 from api.v1.exceptions import AppError, app_error_handler
 from api.v1.announcements import router as announcements_router, auto_deploy_announcement
@@ -45,7 +49,25 @@ from utils.data_path import root_path
 
 # S3.5：生产关 /docs 与 /openapi.json（收敛接口面）；开发保持可用
 _PROD = os.getenv("APP_ENV", "") == "production"
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI):
+    # T61（2026-12-10）：作业清扫器随进程启动（执行中超时/排队超时重排/终态清理）
+    sweeper = asyncio.create_task(agent_jobs.job_sweeper())
+    yield
+    # T62 阶段 0（2026-12-10）：优雅停机——清扫器收尾 + WS close 1001
+    #（客户端感知「服务器重启」走 jitter 退避，不误判为鉴权失败）
+    sweeper.cancel()
+    from api.v1.agent.router import close_all_ws
+    try:
+        await close_all_ws()
+    except Exception:
+        pass
+
+
 app = FastAPI(title="小元AI API", version="1.0.0",
+              lifespan=_lifespan,
               docs_url=None if _PROD else "/docs",
               redoc_url=None if _PROD else "/redoc",
               openapi_url=None if _PROD else "/openapi.json")
@@ -90,6 +112,8 @@ app.include_router(admin_router, prefix="/api/v1", tags=["admin"])
 app.include_router(data_router, prefix="/api/v1", tags=["data"])
 app.include_router(knowledge_router, prefix="", tags=["knowledge"])
 app.include_router(agent_router, prefix="/api/v1", tags=["agent"])
+app.include_router(agent_jobs.router, prefix="/api/v1", tags=["agent"])  # T61 作业队列（2026-12-10）
+app.include_router(agent_pairing.router, prefix="/api/v1", tags=["agent"])  # T61-C3 设备码配对
 app.include_router(rfm_router, prefix="/api/v1", tags=["analysis"])
 app.include_router(monitor_router, prefix="/api/v1", tags=["monitor"])
 app.include_router(elements_router, prefix="/api/v1", tags=["elements"])
@@ -132,9 +156,46 @@ def root():
     return {"message": "小元AI API 运行中"}
 
 
+_health_cache = None  # T62 阶段 0：/health 计数 60s 缓存（监控高频拉取不打重查询）
+
+
 @app.get("/health")
 def health_check():
-    return {"status": "healthy"}
+    """T62 阶段 0（2026-12-10）扩展：DB 连通 + 消息表行数 + 作业积压，
+    状态 healthy/degraded——火山云监控拉本端点告警（免费额度），超阈值
+    （config.settings CHAT_TABLE_WARN_ROWS / JOBS_BACKLOG_WARN）或 DB 不通
+    即 degraded。计数带 60s 缓存，监控高频拉取不打重查询。"""
+    import time
+    global _health_cache
+    if _health_cache and time.time() - _health_cache["ts"] < 60:
+        return _health_cache["body"]
+    checks, status = {}, "healthy"
+    try:
+        from db.session import get_db as _get_db
+        from sqlalchemy import text
+        with _get_db().session() as sess:
+            sess.execute(text("SELECT 1"))
+            checks["db"] = "ok"
+            for key, sql in (
+                    ("ai_chat_rows", "SELECT COUNT(*) FROM ai_chat"),
+                    ("ai_chat_archive_rows", "SELECT COUNT(*) FROM ai_chat_archive"),
+                    ("jobs_backlog",
+                     "SELECT COUNT(*) FROM agent_jobs WHERE status IN ('queued','claimed')"),
+            ):
+                try:
+                    checks[key] = sess.execute(text(sql)).scalar()
+                except Exception:
+                    checks[key] = None  # 表未建（旧库/迁移前）→ 跳过该检查
+    except Exception:
+        checks["db"] = "error"
+        status = "degraded"
+    else:
+        from config.settings import CHAT_TABLE_WARN_ROWS, JOBS_BACKLOG_WARN
+        if (checks.get("ai_chat_rows") or 0) >= CHAT_TABLE_WARN_ROWS \
+                or (checks.get("jobs_backlog") or 0) >= JOBS_BACKLOG_WARN:
+            status = "degraded"
+    _health_cache = {"ts": time.time(), "body": {"status": status, "checks": checks}}
+    return _health_cache["body"]
 
 
 if __name__ == "__main__":

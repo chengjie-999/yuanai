@@ -179,13 +179,16 @@ _PAGE_HTML = """<!DOCTYPE html>
     <div class="msg" id="m-vault"></div>
   </div>
 
-  <div class="card" id="card-reinstall">
-    <h2>重新注册（换安装码）</h2>
+  <div class="card" id="card-pair">
+    <h2>账号配对</h2>
     <div class="hint" style="font-size:12px;color:var(--text-muted);margin-bottom:6px">
-      账号注销/设备解绑后在这里换新安装码（小元AI网站「设置 → 本地 Agent」自取，形如 YUAN-XXXX-XXXX-XXXX）</div>
-    <input class="input" id="in-code" placeholder="粘贴新的安装码" autocomplete="off">
-    <button class="btn btn-primary" id="btn-reinstall">重新注册</button>
-    <div class="msg" id="m-reinstall"></div>
+      用已登录的手机或电脑打开 <b>cjyuanai.cn/device</b>，输入下面的 6 位配对码（15 分钟内有效）</div>
+    <div id="pair-box" style="display:none">
+      <div style="font-family:monospace;font-size:34px;font-weight:700;letter-spacing:10px;color:var(--accent);padding:10px 0;text-align:center" id="pair-code">——————</div>
+      <div class="msg info" id="m-pair">等待你在网站输入配对码…</div>
+      <button class="btn btn-outline" id="btn-pair-retry" style="display:none;margin-top:6px">重新生成配对码</button>
+    </div>
+    <div class="msg info" id="m-pair-empty" style="margin:0">当前无需配对（已绑定账号）。更换账号：在网站「本地 Agent」页解绑本设备后回到这里，或点右上角「重新配对」。</div>
   </div>
 
   <div class="card">
@@ -252,15 +255,34 @@ _PAGE_HTML = """<!DOCTYPE html>
     if (res.ok) { setMsg('m-vault', res.message || ('已设为：' + res.path), 'ok'); refresh() }
     else setMsg('m-vault', res.error || '未选择', res.cancelled ? 'info' : 'err')
   }
-  $('btn-reinstall').onclick = async () => {
-    const code = $('in-code').value.trim()
-    if (!code) { setMsg('m-reinstall', '请先粘贴安装码', 'err'); return }
-    $('btn-reinstall').disabled = true
-    setMsg('m-reinstall', '注册中…', 'info')
-    const res = await post('/api/reinstall', { code })
-    $('btn-reinstall').disabled = false
-    if (res.ok) { setMsg('m-reinstall', '注册成功，正在重新连接云端…', 'ok'); $('in-code').value = ''; refresh() }
-    else setMsg('m-reinstall', res.error || '注册失败', 'err')
+  // T61-C3（2026-12-10）：配对卡 2s 轮询 tray 配对状态（idle/pairing/bound）
+  async function refreshPair() {
+    const p = await (await fetch('/api/pair')).json().catch(() => ({}))
+    const box = $('pair-box'), empty = $('m-pair-empty'), retry = $('btn-pair-retry')
+    if (p.state === 'pairing') {
+      box.style.display = 'block'; empty.style.display = 'none'
+      $('pair-code').textContent = p.code || '——————'
+      setMsg('m-pair', p.error || '等待你在网站输入配对码…', p.error ? 'err' : 'info')
+      retry.style.display = 'none'
+    } else if (p.state === 'bound') {
+      box.style.display = 'block'; empty.style.display = 'none'
+      $('pair-code').textContent = p.code || '已绑定'
+      setMsg('m-pair', '配对成功，正在连接云端…', 'ok')
+      retry.style.display = 'none'
+    } else {
+      box.style.display = 'none'; empty.style.display = 'block'
+      if (p.error) {
+        setMsg('m-pair-empty', p.error, 'err'); retry.style.display = 'block'
+      } else {
+        setMsg('m-pair-empty', '当前无需配对（已绑定账号）。更换账号：在网站「本地 Agent」页解绑本设备后回到这里。', 'info')
+        retry.style.display = 'none'
+      }
+    }
+  }
+  $('btn-pair-retry').onclick = async () => {
+    setMsg('m-pair-empty', '正在生成新配对码…', 'info')
+    const res = await post('/api/pair-restart', {})
+    if (!res.ok) setMsg('m-pair-empty', res.error || '重新配对失败', 'err')
   }
   $('btn-check').onclick = async () => {
     setMsg('m-update', '检查中…', 'info')
@@ -358,7 +380,9 @@ _PAGE_HTML = """<!DOCTYPE html>
 
   refresh()
   ccRefresh()
-  if (location.search.includes('reinstall')) $('card-reinstall').scrollIntoView({ behavior: 'smooth' })
+  refreshPair()
+  setInterval(refreshPair, 2000)
+  if (location.search.includes('pair')) $('card-pair').scrollIntoView({ behavior: 'smooth' })
   if (location.search.includes('ccenv')) $('card-ccenv').scrollIntoView({ behavior: 'smooth' })
 </script>
 </body>
@@ -410,6 +434,9 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path == "/api/cc-env":
             self._json(self._cc_env_status())
             return
+        if self.path == "/api/pair":
+            self._json(self._tray_pair_state())
+            return
         self._json({"ok": False, "error": "not found"}, 404)
 
     def do_POST(self):
@@ -420,8 +447,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(self._tray_pick_workspace())
         elif self.path == "/api/pick-vault":
             self._json(self._tray_pick_vault())
-        elif self.path == "/api/reinstall":
-            self._json(self._tray_reinstall(body))
+        elif self.path == "/api/pair-restart":
+            self._json(self._tray_pair_restart(body))
         elif self.path == "/api/check-update":
             self._json(self._tray_check_update())
         elif self.path == "/api/do-update":
@@ -518,15 +545,23 @@ class _Handler(BaseHTTPRequestHandler):
             return {"ok": False, "error": str(e)}
         return {"ok": True, "path": picked}
 
-    def _tray_reinstall(self, body):
-        code = str(body.get("code", "") or "").strip()
-        if not code:
-            return {"ok": False, "error": "安装码不能为空"}
+    def _tray_pair_state(self):
+        """T61-C3（2026-12-10）：配对卡数据源——tray 的 _pair_state 直出"""
+        t = self.tray
+        if not t:
+            return {"state": "idle", "code": "", "error": ""}
+        return dict(getattr(t, "_pair_state", {}) or {})
+
+    def _tray_pair_restart(self, body):
+        """重新配对（新 6 位码）：面板按钮 → tray 配对循环（线程安全触发）"""
         t = self.tray
         if not t:
             return {"ok": False, "error": "tray 未就绪"}
-        ok, err = t._reinstall_flow("设置面板", code)  # 与托盘逻辑同一套流程
-        return {"ok": True} if ok else {"ok": False, "error": err}
+        try:
+            t._start_pairing()
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:120]}
+        return {"ok": True}
 
     def _tray_check_update(self):
         t = self.tray

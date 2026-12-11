@@ -11,7 +11,9 @@ import uuid
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from api.v1.agent.router import get_agent, get_pending_queue, cleanup_pending
+from api.v1.agent.router import (get_agent, get_pending_queue, cleanup_pending,
+                                 _get_bound_agent_id)
+from api.v1.agent import jobs
 
 router = APIRouter(prefix="/api/v1/agent/workspace", tags=["agent-workspace"])
 
@@ -25,10 +27,21 @@ class WorkspaceCall(BaseModel):
 
 @router.post("/call")
 async def workspace_call(request: Request, body: WorkspaceCall):
-    """统一调用入口：op 见 agent/workspace.py handle_workspace_request"""
+    """统一调用入口：op 见 agent/workspace.py handle_workspace_request
+    （T61 双协议：作业队列在线优先，WS 兜底）"""
     uid = getattr(request.state, "user_id", None)
     if not uid:
         raise HTTPException(status_code=401, detail="未登录")
+    bound_id = _get_bound_agent_id(uid)
+    if bound_id and jobs.is_job_online(bound_id):
+        res = await jobs.agent_rpc(
+            bound_id, "workspace_request",
+            {"op": body.op, "payload": body.payload or {}},
+            _TIMEOUT_S, {"ok": False, "detail": "本机 Agent 不在线"})
+        if not isinstance(res, dict) or not res.get("ok"):
+            detail = res.get("detail") if isinstance(res, dict) else "本机处理失败"
+            raise HTTPException(status_code=502, detail=detail or "本机处理失败")
+        return res
     ws = get_agent(uid)
     if ws is None:
         raise HTTPException(status_code=503,

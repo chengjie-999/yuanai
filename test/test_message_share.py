@@ -273,12 +273,12 @@ def test_message_share_bad_inputs(client, db, user_session, shares_dir):
     assert client.post(f"/api/v1/chat/share/message/{sid}/no-such-msg", headers=h).status_code == 404
     # 非法 msg_id 格式
     assert client.post(f"/api/v1/chat/share/message/{sid}/bad%2Fid", headers=h).status_code in (400, 404)
-    # 执行窗口会话
+    # 执行窗口会话：T65 二次修正放开消息分享（同会话分享口径）
     exec_sid = db.create_session("执行窗口", user_id=user_session["uid"], agent_kind="claude")["session_id"]
     try:
         db.add_chat(exec_sid, "assistant", "执行日志", msg_id="msg-exec-0001")
         r = client.post(f"/api/v1/chat/share/message/{exec_sid}/msg-exec-0001", headers=h)
-        assert r.status_code == 400
+        assert r.status_code == 200
     finally:
         with db.session() as sess:
             from db.session import ChatSession, AIChat

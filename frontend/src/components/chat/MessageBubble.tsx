@@ -122,12 +122,13 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
     || ((msg.toolCalls || []).some((tc) => (tc.name || '').startsWith('delegate_to_automation')) ? 'automation' : '')) as 'claude' | 'automation' | ''
   const isDelegation = !isExec && !!delegationKind
   // 块级分享入口（2026-11-29）：块菜单「分享此消息」= 分享整条消息（HTML/
-  // Mermaid/SVG 三块共用）；无 msg_id 旧消息/执行窗口/委派卡无入口
-  const blockShare = onShareMessage && msg.msg_id && !isExec && !isDelegation
+  // Mermaid/SVG 三块共用）；无 msg_id 旧消息/委派卡无入口
+  // T65 二次修正（2026-12-12 用户纠正「通用功能合并给 CC」）：执行窗口放开分享
+  const blockShare = onShareMessage && msg.msg_id && !isDelegation
     ? () => onShareMessage!(msg.msg_id!)
     : undefined
   // 代码块分享入口：普通代码块长按菜单 + 块头分享图标（只分享该块代码）
-  const codeShare = onShareCodeBlock && msg.msg_id && !isExec && !isDelegation
+  const codeShare = onShareCodeBlock && msg.msg_id && !isDelegation
     ? (fenceIndex: number) => onShareCodeBlock!(msg.msg_id!, fenceIndex)
     : undefined
   // 摘要消息是落库产物（不在流中）——恒显示「已完成」；实时任务卡才有执行中
@@ -548,13 +549,15 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   )
 
   // 气泡内操作行（常显，按钮本体 0.65 → 1 hover 微反馈）；
-  // 多窗口 P2：执行窗口裁剪——无朗读/点赞/点踩/举报/重新生成/继续生成，只留复制与修改
+  // T65 二次修正（2026-12-12 用户纠正「通用功能合并给 CC」）：执行窗口与对话
+  // 窗口同套操作——分享/重新生成/继续生成全部放开；仅流式同步朗读保留差异
+  //（exec 输出模式不同）与委派卡不适用项
   // T37-C8（2026-12-04 用户指令「图标有点多了，保留5个常用的，多余的折叠」）：
   // 常用平铺=朗读/复制/点赞/点踩/重新生成；其余（分享/保存图片/修改/举报/
   // 继续生成）折叠进「⋯」锚定子面板（BubbleMoreMenu）
   const bubbleMoreItems: BubbleMoreItem[] = []
   if (showActions) {
-    if (!isExec && !isDelegation && onShareMessage && msg.msg_id) {
+    if (!isDelegation && onShareMessage && msg.msg_id) {
       bubbleMoreItems.push({
         label: '分享', onClick: () => onShareMessage!(msg.msg_id!),
         icon: <LinkIcon size={15} />,
@@ -575,7 +578,9 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
       if (onReport) {
         bubbleMoreItems.push({ label: '举报', onClick: () => onReport(index), disabled: loading, icon: <FlagIcon size={15} /> })
       }
-      if (!isExec && msg.truncated && onContinue) {
+      // T65 二次修正（2026-12-12）：CC 窗口放开「继续生成」——截断续写走桥接
+      //（SessionStore 带上下文），与对话窗口同套代码
+      if (msg.truncated && onContinue) {
         bubbleMoreItems.push({
           label: '继续生成', onClick: onContinue, disabled: loading,
           icon: <svg {...iconProps} width={15} height={15}><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /></svg>,
@@ -657,8 +662,9 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
             </button>
             </Tooltip>
             {/* 重新生成：只替换本条气泡（2026-10-25 起不再截断其后消息）；
-                T64 执行窗口暂不放——CC 端重生成链路未经验证，保持窗口差异 */}
-            {onRegenerate && !isExec && (
+                T65 二次修正（2026-12-12）：CC 窗口放开——重发上一条用户消息
+                走桥接，与对话窗口同套代码 */}
+            {onRegenerate && (
               <Tooltip tip="重新生成">
               <button onClick={() => onRegenerate(index)} disabled={loading}
                 aria-label="重新生成"
@@ -730,12 +736,13 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
       mobileMenuItems.push({ label: liked ? '取消点赞' : '点赞', onClick: () => onFeedback(msg.msg_id || index, index, 'like'), disabled: loading })
       mobileMenuItems.push({ label: disliked ? '取消点踩' : '点踩', onClick: () => onFeedback(msg.msg_id || index, index, 'dislike'), disabled: loading })
       if (onReport) mobileMoreItems.push({ label: '举报', onClick: () => onReport(index), disabled: loading })
-      if (!isExec && onRegenerate) mobileMoreItems.push({ label: '重新生成', onClick: () => onRegenerate(index), disabled: loading })
-      if (!isExec && msg.truncated && onContinue) mobileMoreItems.push({ label: '继续生成', onClick: onContinue, disabled: loading })
+      // T65 二次修正（2026-12-12）：CC 窗口放开重新生成/继续生成
+      if (onRegenerate) mobileMoreItems.push({ label: '重新生成', onClick: () => onRegenerate(index), disabled: loading })
+      if (msg.truncated && onContinue) mobileMoreItems.push({ label: '继续生成', onClick: onContinue, disabled: loading })
     }
     // 分享（2026-11-29 单条消息公开链接）：旧消息无 msg_id 无入口；流式期间
-    // 置灰（消息未落库会 404）
-    if (!isExec && !isDelegation && onShareMessage && msg.msg_id) {
+    // 置灰（消息未落库会 404）。T65 二次修正（2026-12-12）：CC 窗口放开
+    if (!isDelegation && onShareMessage && msg.msg_id) {
       mobileMoreItems.push({ label: '分享', onClick: () => onShareMessage!(msg.msg_id!),
         icon: <LinkIcon size={16} />, disabled: loading })
     }
@@ -749,7 +756,8 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
     }
   }
   // 块级小功能（2026-11-17 用户拍板：HTML/SVG 块头部按钮手机端隐藏，下载移入长按菜单）
-  if (!isUser && !isExec && !isDelegation && !loading && msg.content) {
+  // T65 二次修正（2026-12-12）：CC 窗口放开——CC 输出 HTML/SVG 同样可下载
+  if (!isUser && !isDelegation && !loading && msg.content) {
     const blockSegs = splitSpecialBlocks(msg.content)
     const htmlSeg = blockSegs.find((s) => s.type === 'html')
     const svgSeg = blockSegs.find((s) => s.type === 'svg')
@@ -777,13 +785,12 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   // T33-C1（2026-12-03）：微信式头像——常规 AI/用户气泡横向行布局（头像+
   // 内容列）；exec 执行窗口/委派任务卡保持原纵向全宽（身份在窗口顶部身份卡/
   // 卡头，无需头像）。T33-C6（2026-12-03 用户验收否决桌面头像）：微信式
-  // 头像只在移动端（≤768）——桌面回归键鼠习惯通用 AI 聊天形态（无头像、
-  // 无边框），手机端保留微信式。
   // T65（2026-12-11 用户拍板）：AI 头像不再放气泡左侧——上移到气泡上方
-  // 身份行（「跟现在的小元一样」）：AI 行改纵向（身份行在上、气泡在下），
-  // 用户行保持横向（头像在气泡右侧，微信式）。头像本体换吉祥物图标
-  // （见 Avatars.tsx）；生成中头像带光环脉冲（生命感动效）。
-  const showAvatar = !isExec && !isDelegation && isMobile
+  // 身份行（「跟现在的小元一样」）：AI 行纵向（身份行在上、气泡在下），
+  // 头像本体换吉祥物图标（见 Avatars.tsx）；生成中头像带光环脉冲（生命感动效）。
+  // T65 二次修正（2026-12-12 用户纠正「用户头像和名字在气泡上面」）：用户行
+  // 与 AI 完全同构——身份行（头像+名字）上置、气泡在下（此前「头像侧置气泡
+  // 右缘、微信式不署名」为理解偏差，用户实机纠正）
   // T65 动效：本气泡正在生成（流式或首答 loading）→ 身份行头像光环
   const thinking = !isUser && (isStreaming || (loading && isLast))
   return (
@@ -811,39 +818,41 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
       style={{
       marginBottom: isExec ? 10 : 14,
       display: 'flex',
-      // T65（2026-12-11）：AI 头像上置身份行——AI 行改纵向（身份行在上、
-      // 气泡在下，与桌面同构）；用户行保持横向微信式——靠右=row-reverse
-      //（头像在气泡右侧外缘），靠左=row（头像先行）；桌面列式由外层
-      // alignItems 控制
-      flexDirection: showAvatar ? (isUser ? (bubbleAlign === 'left' ? 'row' : 'row-reverse') : 'column') : 'column',
+      // T65 二次修正（2026-12-12）：用户行与 AI 同构——全部纵向（身份行在上、
+      // 气泡在下）；此前用户行横向微信式（头像侧置右缘）为理解偏差
+      flexDirection: 'column',
       // T47 v2（2026-12-07 用户追加「太短的也不要全铺」）：列随内容自适应——
       // 短消息紧凑不铺满，长消息撑到消息列上限。★对齐必须作用在外层列：
       // 外层 alignItems 决定内列「收缩到内容宽度」后摆在左缘还是右缘——
       // 若写死 flex-start，内列恰好只有气泡宽，内层 alignItems 全是空操作
       //（T47 二次反馈 2026-12-07 用户实测「靠左靠右点了没反应」的真凶）。
-      // 移动端用户行式保持底部对齐（头像与气泡底线平齐）
-      alignItems: showAvatar ? (isUser ? 'flex-end' : 'flex-start') : (isUser ? (bubbleAlign === 'left' ? 'flex-start' : 'flex-end') : 'flex-start'),
-      gap: showAvatar && isUser ? 10 : undefined,
+      alignItems: isUser ? (bubbleAlign === 'left' ? 'flex-start' : 'flex-end') : 'flex-start',
       maxWidth: '100%',
       minWidth: 0,  // 溢出修复：防止行内 flex 链把整页撑出横向滚动
     }}>
       {menuOpen && (mobileMenuItems.length > 0 || mobileMoreItems.length > 0) && (
         <MobileSheetMenu items={mobileMenuItems} moreItems={mobileMoreItems} onClose={closeMobileMenu} />
       )}
-      {/* T65（2026-12-11）：用户头像始终先行——row（靠左）头像在左、
-          row-reverse（靠右）翻转后头像在右。旧实现靠右时头像放内列之后
-          （「row-reverse 无需动 DOM」），翻转后实际渲染在气泡左侧（D3 违例，
-          DOM 断言实测 x=123 < 气泡 x=236），改为头像统一首子项 */}
-      {showAvatar && isUser && <UserAvatar avatar={user?.avatar} name={user?.display_name || user?.username} size={30} />}
       <div style={{
         display: 'flex',
         flexDirection: 'column',
         // T47 v2：气泡按内容自适应（短消息不铺满），用户侧按位置设置（默认靠右）、AI 侧靠左
         alignItems: !isExec && isUser ? (bubbleAlign === 'left' ? 'flex-start' : 'flex-end') : 'flex-start',
-        // T65：AI 头像上置后释放原 40px 偏移——AI 满宽；用户行式仍让出头像位
-        maxWidth: showAvatar && isUser ? 'calc(100% - 40px)' : '100%',
+        // T65 二次修正（2026-12-12）：用户身份行同在上方——不再让出侧置头像位
+        maxWidth: '100%',
         minWidth: 0,
       }}>
+      {/* T65 二次修正（2026-12-12 用户纠正「用户头像和名字在气泡上面」）：
+          用户身份行（头像+名字）上置，与 AI 身份行同构 */}
+      {isUser && !isExec && !isDelegation && user && (
+        <div style={{
+          fontSize: 12, fontWeight: 600, marginBottom: 4, marginRight: 2,
+          color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6,
+        }}>
+          <UserAvatar avatar={user?.avatar} name={user?.display_name || user?.username} size={26} />
+          {user.display_name || user.username}
+        </div>
+      )}
       {agent && !msg.windowKind && (
         <div style={{
           fontSize: 12, fontWeight: 600, marginBottom: 4, marginLeft: 2,
@@ -929,7 +938,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
           )}
         </div>
       )}
-      {/* 用户昵称行已移除（T33-C1 头像化：头像即身份，微信式不重复署名） */}
+      {/* 用户昵称已并入上置身份行（T65 二次修正 2026-12-12：头像+名字在气泡上方，与 AI 同构） */}
 
       <div ref={bubbleRef} className={'chat-msg-bubble' + (isLast ? ' bubble-in' : '')} style={{
         position: 'relative',

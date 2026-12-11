@@ -632,10 +632,11 @@ async def share_session(session_id: str, request: Request):
     if not msgs:
         raise HTTPException(status_code=400, detail="会话暂无内容，无法分享")
     title, kind = _session_meta(db, session_id)
-    # 多窗口 P0（2026-11-13，决策点 D4）：执行窗口是执行日志（终端输出/文件
-    # 操作过程），分享价值低且合规面窄——仅对话窗口会话可分享
-    if kind != "chat":
-        raise HTTPException(status_code=400, detail="执行窗口会话暂不支持分享")
+    # 多窗口 P0（2026-11-13，决策点 D4）曾被排除执行窗口（「执行日志分享价值低」）；
+    # T65 二次修正（2026-12-12 用户纠正「通用功能合并给 CC」）：CC/自动化窗口
+    # 放开分享（分享页说话人表已支持 claude/automation）；仅反馈窗口不分享
+    if kind not in ("chat", "claude", "automation"):
+        raise HTTPException(status_code=400, detail="该类型会话暂不支持分享")
     from yuanai_core.pure.beijing_time import beijing_now
     created = beijing_now().strftime("%Y-%m-%d %H:%M")
     _write_share(session_id, render_share_html(session_id, title, created, msgs))
@@ -679,8 +680,9 @@ async def share_message(session_id: str, msg_id: str, request: Request):
     db = get_db()
     verify_session_owner(db, session_id, uid)
     _, kind = _session_meta(db, session_id)
-    if kind != "chat":
-        raise HTTPException(status_code=400, detail="执行窗口会话暂不支持分享")
+    # T65 二次修正（2026-12-12）：CC/自动化窗口放开消息分享（同会话分享口径）
+    if kind not in ("chat", "claude", "automation"):
+        raise HTTPException(status_code=400, detail="该类型会话暂不支持分享")
     try:
         with db.session() as sess:
             rec = sess.query(AIChat).filter_by(session_id=session_id, msg_id=msg_id).first()
@@ -746,8 +748,9 @@ async def share_message_block(session_id: str, msg_id: str, index: str, request:
     db = get_db()
     verify_session_owner(db, session_id, uid)
     _, kind = _session_meta(db, session_id)
-    if kind != "chat":
-        raise HTTPException(status_code=400, detail="执行窗口会话暂不支持分享")
+    # T65 二次修正（2026-12-12）：CC/自动化窗口放开代码块分享（同会话分享口径）
+    if kind not in ("chat", "claude", "automation"):
+        raise HTTPException(status_code=400, detail="该类型会话暂不支持分享")
     try:
         with db.session() as sess:
             rec = sess.query(AIChat).filter_by(session_id=session_id, msg_id=msg_id).first()

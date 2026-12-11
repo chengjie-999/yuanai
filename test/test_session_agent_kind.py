@@ -1,7 +1,7 @@
 """
 多智能体窗口 P0 测试（2026-11-13）：会话 agent_kind 打标与执行窗口隔离。
 
-覆盖：创建打标/列表过滤/非法值 400/执行窗口跳过记忆折叠/执行窗口禁止分享/
+覆盖：创建打标/列表过滤/非法值 400/执行窗口跳过记忆折叠/执行窗口分享放开（T65 二次修正）/
 旧 @私聊会话标题推断回填（迁移 0031）。
 """
 import importlib
@@ -109,8 +109,8 @@ class TestSessionAgentKind:
             _cleanup(db, cc["session_id"])
             _cleanup(db, chat["session_id"])
 
-    def test_agent_session_share_rejected(self, client, auth_headers, db):
-        """执行窗口会话禁止分享（多窗口 D4）；对话窗口不受影响"""
+    def test_agent_session_share_allowed(self, client, auth_headers, db):
+        """执行窗口会话分享放开（T65 二次修正：通用功能合并给 CC）；对话窗口不受影响"""
         if not auth_headers:
             pytest.skip("需要有效登录凭据")
         cc = client.post("/api/v1/chat/session/new",
@@ -124,8 +124,9 @@ class TestSessionAgentKind:
                                                    "messages": msgs},
                         headers=auth_headers)
             resp = client.post(f"/api/v1/chat/share/{cc['session_id']}", headers=auth_headers)
-            assert resp.status_code == 400
-            assert "分享" in resp.json()["detail"]
+            assert resp.status_code == 200
+            assert "/api/v1/share/" in resp.json()["url"]
+            client.delete(f"/api/v1/chat/share/{cc['session_id']}", headers=auth_headers)
             # 对话窗口仍可分享（回归：分享功能不受 agent_kind 收口影响）
             client.post("/api/v1/chat/save", json={"session_id": chat["session_id"],
                                                    "messages": msgs},

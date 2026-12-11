@@ -80,6 +80,7 @@ python -m agent.main        # 或 --tray 托盘模式；exe 双击自动引导�
 | `plans/current-session.md` | 会话交接单（每次 commit 更新三行：当前任务/最近改动/下一步） |
 | `docs/acceptance-checklist.md` | 部署验收规范（2026-11-28 用户立规：每批交付给管理员的验收清单，通过才部署） |
 | `docs/audit-weekly.md` | 每周全面审查清单与执行记录（重复/bug/合规/UI/覆盖/文档六类，2026-12-09 立规） |
+| `docs/workflow.md` | 项目交付工作流全链（立项→开发→三道测试关卡→管理员拍板放量→交付，2026-12-11 定版） |
 
 ## 会话总结惯例
 

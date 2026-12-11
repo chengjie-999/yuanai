@@ -385,6 +385,9 @@ export function toSpeechText(text: string): string {
   t = stripIndentedCode(t)
   t = t.replace(/`[^`]*`/g, '')
   t = stripMarkdown(t)
+  // 引用标记 [N]（网络搜索引用编号，渲染为句尾上标）静默跳过不读
+  // （2026-12-11 用户反馈「朗读的时候他还读这个数字」）
+  t = t.replace(/\[\d+\]/g, '')
   // 表格残留行（含 | 分隔）→ 口语占位；连续表格行合并为一句
   // （2026-11-14 修复：此前每行一句，一张 N 行表格会连读 N 遍「这里有一张表格」）
   t = t.split('\n').reduce<string[]>((acc, ln) => {

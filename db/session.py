@@ -71,7 +71,8 @@ class AIChat(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     session_id = Column(String(36), nullable=False, index=True)
     role = Column(String(20), nullable=False)
-    content = Column(Text, nullable=False)
+    # MEDIUMTEXT（迁移 0026 已 ALTER；模型同口径，防 create_all 新建库回退 TEXT 64KB）
+    content = Column(Text().with_variant(MEDIUMTEXT, 'mysql'), nullable=False)
     images = Column(Text, nullable=True)
     sender = Column(String(32), default='')          # 说话人：user/orchestrator/analysis/...
     recipient = Column(String(32), default='')       # '' = 广播；否则定向
@@ -92,7 +93,8 @@ class AIChatArchive(Base):
     id = Column(Integer, primary_key=True, autoincrement=False)
     session_id = Column(String(36), nullable=False, index=True)
     role = Column(String(20), nullable=False)
-    content = Column(Text, nullable=False)
+    # MEDIUMTEXT：与热表 0026 口径一致（TEXT 64KB 会击穿 >64KB 归档消息）
+    content = Column(Text().with_variant(MEDIUMTEXT, 'mysql'), nullable=False)
     images = Column(Text, nullable=True)
     sender = Column(String(32), default='')
     recipient = Column(String(32), default='')

@@ -344,6 +344,90 @@ def test_chat_job_error_marks_failed_and_sends_error_event():
     assert "本机炸了" in results[-1]["error"]
 
 
+def test_chat_job_final_flush_recovers_and_done(monkeypatch):
+    """2026-12-11 截断排查回归：末批 flush 连接失败重排队后重试补发成功——
+    尾部事件（含 done）不丢，result 正常 done（此前无人补发，桥接干等超时）"""
+    import httpx
+    from agent import job_poller
+    client = _client()
+    state = {"fails": 1}
+    streamed = []
+    results = []
+
+    async def fake_post(url, body, timeout=None):
+        if url.endswith("/stream"):
+            if state["fails"] > 0:
+                state["fails"] -= 1
+                raise httpx.ConnectError("网断了一下")
+            streamed.append(body)
+            return _Resp(200, {})
+        if url.endswith("/result"):
+            results.append(body)
+            return _Resp(200, {"ok": True})
+        raise AssertionError(f"意外请求: {url}")
+
+    client._post = fake_post
+
+    async def _nosleep(_s):
+        return None
+
+    monkeypatch.setattr(job_poller.asyncio, "sleep", _nosleep)
+
+    async def chat(req):
+        yield AgentEvent(type="token", data="尾部", request_id="c3")
+        yield AgentEvent(type="done", data="", request_id="c3")
+
+    client._on_chat_request = chat
+
+    async def main():
+        await client._run_chat_job(9, "c3", {"prompt": "hi"})
+
+    asyncio.run(main())
+    assert len(streamed) == 1  # 首次失败重排队，重试一次成功
+    assert [e["data"] for e in streamed[0]["events"]] == ["尾部", ""]
+    assert results[-1] == {"status": "done", "result": {"ok": True}, "error": ""}
+
+
+def test_chat_job_final_flush_always_fails_marks_failed(monkeypatch):
+    """2026-12-11 截断排查回归：末批 flush 重试 3 次仍失败 → 标 failed
+    （失败可感知，桥接走 error 终止；不假 done 静默丢尾）"""
+    import httpx
+    from agent import job_poller
+    client = _client()
+    attempts = []
+    results = []
+
+    async def fake_post(url, body, timeout=None):
+        if url.endswith("/stream"):
+            attempts.append(1)
+            raise httpx.ConnectError("网彻底断了")
+        if url.endswith("/result"):
+            results.append(body)
+            return _Resp(200, {"ok": True})
+        raise AssertionError(f"意外请求: {url}")
+
+    client._post = fake_post
+
+    async def _nosleep(_s):
+        return None
+
+    monkeypatch.setattr(job_poller.asyncio, "sleep", _nosleep)
+
+    async def chat(req):
+        yield AgentEvent(type="token", data="尾部", request_id="c4")
+        yield AgentEvent(type="done", data="", request_id="c4")
+
+    client._on_chat_request = chat
+
+    async def main():
+        await client._run_chat_job(9, "c4", {"prompt": "hi"})
+
+    asyncio.run(main())
+    assert len(attempts) == 4  # 首次 + 3 次重试
+    assert results[-1]["status"] == "failed"
+    assert "流式回传失败" in results[-1]["error"]
+
+
 # ── 事件路由 ────────────────────────────────────────────────────────────
 
 def test_send_event_routes_by_request_id():

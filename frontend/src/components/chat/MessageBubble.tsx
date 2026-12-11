@@ -107,6 +107,9 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [msg.content, msg.questions?.length],
   )
+  // 引用标记 [N] → 上标（2026-12-11）：仅消息含 search_web 工具调用时启用，
+  // 防普通消息里 arr[1] 类下标被误转（与下方 SourcesBlock 渲染同门槛）
+  const hasWebSources = (msg.toolCalls || []).some((tc) => (tc.name || '').startsWith('search_web'))
   const sender = !isUser ? (msg.sender || 'orchestrator') : null
   const agent = sender ? AGENT_CONFIG[sender] : null
   const isExec = variant === 'exec'
@@ -1102,7 +1105,8 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
                 性能成本），完成后按段切分——```html 围栏与完整 HTML 文档进沙箱
                 iframe 渲染，其余照旧 Markdown */}
             {(loading && isLast) ? (
-              <MarkdownContent content={cleanContent} onImageExpand={setExpandedImage} />
+              <MarkdownContent content={cleanContent} onImageExpand={setExpandedImage}
+                citeMode={hasWebSources} />
             ) : (
               splitSpecialBlocks(cleanContent).map((seg, si) => (
                 seg.type === 'html' ? (
@@ -1123,7 +1127,8 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
                       onShare={codeShare ? () => codeShare(seg.index! as number) : undefined} />
                   </BlockLongPress>
                 ) : (
-                  <MarkdownContent key={si} content={seg.value} onImageExpand={setExpandedImage} />
+                  <MarkdownContent key={si} content={seg.value} onImageExpand={setExpandedImage}
+                    citeMode={hasWebSources} />
                 )
               ))
             )}

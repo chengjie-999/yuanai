@@ -55,11 +55,13 @@ class _StreamSink:
                 or (time.monotonic() - self._last_flush) >= STREAM_FLUSH_INTERVAL):
             await self.flush()
 
-    async def flush(self, force: bool = False):
+    async def flush(self, force: bool = False) -> bool:
+        """返回 True=本批已确认发出（含 HTTP 非 200 丢弃路径）；False=连接失败
+        重排队（未确认，仍有待发事件）——终态 flush 据此决定重试或标 failed"""
         if not self.buffer:
-            return
+            return True
         if self._flushing:
-            return  # 上一批在飞（重发队列会重排），本轮跳过
+            return False  # 上一批在飞（重发队列会重排），本轮跳过
         self._flushing = True
         try:
             batch, self.buffer = self.buffer, []
@@ -71,16 +73,17 @@ class _StreamSink:
                 if r.status_code != 200:
                     logger.warning("流式回传 HTTP %s（job=%s，已推进 seq 不重发）",
                                    r.status_code, self.job_id)
+                return True
             except Exception as e:
                 # 连接类失败（未确认服务端收到）→ 事件重排队头，下次 flush 重发
                 import httpx
                 if isinstance(e, (httpx.HTTPError, OSError, asyncio.TimeoutError)):
                     logger.warning("流式回传失败，重排队: %s", e)
                     self.buffer = batch + self.buffer
-                else:
-                    raise
-            self._last_flush = time.monotonic()
+                    return False
+                raise
         finally:
+            self._last_flush = time.monotonic()
             self._flushing = False
 
 
@@ -430,8 +433,19 @@ class AgentJobClient:
                     failed = str(e)
                     await sink.push(error_event(str(e), request_id))
         finally:
-            await sink.flush(force=True)
+            # 末批 flush 兜底（2026-12-11 截断排查）：连接失败重排队后最多重试 3
+            # 次补发——此前重排队的尾部事件（可能含 done）无人再发，SSE 桥干等
+            # 300s 报「响应中断」，前端只见半截回答；仍失败则标 failed（失败
+            # 可感知：桥接走 error 事件终止，而不是假 done + 丢尾）
+            ok = await sink.flush(force=True)
+            for _ in range(3):
+                if ok:
+                    break
+                await asyncio.sleep(1.0)
+                ok = await sink.flush(force=True)
             self._sinks.pop(request_id, None)
+            if not ok and failed is None:
+                failed = "流式回传失败：服务端未收到完整回答"
             await self._post_result(job_id, "failed" if failed else "done",
                                     {"ok": failed is None}, failed or "")
 

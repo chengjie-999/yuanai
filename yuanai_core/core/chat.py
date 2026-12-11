@@ -191,11 +191,16 @@ async def _deepseek_agent_stream(
             # AsyncOpenAI 绕过 langchain 回调，on_llm_end 不触发，用量必须
             # 在此显式记账（2026-10-22 修复：DeepSeek 主模型用量此前从未入账，
             # 成本分析里只剩豆包的数据）
+            # B4 截断修复补漏（2026-12-11 排查结论）：未设 max_tokens 时 DeepSeek
+            # 网关默认 4096，长回答被 finish_reason=length 硬切——B4 只在
+            # get_llm（LangGraph 路径）设了 8192，本原始通道绕过 get_llm 重建
+            # 客户端，参数丢失导致主路径漏修；此处显式对齐（deepseek 系上限 8K）
             stream = await client.chat.completions.create(
                 model=model_name,
                 messages=messages,
                 tools=openai_tools or None,
                 temperature=temperature,
+                max_tokens=getattr(llm, "max_tokens", None) or 8192,
                 extra_body=extra_body,
                 stream=True,
                 stream_options={"include_usage": True},

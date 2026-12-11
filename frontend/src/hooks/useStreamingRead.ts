@@ -66,6 +66,9 @@ export function useStreamingRead(sender: string) {
   // 行首空白跨 feed 累积再判定——慢速揭示下缩进可能被切成多段）
   const inIndentRef = useRef(false)
   const wsRef = useRef<string | null>('')  // 行首空白累积（null=已离开行首）
+  // 引用标记 [N] 状态机（2026-12-11）：句尾引用编号不读（与整段朗读同口径）；
+  // 尾部疑似被 token 拆开的 [ / [1 扣 carry 等下一段拼接再判，finish 时残留丢弃
+  const citeCarryRef = useRef('')
 
   const stop = useCallback(() => {
     seqRef.current += 1
@@ -75,6 +78,7 @@ export function useStreamingRead(sender: string) {
     carryRef.current = ''
     inIndentRef.current = false
     wsRef.current = ''
+    citeCarryRef.current = ''
     finishingRef.current = false
     pendingCharsRef.current = 0
     setStreamingActive(false)
@@ -139,6 +143,20 @@ export function useStreamingRead(sender: string) {
       })
   }, [sender, pump, maybeComplete])
 
+  // 引用标记剥离（2026-12-11）：[N] 不读——尾部疑似被拆开的 [ / [1（前一字符
+  // 非字母数字，arr[1] 类下标不扣）留 carry 等下一段；完成的 [N] 直接剔除
+  const stripCiteFeed = useCallback((raw: string): string => {
+    let text = citeCarryRef.current + raw
+    citeCarryRef.current = ''
+    const tail = text.match(/\[\d*$/)
+    if (tail && tail.index !== undefined
+        && (tail.index === 0 || !/[\w]/.test(text[tail.index - 1]))) {
+      citeCarryRef.current = text.slice(tail.index)
+      text = text.slice(0, tail.index)
+    }
+    return text.replace(/(?<![\w])\[\d+\]/g, '')
+  }, [])
+
   // T47 二次反馈：缩进代码行剥离——围栏状态机的输出再过缩进状态机
   const stripIndentFeed = useCallback((raw: string): string => {
     let out = ''
@@ -197,8 +215,8 @@ export function useStreamingRead(sender: string) {
       out += rest
       break
     }
-    return stripIndentFeed(out)
-  }, [stripIndentFeed])
+    return stripCiteFeed(stripIndentFeed(out))
+  }, [stripIndentFeed, stripCiteFeed])
 
   const feed = useCallback((delta: string) => {
     if (!delta) return
@@ -245,6 +263,7 @@ export function useStreamingRead(sender: string) {
     inFenceRef.current = false  // 消息读完，围栏状态清空（下条消息开头文字不被吞）
     inIndentRef.current = false
     wsRef.current = ''
+    citeCarryRef.current = ''  // 残留的未闭合引用标记不读
     const rest = bufRef.current.trim()
     bufRef.current = ''
     finishingRef.current = true

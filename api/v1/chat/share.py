@@ -74,6 +74,48 @@ def _strip_meta(content: str) -> str:
     return content or ""
 
 
+def _meta_of(content: str) -> tuple:
+    """(meta, 正文)——META 前缀解析（无前缀/坏 JSON 兜底 ({}, 原文)）"""
+    try:
+        from yuanai_core.core.message import split_meta
+        return split_meta(content or "")
+    except Exception:
+        return {}, content or ""
+
+
+def _has_web_sources(meta: dict) -> bool:
+    """消息是否含 search_web 工具调用（引用标记 [N] → 上标的门槛，与聊天气泡同口径）"""
+    for tc in meta.get("t") or []:
+        if isinstance(tc, dict) and str(tc.get("name") or "").startswith("search_web"):
+            return True
+    return False
+
+
+# ==================== 引用标记 [N] → 上标（2026-12-11 用户反馈） ====================
+# 网络搜索回答句尾引用编号渲染为上标（豆包/ChatGPT/Perplexity 同款形态），
+# 与聊天气泡 MarkdownContent citeTransform 同口径；fence + 行内代码掩码防误转
+_CITE_RE = re.compile(r"(?<![\w])\[(\d+)\]")
+_INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+
+
+def _cite_transform(text: str) -> str:
+    """[N] → [N](cite:N)（仅消息含 search_web 工具调用时启用）——
+    渲染器把 cite: 链接转 <sup>"""
+    masks: list = []
+
+    def _mask(m):
+        masks.append(m.group(0))
+        return "\x00C%d\x00" % (len(masks) - 1)
+
+    masked = _SPECIAL_FENCE_RE.sub(_mask, text)
+    masked = _FENCE_ANY_RE.sub(_mask, masked)
+    masked = _INLINE_CODE_RE.sub(_mask, masked)
+    out = _CITE_RE.sub(lambda m: "[\\[%s\\]](cite:%s)" % (m.group(1), m.group(1)), masked)
+    for i, s in enumerate(masks):
+        out = out.replace("\x00C%d\x00" % i, s)
+    return out
+
+
 # P1-4（2026-11-09）：说话人标签 + 身份色（对齐聊天界面 AGENT_CONFIG）
 _SENDER_META = {
     "orchestrator": ("小元AI", "#2563eb"),
@@ -151,6 +193,7 @@ def _render_page(title: str, share_id: str, created_at: str, body_html: str,
   .bubble code {{ background:#f1f5f9; padding:1px 4px; border-radius:3px;
              font-size:12.5px; font-family:Consolas,Menlo,monospace; }}
   .bubble a {{ color:#2563eb; }}
+  .bubble sup.cite {{ font-size:.7em; font-weight:600; color:#2563eb; line-height:1; margin-left:1px; }}
   .bubble table {{ border-collapse:collapse; margin:6px 0; font-size:13px;
              display:block; overflow-x:auto; max-width:100%; }}
   .bubble th,.bubble td {{ border:1px solid #e2e8f0; padding:6px 10px; }}
@@ -273,11 +316,48 @@ def _code_fence_rule(self, tokens, idx, options, env):
 
 
 def _link_open_rule(self, tokens, idx, options, env):
-    """链接一律新标签打开（对齐聊天气泡 a 组件 target=_blank）"""
+    """链接一律新标签打开（对齐聊天气泡 a 组件 target=_blank）；
+    cite: 引用链接已被 core 规则改写为 <sup>，直接放行不再加链接属性"""
     token = tokens[idx]
+    if token.tag != "a":
+        return self.renderToken(tokens, idx, options, env)
     token.attrSet("target", "_blank")
     token.attrSet("rel", "noreferrer")
     return self.renderToken(tokens, idx, options, env)
+
+
+def _cite_links_core(state):
+    """cite: 内链改写（2026-12-11）：link_open/link_close 配对转 <sup>——渲染为
+    句尾引用上标（与聊天气泡 MarkdownContent cite: 拦截同口径），避免开放口
+    变成可点击外链（cite: 不是合法 URL）"""
+
+    def _walk(tokens):
+        for t in tokens:
+            children = list(getattr(t, "children", None) or [])
+            i = 0
+            while i < len(children):
+                c = children[i]
+                if c.type == "link_open" and str(c.attrGet("href") or "").startswith("cite:"):
+                    c.tag = "sup"
+                    c.attrs.pop("href", None)
+                    c.attrSet("class", "cite")
+                    depth = 1
+                    j = i + 1
+                    while j < len(children):
+                        if children[j].type == "link_open":
+                            depth += 1
+                        elif children[j].type == "link_close":
+                            depth -= 1
+                            if depth == 0:
+                                children[j].tag = "sup"
+                                break
+                        j += 1
+                    i = j + 1
+                else:
+                    i += 1
+            _walk(children)
+
+    _walk(state.tokens)
 
 
 def _md_renderer() -> "MarkdownIt":
@@ -291,16 +371,20 @@ def _md_renderer() -> "MarkdownIt":
     tasklists_plugin(md, enabled=False)
     md.add_render_rule("fence", _code_fence_rule)
     md.add_render_rule("link_open", _link_open_rule)
+    md.core.ruler.push("cite_links", _cite_links_core)
     return md
 
 
 _MD = _md_renderer()
 
 
-def _md_html(text: str) -> str:
-    """markdown 段 → HTML（空段/纯空白返回空串）"""
+def _md_html(text: str, cites: bool = False) -> str:
+    """markdown 段 → HTML（空段/纯空白返回空串）；cites=True（消息含
+    search_web 工具调用）时先把 [N] 引用编号转 cite: 内链再渲染为上标"""
     if not text or not text.strip():
         return ""
+    if cites:
+        text = _cite_transform(text)
     return _MD.render(text).strip()
 
 
@@ -383,13 +467,15 @@ def _content_html(content: str) -> str:
     """消息正文 → 分享页 HTML（2026-11-29 对齐聊天气泡渲染）：```svg 围栏内嵌
     data URI 图片（img 上下文不执行脚本）；```html/```mermaid 围栏走沙箱
     iframe 直渲（同聊天气泡口径）；其余段落 GFM markdown（HTML 全量转义）；
-    超限/超量特殊围栏按源码代码块展示"""
-    text = _strip_meta(content or "")
+    超限/超量特殊围栏按源码代码块展示。2026-12-11：消息含 search_web 工具
+    调用时 [N] 引用编号渲染为上标（与聊天气泡同门槛同口径）"""
+    meta, text = _meta_of(content)
+    cites = _has_web_sources(meta)
     out = []
     last = 0
     n_svg = n_html = n_mmd = 0
     for m in _SPECIAL_FENCE_RE.finditer(text):
-        out.append(_md_html(text[last:m.start()]))
+        out.append(_md_html(text[last:m.start()], cites=cites))
         lang = m.group(1).lower()
         body = (m.group(2) or "").strip()
         rendered = False
@@ -414,7 +500,7 @@ def _content_html(content: str) -> str:
         if not rendered:
             out.append(_md_html(m.group(0)))
         last = m.end()
-    out.append(_md_html(text[last:]))
+    out.append(_md_html(text[last:], cites=cites))
     return "".join(out)
 
 

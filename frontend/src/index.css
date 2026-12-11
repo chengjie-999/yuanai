@@ -561,3 +561,30 @@ input, textarea, select {
   vertical-align: text-bottom; animation: stream-cursor-blink 1s steps(1) infinite;
 }
 @keyframes stream-cursor-blink { 50% { opacity: 0 } }
+
+/* T65（2026-12-11 用户「聊天缺少生命感」）动效三件套：
+   ①气泡入场 fade-up（仅最新一条气泡，ChatGPT web 新消息口径——历史加载
+     只动画 isLast 一条，不闪屏）②思考中三点跳动 ③AI 头像生成中光环脉冲
+   （Kimi/通义头像呼吸口径）；reduced-motion 全部关闭 */
+.bubble-in { animation: bubbleIn 0.18s ease-out; }
+@keyframes bubbleIn {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: none; }
+}
+.think-dot {
+  width: 3px; height: 3px; border-radius: 50%; margin-left: 2px;
+  background: var(--text-muted); display: inline-block;
+  animation: thinkPulse 1.2s ease-in-out infinite;
+}
+@keyframes thinkPulse {
+  0%, 80%, 100% { opacity: 0.2; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(-2px); }
+}
+.avatar-thinking { animation: avatarGlow 1.6s ease-in-out infinite; }
+@keyframes avatarGlow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.35); }
+  50% { box-shadow: 0 0 0 5px rgba(37, 99, 235, 0.10); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bubble-in, .think-dot, .avatar-thinking { animation: none !important; }
+}

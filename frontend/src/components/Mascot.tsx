@@ -1,5 +1,61 @@
-import { useState, useRef, useEffect } from 'react'
+import { useId, useState, useRef, useEffect } from 'react'
 import { useTheme } from '../contexts/ThemeContext'
+
+/** 小元AI 吉祥物球体 — 静态图标版（T65 消息头像/徽标复用）：
+    渐变球 + 呼吸光点 + 环绕轨道点（SVG 内建动画 = 天然生命感）。
+    渐变 id 用 useId 防多实例冲突（消息头像一屏可上百个）。 */
+export function MascotIcon({ size = 26, isDark }: { size?: number; isDark?: boolean }) {
+  const { isDark: themeDark } = useTheme()
+  const dark = isDark ?? themeDark
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '')
+  const gradId = `mascot-grad-${dark ? 'd' : 'l'}-${uid}`
+  return (
+    <svg viewBox="0 0 100 100" width={size} height={size} style={{ display: 'block' }}>
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
+          {dark
+            ? (<><stop offset="0%" stopColor="#93c5fd" /><stop offset="100%" stopColor="#3b82f6" /></>)
+            : (<><stop offset="0%" stopColor="#60a5fa" /><stop offset="100%" stopColor="#1d4ed8" /></>)}
+        </linearGradient>
+      </defs>
+      {dark && (<>
+        {/* Stars（同色系装饰点） */}
+        <circle cx="15" cy="20" r="1" fill="#93c5fd" opacity="0.35">
+          <animate attributeName="opacity" values="0.35;0.1;0.35" dur="3s" repeatCount="indefinite" />
+        </circle>
+        <circle cx="85" cy="16" r="1.2" fill="#93c5fd" opacity="0.3">
+          <animate attributeName="opacity" values="0.3;0.55;0.3" dur="2.5s" repeatCount="indefinite" />
+        </circle>
+        <circle cx="8" cy="62" r="0.8" fill="#93c5fd" opacity="0.25">
+          <animate attributeName="opacity" values="0.25;0.5;0.25" dur="3.5s" repeatCount="indefinite" />
+        </circle>
+        <circle cx="92" cy="72" r="1" fill="#93c5fd" opacity="0.3">
+          <animate attributeName="opacity" values="0.3;0.1;0.3" dur="2.8s" repeatCount="indefinite" />
+        </circle>
+      </>)}
+      {/* 光晕底座 */}
+      <circle cx="50" cy="50" r="44" fill={`url(#${gradId})`} opacity={dark ? 0.12 : 0.10} />
+      {/* 主体 — 单一渐变球（无拟人五官） */}
+      <circle cx="50" cy="52" r="32" fill={`url(#${gradId})`} />
+      <circle cx="50" cy="52" r="32" fill="none" stroke="#ffffff" strokeOpacity={dark ? 0.15 : 0.18} strokeWidth="1.5" />
+      {/* 中央核心 — 呼吸光点 */}
+      <circle cx="50" cy="52" r="9" fill="#ffffff" opacity={dark ? 0.35 : 0.30}>
+        <animate attributeName="r" values="8;11;8" dur="3.2s" repeatCount="indefinite" />
+        <animate attributeName="opacity" values={dark ? '0.25;0.45;0.25' : '0.20;0.40;0.20'} dur="3.2s" repeatCount="indefinite" />
+      </circle>
+      {/* 环绕轨道点 */}
+      {(dark ? [[14, 32], [86, 32], [22, 74], [78, 74]] : [[12, 30], [88, 30], [20, 76], [80, 76]]).map(([x, y], i) => (
+        <g key={i}>
+          <line x1={i < 2 ? (dark ? 28 : 26) : (dark ? 36 : 34)} y1={i < 2 ? (dark ? 42 : 40) : (dark ? 60 : 62)} x2={x} y2={y}
+            stroke={dark ? '#60a5fa' : '#3b82f6'} strokeWidth="3" strokeLinecap="round" />
+          <circle cx={x} cy={y} r={dark ? 4.5 : 5} fill={dark ? '#bfdbfe' : '#93c5fd'}>
+            <animate attributeName="opacity" values="0.45;0.85;0.45" dur={`${2.5 + i * 0.4}s`} repeatCount="indefinite" />
+          </circle>
+        </g>
+      ))}
+    </svg>
+  )
+}
 
 /** 小元AI 吉祥物 — 欢迎页和登录页共享，点击切换暗色/亮色模式 */
 export default function Mascot({ size = 80 }: { size?: number }) {
@@ -48,76 +104,7 @@ export default function Mascot({ size = 80 }: { size?: number }) {
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setBubble(true) } }}
       aria-label={`切换主题，当前为${isDark ? '暗色' : '亮色'}模式`}
     >
-      {isDark ? (
-        <svg viewBox="0 0 100 100" width={size} height={size}>
-          <defs>
-            <linearGradient id="mascot-grad-d" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#93c5fd" />
-              <stop offset="100%" stopColor="#3b82f6" />
-            </linearGradient>
-          </defs>
-          {/* Stars（同色系装饰点） */}
-          <circle cx="15" cy="20" r="1" fill="#93c5fd" opacity="0.35">
-            <animate attributeName="opacity" values="0.35;0.1;0.35" dur="3s" repeatCount="indefinite" />
-          </circle>
-          <circle cx="85" cy="16" r="1.2" fill="#93c5fd" opacity="0.3">
-            <animate attributeName="opacity" values="0.3;0.55;0.3" dur="2.5s" repeatCount="indefinite" />
-          </circle>
-          <circle cx="8" cy="62" r="0.8" fill="#93c5fd" opacity="0.25">
-            <animate attributeName="opacity" values="0.25;0.5;0.25" dur="3.5s" repeatCount="indefinite" />
-          </circle>
-          <circle cx="92" cy="72" r="1" fill="#93c5fd" opacity="0.3">
-            <animate attributeName="opacity" values="0.3;0.1;0.3" dur="2.8s" repeatCount="indefinite" />
-          </circle>
-          {/* 光晕底座 */}
-          <circle cx="50" cy="50" r="44" fill="url(#mascot-grad-d)" opacity="0.12" />
-          {/* 主体 — 单一渐变球（无拟人五官） */}
-          <circle cx="50" cy="52" r="32" fill="url(#mascot-grad-d)" />
-          <circle cx="50" cy="52" r="32" fill="none" stroke="#ffffff" strokeOpacity="0.15" strokeWidth="1.5" />
-          {/* 中央核心 — 呼吸光点 */}
-          <circle cx="50" cy="52" r="9" fill="#ffffff" opacity="0.35">
-            <animate attributeName="r" values="8;11;8" dur="3.2s" repeatCount="indefinite" />
-            <animate attributeName="opacity" values="0.25;0.45;0.25" dur="3.2s" repeatCount="indefinite" />
-          </circle>
-          {/* 环绕轨道点 */}
-          {[[14,32],[86,32],[22,74],[78,74]].map(([x,y],i)=>(
-            <g key={i}>
-              <line x1={i<2?28:36} y1={i<2?42:60} x2={x} y2={y} stroke="#60a5fa" strokeWidth="3" strokeLinecap="round" />
-              <circle cx={x} cy={y} r="4.5" fill="#bfdbfe">
-                <animate attributeName="opacity" values="0.45;0.85;0.45" dur={`${2.5+i*0.4}s`} repeatCount="indefinite" />
-              </circle>
-            </g>
-          ))}
-        </svg>
-      ) : (
-        <svg viewBox="0 0 100 100" width={size} height={size}>
-          <defs>
-            <linearGradient id="mascot-grad-l" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#60a5fa" />
-              <stop offset="100%" stopColor="#1d4ed8" />
-            </linearGradient>
-          </defs>
-          {/* 光晕底座 */}
-          <circle cx="50" cy="50" r="44" fill="url(#mascot-grad-l)" opacity="0.10" />
-          {/* 主体 — 单一渐变球（无拟人五官） */}
-          <circle cx="50" cy="52" r="32" fill="url(#mascot-grad-l)" />
-          <circle cx="50" cy="52" r="32" fill="none" stroke="#ffffff" strokeOpacity="0.18" strokeWidth="1.5" />
-          {/* 中央核心 — 呼吸光点 */}
-          <circle cx="50" cy="52" r="9" fill="#ffffff" opacity="0.30">
-            <animate attributeName="r" values="8;11;8" dur="3.2s" repeatCount="indefinite" />
-            <animate attributeName="opacity" values="0.20;0.40;0.20" dur="3.2s" repeatCount="indefinite" />
-          </circle>
-          {/* 环绕轨道点 */}
-          {[[12,30],[88,30],[20,76],[80,76]].map(([x,y],i)=>(
-            <g key={i}>
-              <line x1={i<2?26:34} y1={i<2?40:62} x2={x} y2={y} stroke="#3b82f6" strokeWidth="3" strokeLinecap="round" />
-              <circle cx={x} cy={y} r="5" fill="#93c5fd">
-                <animate attributeName="opacity" values="0.45;0.85;0.45" dur={`${2.5+i*0.4}s`} repeatCount="indefinite" />
-              </circle>
-            </g>
-          ))}
-        </svg>
-      )}
+      <MascotIcon size={size} />
 
       {/* 对话气泡 — 显示在右侧 */}
       {bubble && (

@@ -71,3 +71,8 @@
 ## 2026-12-11 批次教训（引用上标 + 截断全链路排查）
 
 49. **「修复落错路径」= 修了没修的等价物——排查要沿真实调用链走，不能看参数名猜生效**（2026-12-11 消息截断「一直修不好」根因）：B4（2026-10-29）给 `get_llm` 设了 `max_tokens=8192` 治 DeepSeek 网关默认 4096 硬切，但云端主模型 deepseek-flash 走 `_deepseek_agent_stream` 原始通道——它绕过 get_llm **重建 AsyncOpenAI**（为记账），get_llm 里的参数在重建处被丢弃，主路径从未修到（原始通道无 max_tokens → 网关默认 4096 → 长回答 finish_reason=length 硬切，只有「继续生成」兜底按钮救场）。定稿三条：①修 LLM 参数类问题先画「哪些入口真在走哪条链路」——本项目有 LangGraph / DeepSeek 原始 / 豆包 / Claude 循环四条通道，参数不共享；②原始通道补 `max_tokens=getattr(llm, "max_tokens", None) or 8192`（尊重显式配置 + 对齐 B4 口径）；③同批排查顺带修的三个截断面：归档冷表 content 建表用 TEXT 64KB（与热表 0026 的 MEDIUMTEXT 不一致，>64KB 归档即炸——冷热表列类型必须同口径，模型定义用 `Text().with_variant(MEDIUMTEXT, 'mysql')` 而非只靠迁移 ALTER）、job_poller 末批 flush 连接失败重排队后**无人补发**（尾部事件含 done 永久丢失 → SSE 桥干等 300s「响应中断」，定稿：末批 flush 有界重试 3 次、仍失败标 failed——失败可感知，假 done 静默丢尾最坑）、SSE 流组装/保存/读取/渲染四层确认无截断（TextDecoder stream 模式多字节安全、save 无 slice、get_chats 无切片）。
+
+## 2026-12-11 批次教训（T65 气泡 + 备注 mojibake）
+
+50. **Windows bash → Python argv 传中文 = mojibake 崩雷——上传类脚本的中文参数必须在入口层清洗，且已入库的历史数据要有修复脚本**（2026-12-11 用户指出 v20261128 版本备注整条乱码「ÐÞ¸´£º...」）：根因链——Git Bash 里 `python build_agent.py --note "中文"` 的 argv 中文被按 GBK 误读成 latin-1 mojibake，requests form 字段（UTF-8）和 FastAPI Form() 解析链路都无辜，乱码发生在 argv 进 Python 那一刻（内联 `python -c` 硬编码 UTF-8 字符串反而没事——v20261211 备注正常即此）。定稿三条：①`build_agent.py` 加 `_fix_mojibake`（latin-1 编码回字节再 GBK 解码 + CJK 特征判定，正常中文/ASCII 原样返回），version/note 入口统一过一遍；②新建 `scripts/fix_version_notes.py` 修已入库数据（--apply 才写回，versions.json 每次请求读文件改完即生效，无需重启；加 --path 支持测试）；③脚本 print 混排 mojibake 字符时 Windows GBK 控制台会 UnicodeEncodeError——脚本入口 `sys.stdout.reconfigure(encoding="utf-8", errors="replace")`。延伸：v20261128 乱码备注还原后正是 e6e0e93 的 certifi 打包修复说明——修数据前先确认乱码原文对应哪次 commit，避免把历史修复记录再传一遍。
+

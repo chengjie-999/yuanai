@@ -142,6 +142,26 @@ class _ProgressFile:
         return data
 
 
+def _fix_mojibake(s: str) -> str:
+    """Windows bash → Python argv 中文 mojibake 修复：GBK 字节被按 latin-1 读成
+    乱码（如「修复：」→「ÐÞ¸´£º」）。正常 UTF-8 中文/ASCII 原样返回。
+    教训：v20261128 备注曾整条乱码入库（2026-12-11 用户指出），
+    根因不在 requests（form 字段 UTF-8 无问题）而在 argv 传递层。"""
+    if not s:
+        return s
+    try:
+        raw = s.encode("latin-1")
+    except UnicodeEncodeError:
+        return s  # 含非 latin-1 字符 = 正常中文，未乱码
+    try:
+        fixed = raw.decode("gbk")
+    except UnicodeDecodeError:
+        return s
+    # 修复后出现 CJK 或原文本无 CJK 才采纳（ASCII 文本 fixed==s 无影响）
+    has_cjk = lambda t: any("一" <= ch <= "鿿" for ch in t)
+    return fixed if has_cjk(fixed) or not has_cjk(s) else s
+
+
 def _upload_one(server: str, token: str, version: str, note: str,
                 final_path: str, final_name: str, kind: str = "exe") -> bool:
     """单文件上传：POST /admin/agent-exe-upload（kind=exe 入版本清单并默认
@@ -215,7 +235,7 @@ def main() -> int:
     ap.add_argument("--note", default="", help="版本备注（随上传提交）")
     args = ap.parse_args()
 
-    version = args.version.strip() or datetime.now().strftime("%Y%m%d")
+    version = _fix_mojibake(args.version.strip()) or datetime.now().strftime("%Y%m%d")
     if not re.match(r"^[A-Za-z0-9._-]{1,32}$", version):
         print("版本号仅限字母/数字/._-（≤32 字符）")
         return 1
@@ -274,7 +294,7 @@ def main() -> int:
     if args.upload:
         return _upload_publish(args.upload.rstrip("/"),
                                args.token or os.environ.get("YUAN_ADMIN_TOKEN", ""),
-                               version, args.note, final_path, final_name,
+                               version, _fix_mojibake(args.note), final_path, final_name,
                                setup_path, f"yuanai-agent-setup-v{version}.exe")
     print("上传：后台「Agent 管理 → 发布新版本」填版本号 " + version +
           " 并拖入两个产物（裸 exe 先传，安装器后传）；或加 --upload 一键发布；"

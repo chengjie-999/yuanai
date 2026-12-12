@@ -94,7 +94,14 @@ export default function InputArea({ input, setInput, loading, handleSend, images
     tipTimerRef.current = window.setTimeout(() => setTip(''), 2000)
   }
   const hold = useHoldToTalk(
-    voiceBridge || { ensureSession: async () => '', onTranscript: async () => null, onSendText: () => {} },
+    // 兜底桥接只在 voiceBridge 缺失时兜住类型；此时按住条根本不渲染
+    // （showHoldBar 要求 !!voiceBridge）——onTranscript 抛错走 hook 终态
+    // 提示条（宁可说「暂不可用」也不假装「已保存」）
+    voiceBridge || {
+      ensureSession: async () => { throw new Error('语音暂不可用，请稍后再试') },
+      onTranscript: async () => { throw new Error('语音暂不可用，请稍后再试') },
+      onSendText: () => {},
+    },
     // 侧滑转文字：进输入框并拉起键盘可编辑（微信口径）。焦点走 effect 而非
     // rAF——转文字发生在 async 续延里，rAF 可能抢在 React 提交前执行，
     // textarea 还没挂载 focus 落空（键盘不弹）
@@ -104,6 +111,9 @@ export default function InputArea({ input, setInput, loading, handleSend, images
     (status) => flashTip(status),
   )
   // 键盘拉起状态（#36 微信式输入模型：按住条 ↔ textarea 切换依据）
+  // 已知限制：iOS 用键盘自带「收起」键关闭键盘不触发 blur——kbOpen 保持 true
+  // 按住条不自动回显（textarea 仍在、打字不受影响）。不做视觉视口高度反向
+  // 推断：iPad 悬浮键盘高度占比小，会误判键盘关闭把按住条切回来打断输入
   const [kbOpen, setKbOpen] = useState(false)
   // 拉起键盘的焦点标记（textarea 挂载后 focus；点按住条=kbOpen 切换、
   // 转文字=input 变化两条路径都走这里）
@@ -153,7 +163,16 @@ export default function InputArea({ input, setInput, loading, handleSend, images
   // 空输入+触屏+键盘未拉起+非生成中 → 按住条替换输入框（微信模型；
   // 转文字后 input 非空自动回到 textarea）
   const showHoldBar = isTouch && (agentKind === 'chat' || agentKind === 'feedback')
-    && !input.trim() && !loading && !kbOpen
+    && !input.trim() && !loading && !kbOpen && !!voiceBridge
+  // 按住中按住条被换掉（loading 翻转=AI 开始回复、转文字入框等）：按钮卸载后
+  // 指针事件全丢、松手无人处理 → 录音永不停麦克风常亮（孤儿录音）。条消失
+  // 时一律取消本次手势（cancelHold→档位 cancel→终态「已取消」提示条）
+  useEffect(() => {
+    if (showHoldBar) return
+    if (holdBarTimerRef.current) { window.clearTimeout(holdBarTimerRef.current); holdBarTimerRef.current = null }
+    holdBarHeldRef.current = false
+    if (hold.phase !== 'idle') hold.cancelHold()
+  }, [showHoldBar, hold])
   const [uploadType, setUploadType] = useState<'image' | 'dataset'>('image')
   const [uploadErr, setUploadErr] = useState('')
   // B1：本地上传的数据集卡片（名称/行数/列数，可移除）

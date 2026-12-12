@@ -371,10 +371,14 @@ def test_hold_to_talk_overlay_lifecycle_and_cancel(user_page):
         prev = cur
         page.wait_for_timeout(300)
     rows_before = page.locator(".chat-msg-row").count()
-    # ③ 长按 → 录音浮层（发送档）→ 上滑 >120px 取消档 → 松手取消
+    # ③ 长按 → 录音浮层（发送档）→ 上滑 80px 转文字档（60-120px 微信两档
+    # 全覆盖）→ 继续上滑 >120px 取消档 → 松手取消
     bar.dispatch_event("pointerdown", {"pointerId": 7, "pointerType": "touch",
                                        "clientY": 500, "bubbles": True})
     page.wait_for_selector("text=松开发送 · 上滑转文字 · 滑到顶取消", timeout=10000)
+    bar.dispatch_event("pointermove", {"pointerId": 7, "pointerType": "touch",
+                                       "clientY": 420, "bubbles": True})
+    page.wait_for_selector("text=松开转文字（进输入框编辑）", timeout=5000)
     bar.dispatch_event("pointermove", {"pointerId": 7, "pointerType": "touch",
                                        "clientY": 300, "bubbles": True})
     page.wait_for_selector("text=松开取消", timeout=5000)

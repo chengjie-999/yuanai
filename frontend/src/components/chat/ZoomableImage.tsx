@@ -32,9 +32,27 @@ export function ZoomViewport({ children, onClose }: {
   const lastPinchDist = useRef(0)
   const lastPinchScale = useRef(1)
   const containerRef = useRef<HTMLDivElement>(null)
+  const wrapRef = useRef<HTMLDivElement | null>(null)
+  const dragOffRef = useRef({ x: 0, y: 0 })
 
   const clampScale = (s: number) => Math.max(0.3, Math.min(s, 10))
   const atBase = () => scale <= 1.01
+
+  // 滚轮不穿透（2026-12-12 用户实测「放大滑动滚轮外面的聊天界面滚动」）：
+  // React 合成 wheel 挂在根级被动监听，stopPropagation 拦不住浏览器对冒泡链
+  // 上祖先滚动容器的默认滚动——挂原生非被动监听 preventDefault 截断。
+  // ★只 preventDefault 不 stopPropagation：React 合成 wheel 是根级委托，
+  // 原生 stopPropagation 会把事件拦在容器、根级合成处理器永不触发 →
+  // 缩放逻辑整个失效（探针实证徽章不出、transform 恒 scale(1)）。
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const onNativeWheel = (e: WheelEvent) => {
+      e.preventDefault()
+    }
+    el.addEventListener('wheel', onNativeWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onNativeWheel)
+  }, [])
 
   // 鼠标滚轮缩放（以光标位置为中心）
   const onWheel = useCallback((e: React.WheelEvent) => {
@@ -62,14 +80,23 @@ export function ZoomViewport({ children, onClose }: {
     lastPos.current = { x: e.clientX - offset.x, y: e.clientY - offset.y }
   }, [scale, offset])
 
+  // 拖拽丝滑（2026-12-12 用户实测卡顿）：拖拽中直写 wrapper transform——
+  // 无 setState 逐帧重渲染；松手一次性提交状态（徽章/重置仍读状态）
   const onMouseMove = useCallback((e: React.MouseEvent) => {
     if (!dragging) return
-    setOffset({ x: e.clientX - lastPos.current.x, y: e.clientY - lastPos.current.y })
-  }, [dragging])
+    const x = e.clientX - lastPos.current.x
+    const y = e.clientY - lastPos.current.y
+    dragOffRef.current = { x, y }
+    if (wrapRef.current) {
+      wrapRef.current.style.transform = `translate(${x}px, ${y}px) scale(${scale})`
+    }
+  }, [dragging, scale])
 
   const onMouseUp = useCallback(() => {
+    if (!dragging) return
     setDragging(false)
-  }, [])
+    setOffset(dragOffRef.current)
+  }, [dragging])
 
   // 点击空白关闭（未放大时）
   const onBackdropClick = useCallback((_e: React.MouseEvent) => {
@@ -176,8 +203,9 @@ export function ZoomViewport({ children, onClose }: {
         >重置缩放</button>
       )}
 
-      {/* 内容（transform 缩放/平移） */}
+      {/* 内容（transform 缩放/平移；拖拽中由 onMouseMove 直写 ref 保持丝滑） */}
       <div
+        ref={wrapRef}
         onClick={(e) => e.stopPropagation()}
         onMouseDown={onMouseDown}
         onDoubleClick={onDoubleClick}

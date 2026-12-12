@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import type { ChatMessage, ToolCall } from '../../types'
 import ToolCallCard from '../ToolCallCard'
 import TerminalView, { isTerminalCall } from './TerminalView'
-import MarkdownContent, { CodeBlock } from '../MarkdownContent'
+import MarkdownContent, { CodeBlock, COLLAPSE_LINES } from '../MarkdownContent'
 import { AGENT_CONFIG } from '../../config/agents'
 import { useTheme } from '../../contexts/ThemeContext'
 import { useIsMobile } from '../../hooks/useIsMobile'
@@ -12,7 +12,7 @@ import { voiceTtsStream, getStoredBubbleAlign } from '../../api'
 // 互为镜像——朗读中按钮显示「打断」点击即断；流式读启用时同样打断整段朗读。
 // 与 useStreamingRead 相互引用（函数声明提升 + 仅运行时调用，无循环初始化问题）
 import { stopOtherStreamingRead, isStreamingReadActive, onStreamingActiveChange } from '../../hooks/useStreamingRead'
-import { LoadingDots, addToken, toSpeechText, splitSpeechSegments, useSecuredUrl, splitSpecialBlocks, fmtTokens, downloadBlob, downloadTs, svgToPngBlob, injectBrandFooter, downloadImage, copyText } from './helpers'
+import { LoadingDots, addToken, toSpeechText, splitSpeechSegments, useSecuredUrl, splitSpecialBlocks, fmtTokens, downloadBlob, downloadTs, svgToPngBlob, injectBrandFooter, downloadImage, copyText, type ContentSegment } from './helpers'
 import { BarChartIcon, BotIcon, ClipboardIcon, PlanetIcon, LinkIcon, CheckIcon, CopyIcon, DownloadIcon, SpeakerIcon, EditIcon, FlagIcon, MoreHorizontalIcon } from '../icons'
 import { isZoomViewerOpen } from './ZoomableImage'
 import MobileSheetMenu, { type MobileMenuItem } from './MobileSheetMenu'
@@ -108,6 +108,46 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [msg.content, msg.questions?.length],
   )
+  // 长块抽底（2026-12-12 用户拍板「代码块渲染到气泡下面」+「是气泡外的底部」）：
+  // 正文文字照常从上到下；>15 行的代码/图表段抽到气泡外下方（保序），组件内部
+  // 走缩略图/迷你条形态；短块与 HTML 渲染块保持原位。流式期间返回 null（纯
+  // markdown 渲染，逐 token 正则切分有性能成本——沿用既有口径）。
+  const contentSegs = useMemo(() => {
+    if (loading && isLast) return null
+    const segs = splitSpecialBlocks(cleanContent)
+    const main: typeof segs = []
+    const tail: typeof segs = []
+    segs.forEach((seg) => {
+      const raw = seg.type === 'code' ? (seg.text || '') : (seg.value || '')
+      const long = (seg.type === 'mermaid' || seg.type === 'svg' || seg.type === 'code')
+        && raw.split('\n').length > COLLAPSE_LINES
+      ;(long ? tail : main).push(seg)
+    })
+    return { main, tail }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cleanContent, loading, isLast])
+  const renderSeg = (seg: ContentSegment, si: number) =>
+    seg.type === 'html' ? (
+      <InlineHtmlFrame key={si} html={seg.value} onShare={blockShare} />
+    ) : seg.type === 'mermaid' ? (
+      <MermaidBlock key={si} code={seg.value} onShare={blockShare} />
+    ) : seg.type === 'svg' ? (
+      <SvgBlock key={si} code={seg.value} onShare={blockShare} />
+    ) : seg.type === 'code' ? (
+      // 代码块粒度分享（2026-11-29）：普通代码围栏独立成段——长按
+      // 菜单「分享代码」只分享该块；块头分享图标同入口
+      <BlockLongPress key={si} ariaLabel="代码块"
+        menuItems={codeShare ? [{
+          label: '分享代码', icon: <LinkIcon size={16} />,
+          onClick: () => codeShare(seg.index! as number),
+        }] : []}>
+        <CodeBlock lang={seg.lang || 'code'} text={seg.text || ''}
+          onShare={codeShare ? () => codeShare(seg.index! as number) : undefined} />
+      </BlockLongPress>
+    ) : (
+      <MarkdownContent key={si} content={seg.value} onImageExpand={setExpandedImage}
+        citeMode={hasWebSources} />
+    )
   // 引用标记 [N] → 上标（2026-12-11）：仅消息含 search_web 工具调用时启用，
   // 防普通消息里 arr[1] 类下标被误转（与下方 SourcesBlock 渲染同门槛）
   const hasWebSources = (msg.toolCalls || []).some((tc) => (tc.name || '').startsWith('search_web'))
@@ -1169,33 +1209,11 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
             {/* HTML 直渲（2026-10-26）：流式期间走纯 markdown（逐 token 正则切分有
                 性能成本），完成后按段切分——```html 围栏与完整 HTML 文档进沙箱
                 iframe 渲染，其余照旧 Markdown */}
-            {(loading && isLast) ? (
+            {!contentSegs ? (
               <MarkdownContent content={cleanContent} onImageExpand={setExpandedImage}
                 citeMode={hasWebSources} />
             ) : (
-              splitSpecialBlocks(cleanContent).map((seg, si) => (
-                seg.type === 'html' ? (
-                  <InlineHtmlFrame key={si} html={seg.value} onShare={blockShare} />
-                ) : seg.type === 'mermaid' ? (
-                  <MermaidBlock key={si} code={seg.value} onShare={blockShare} />
-                ) : seg.type === 'svg' ? (
-                  <SvgBlock key={si} code={seg.value} onShare={blockShare} />
-                ) : seg.type === 'code' ? (
-                  // 代码块粒度分享（2026-11-29）：普通代码围栏独立成段——长按
-                  // 菜单「分享代码」只分享该块；块头分享图标同入口
-                  <BlockLongPress key={si} ariaLabel="代码块"
-                    menuItems={codeShare ? [{
-                      label: '分享代码', icon: <LinkIcon size={16} />,
-                      onClick: () => codeShare(seg.index! as number),
-                    }] : []}>
-                    <CodeBlock lang={seg.lang || 'code'} text={seg.text || ''}
-                      onShare={codeShare ? () => codeShare(seg.index! as number) : undefined} />
-                  </BlockLongPress>
-                ) : (
-                  <MarkdownContent key={si} content={seg.value} onImageExpand={setExpandedImage}
-                    citeMode={hasWebSources} />
-                )
-              ))
+              contentSegs.main.map((seg, si) => renderSeg(seg, si))
             )}
             {/* 流式打字光标（通用 AI 对话方案，2026-10-25）：生成中文本末尾闪烁 */}
             {loading && isLast && !!msg.content && !msg.error && (
@@ -1347,6 +1365,14 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
           </>
         )}
       </div>
+      {/* 气泡外底部块区（2026-12-12 用户拍板「是气泡外的底部」+「先横向排，
+          满了再纵向」）：长代码/图表块（>15 行）的缩略图/迷你条挂在气泡下方，
+          横向排满换行（flexWrap）；正文照常在气泡内从上到下 */}
+      {contentSegs && contentSegs.tail.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
+          {contentSegs.tail.map((seg, si) => renderSeg(seg, si))}
+        </div>
+      )}
       {/* 追问预测（2026-10-31 用户拍板）：放在聊天气泡外面——AI 预测用户接下来
           可能问的问题；普通/娱乐对话出现，coding/工具轮次不出 */}
       {!isUser && !loading && onFollowup && (msg.suggestions?.length || 0) > 0

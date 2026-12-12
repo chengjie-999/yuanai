@@ -8,7 +8,7 @@ import { useTheme } from '../../contexts/ThemeContext'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { downloadBlob, downloadTs, svgToPngBlob, injectBrandFooter, copyText, splitSpecialBlocks } from './helpers'
 import sanitizeSvg from './svgSanitize'
-import { LinkIcon, CheckIcon, CopyIcon, DownloadIcon, TerminalIcon, MaximizeIcon, BarChartIcon } from '../icons'
+import { LinkIcon, CheckIcon, CopyIcon, DownloadIcon, TerminalIcon, MaximizeIcon } from '../icons'
 import { ZoomViewer } from './ZoomableImage'
 import MobileSheetMenu, { type MobileMenuItem } from './MobileSheetMenu'
 import BlockLongPress from './BlockLongPress'
@@ -258,46 +258,61 @@ function SvgZoomViewer({ svg, dark, onClose }: { svg: string; dark: boolean; onC
       }}>
         {/* scoped 类名：style 标签是全局的，裸 svg 选择器会波及页面其它 SVG */}
         <style>{`.svz-viewer svg{width:100%!important;height:auto!important;max-height:85vh!important;display:block}`}</style>
-        {/* T23-P0（2026-11-22）：直渲前 sanitizeSvg 剥事件属性/伪协议/可执行元素 */}
-        <div dangerouslySetInnerHTML={{ __html: sanitizeSvg(svg) }} />
+        {/* T23-P0（2026-11-22）：直渲前 sanitizeSvg 剥事件属性/伪协议/可执行元素。
+            svg 为空=图表仍在渲染中（2026-12-12 渲染中点缩略图也立即开查看器，
+            渲染完自动换图）——占位文案，避免「点了没反应」 */}
+        {svg ? (
+          <div dangerouslySetInnerHTML={{ __html: sanitizeSvg(svg) }} />
+        ) : (
+          <div style={{ padding: '60px 24px', textAlign: 'center', fontSize: 13,
+                        color: dark ? '#64748b' : '#9ca3af' }}>图表渲染中…</div>
+        )}
       </div>
     </ZoomViewer>
   )
 }
 
-/* 图块简略条（2026-12-12 用户拍板「图块也要像代码块一样缩成简略图」）：长图
-   （源码 > COLLAPSE_LINES 行）气泡内不直渲，一行条 + 点击全屏大视图（渲染仍在
-   后台进行，块头 PNG/SVG 下载随时可用）；短图保持直渲（业界共识：小图折叠过度）。
-   与 MarkdownContent 代码迷你条同款口径（data-tip 同文案，探针同选择器） */
-function DiagramMiniBar({ label, lines, status, onOpen }: {
+/* 图块缩略图（2026-12-12 用户拍板「不是迷你条，是缩略图」）：长图
+   （源码 > COLLAPSE_LINES 行）气泡内渲染为缩小预览图 + 底部遮罩条提示，
+   点击全屏大视图（ZoomViewport 滚轮缩放/拖拽）；短图保持直渲（业界共识：
+   小图折叠过度）。渲染完成前显示占位（渲染中点缩略图也立即开查看器占位，
+   渲染完自动换图——避免「点了没反应」）。
+   data-tip 同文案「点击查看全貌」，探针同选择器。 */
+function DiagramThumb({ label, status, onOpen, children }: {
   label: string
-  lines: number
   status?: { text: string; danger?: boolean }
   onOpen: () => void
+  children?: React.ReactNode
 }) {
   return (
     <div className="yuan-tip" data-tip="点击查看全貌"
       onClick={onOpen}
       style={{
-        display: 'flex', alignItems: 'center', gap: 8, margin: 8,
-        padding: '7px 8px 7px 12px', borderRadius: 8, cursor: 'pointer',
-        border: '1px solid var(--border)', background: 'var(--bg-tertiary)',
-        minHeight: 36, transition: 'border-color 0.15s',
+        margin: 0, borderRadius: 8, cursor: 'zoom-in', position: 'relative',
+        overflow: 'hidden', border: '1px solid var(--border)',
+        background: 'var(--bg-primary)', transition: 'border-color 0.15s',
       }}
       onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--accent)' }}
       onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--border)' }}>
-      <BarChartIcon size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-      <span style={{ fontSize: 12, color: 'var(--text-muted)', flexShrink: 0 }}>{label}</span>
-      <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', flexShrink: 0 }}>{lines} 行</span>
-      <span style={{ flex: 1 }} />
-      {status && (
-        <span style={{ fontSize: 11.5, color: status.danger ? 'var(--danger)' : 'var(--text-muted)' }}>
-          {status.text}
-        </span>
+      {children || (
+        <div style={{
+          padding: '30px 16px', textAlign: 'center', fontSize: 12,
+          color: status?.danger ? 'var(--danger)' : 'var(--text-muted)',
+        }}>
+          {status ? status.text : '渲染中…'}
+        </div>
       )}
-      <span style={{ color: 'var(--text-muted)', display: 'flex', lineHeight: 1, padding: 4 }}>
-        <MaximizeIcon size={13} />
-      </span>
+      {/* 底部遮罩条：图块名 + 点击提示（pointerEvents none——点击整体开大图） */}
+      <div style={{
+        position: 'absolute', left: 0, right: 0, bottom: 0, height: 30,
+        background: 'linear-gradient(to top, rgba(0,0,0,0.6), transparent)',
+        display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end',
+        padding: '0 8px 6px', pointerEvents: 'none',
+      }}>
+        <span style={{ fontSize: 11, color: '#fff', display: 'flex', alignItems: 'center', gap: 4 }}>
+          <MaximizeIcon size={12} /> {status ? status.text : `${label} · 点击查看全貌`}
+        </span>
+      </div>
     </div>
   )
 }
@@ -312,7 +327,8 @@ export function MermaidBlock({ code, onShare }: { code: string; onShare?: () => 
   const [zoom, setZoom] = useState(false)
   const { isDark } = useTheme()
   const isMobile = useIsMobile()
-  // 长图简略形态（2026-12-12）：气泡内一行条，点击看全屏大图
+  // 长图简略形态（2026-12-12 用户拍板「不是迷你条，是缩略图」）：气泡内渲染缩小
+  // 预览图 + 底部遮罩条，点击看全屏大图（长块由 MessageBubble 层抽到气泡底部）
   const mermaidLines = code.split('\n')
   const foldable = mermaidLines.length > COLLAPSE_LINES
   useEffect(() => {
@@ -420,9 +436,18 @@ export function MermaidBlock({ code, onShare }: { code: string; onShare?: () => 
         }}>{code}</pre>
       )}
       {foldable ? (
-        <DiagramMiniBar label="图表" lines={mermaidLines.length}
+        <DiagramThumb label="图表"
           status={err ? { text: '图表语法错误', danger: true } : svg ? undefined : { text: '渲染中…' }}
-          onOpen={() => setZoom(true)} />
+          onOpen={() => setZoom(true)}>
+          {svg && (
+            <div style={{ padding: 10, display: 'flex', justifyContent: 'center' }}>
+              {/* scoped 类名：style 标签全局，限定 dthumb-svg 防波及页面其它 SVG */}
+              <style>{`.dthumb-svg svg{width:100%!important;height:auto!important;max-height:200px!important;display:block}`}</style>
+              <div className="dthumb-svg" style={{ width: 'min(100%, 320px)' }}
+                dangerouslySetInnerHTML={{ __html: sanitizeSvg(svg) }} />
+            </div>
+          )}
+        </DiagramThumb>
       ) : svg ? (
         <div onClick={() => setZoom(true)} title="点击放大" aria-label="点击放大图表"
           style={{ padding: 12, overflow: 'auto', display: 'flex', justifyContent: 'center', cursor: 'zoom-in' }}
@@ -432,8 +457,9 @@ export function MermaidBlock({ code, onShare }: { code: string; onShare?: () => 
           {err ? `图表语法错误：${err}` : '图表渲染中…'}
         </div>
       )}
-      {/* SVG 直渲 + 统一缩放（2026-11-03）：与图片同款滚轮缩放/拖拽/双击/捏合 */}
-      {zoom && svg && (
+      {/* SVG 直渲 + 统一缩放（2026-11-03）：与图片同款滚轮缩放/拖拽/双击/捏合。
+          渲染中点击缩略图也立即打开（svg 空→查看器显示渲染中占位，就绪后自动换图） */}
+      {zoom && (
         <SvgZoomViewer svg={svg} dark={isDark} onClose={() => setZoom(false)} />
       )}
     </BlockLongPress>
@@ -448,7 +474,8 @@ export function SvgBlock({ code, onShare }: { code: string; onShare?: () => void
   const [copied, setCopied] = useState(false)
   const [zoom, setZoom] = useState(false)
   const uri = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(code)))}`
-  // 长图简略形态（2026-12-12）：气泡内一行条，点击看全屏大图（与图表块同口径）
+  // 长图简略形态（2026-12-12 用户拍板「不是迷你条，是缩略图」）：气泡内渲染缩小
+  // 预览图 + 底部遮罩条，点击看全屏大图（长块由 MessageBubble 层抽到气泡底部）（与图表块同口径）
   const svgLines = code.split('\n')
   const foldable = svgLines.length > COLLAPSE_LINES
   const copy = () => {
@@ -538,7 +565,12 @@ export function SvgBlock({ code, onShare }: { code: string; onShare?: () => void
         }}>{code}</pre>
       )}
       {foldable ? (
-        <DiagramMiniBar label="SVG 图形" lines={svgLines.length} onOpen={() => setZoom(true)} />
+        <DiagramThumb label="SVG 图形" onOpen={() => setZoom(true)}>
+          <div style={{ padding: 10, display: 'flex', justifyContent: 'center' }}>
+            <img src={uri} alt="SVG 图形"
+              style={{ maxWidth: 'min(100%, 320px)', maxHeight: 200, display: 'block' }} />
+          </div>
+        </DiagramThumb>
       ) : (
         <div style={{ padding: 12, display: 'flex', justifyContent: 'center', overflow: 'auto' }}>
           <img src={uri} alt="SVG 图形" style={{ maxWidth: '100%', cursor: 'zoom-in' }}

@@ -49,6 +49,7 @@
 |------|------|----------|
 | 2026-12-08 当周 | 2026-12-09 | 立规日。基础项已随 T56/T57/T58 批次完成：全量 pytest 1607 绿 3 skip + E2E 19 绿 2 skip + tsc/build 绿；完整六类清单自下周起逐项执行并登记 |
 | 2026-12-12 当周 | 2026-12-12 | **首跑完整六类清单**（详见文末挂账表）。①重复代码：三代理报告 11 项按收益排序，top1=VoiceCall↔useHoldToTalk 合并（入 #36 批次）；已立即处置：删死代码 ModelSelector.tsx / agent/audit（T42 退役零引用）/ agent/tools/selenium_tools（退役空壳）+ [htalk-debug] 日志 + @volcengine/rtc 死依赖；TableChart 复查为活代码（MarkdownContent lazy 引用）不删。②Bug：全量 pytest 1698 绿（3 fail 2 error 单跑全绿=测试隔离互踢，挂账）；配对测试 17 绿（新增一次性消费回归锁 ×2）；jobs/pairing/job_poller 43 绿；前端 tsc+build 绿；E2E 跑法见挂账。③合规：【高】pair_code 永久保留→一次性消费+绑定窗口爆破计数；wss 护栏下沉 `_http_base`/AgentJobClient（托盘自动覆盖）；LIKE 通配转义；/auth/cost 走 get_user_balance 单点；文档漂移 13 处修复（orchestrator/automation/claude_code 三卡、CLAUDE.md T22 白名单、README jobs/pairing/Tab 22 个/ws://、architecture 模型名+工具数+目录、features 工具数、backend-conventions ws://+开关清单、ModelsTab 退役标签）。④UI：AI 松散修复（容器禁 pre-wrap + p/li 作用域恢复）DOM 实测 31px→4px；Mascot SMIL `animate=isLast` + reduced-motion 一票否决；用户气泡 E2E 几何回归锁。⑤覆盖盲区：E2E 两偶发红修复（todo_card 锚 `.todo-card`、user_bubble_align 发消息竞速）；配对安全回归锁 ×2。⑥文档：lessons.md 新增 #56-61 六条教训、本执行记录表登记。 |
+| 2026-12-12 当周 | 2026-12-12 | **二跑——覆盖 T67/#36 增量**（首跑后新增的 6 commit 批次）。①重复代码：vite.config.ts server/preview 双份代理合并共享 `apiProxy`；E2E 输入等待选择器三处重复合并 `_input_ready_selector(viewport)` 助手。②Bug：三绿——全量 pytest 1704 绿 3 skip + E2E preview 20 绿 2 skip + tsc/build 双绿（四组 vendor chunk 产出确认）；挂账扫尾无新增；lessons #65/#68/#69 已录。③合规四查：依赖漂移（npm npmmirror ✓、lockfile 零外网 ✓）、单事实源（docs 无过期 vite/python:3.10 提法 ✓、features.md #36 最新口径 ✓）、权限（agent_docs 白名单查表防穿越 + 凭据文档 403 先于 304 ✓）、安全基线无新增。④UI：ErrorBoundary 合规（CSS 变量/role=alert/无 emoji）；#36 输入文件无 emoji；发现存量 `#fff` 硬编码 74 处（徽章/角标白字）→ 挂账。⑤覆盖盲区：A3 ErrorBoundary 无组件级单测（前端无组件测试基建）→ 挂账；A6 preview 稳定面由 E2E 三连绿覆盖 ✓。⑥文档：补建 docs/acceptance/2026-12-12-upgrade-batch.md（T67+#36 验收清单）；workflow.md ③ preview 口径已同步。 |
 
 ## 挂账表（2026-12-12 首跑登记）
 
@@ -59,3 +60,5 @@
 | UI 挂账（按住说话 idle 状态提示不可见、手机输入交互未按「点=键盘/长按=语音/侧滑=编辑」规格） | ④UI | #35/#36 批次 |
 | 用户反馈「气泡/松散」=生产版本滞后于修复提交 | ④UI | 本批修复待部署验收（部署由用户执行） |
 | retrieve_planet_knowledge 部署 Agent 仍直连本机 DB/Milvus（features.md 已有登记） | ②Bug | 改走 HTTP（与 retrieve_knowledge 同口径） |
+| 前端存量 `#fff` 硬编码 74 处（徽章/角标白字，多数在 admin/，二跑发现） | ④UI | 统一补 on-* 文字色变量后批量修；收益低，攒批处理 |
+| ErrorBoundary 无组件级单测（前端组件测试基建缺失，二跑发现） | ⑤覆盖 | 引入 vitest+RTL 时补；现行口径=tsc+build+E2E 覆盖 |

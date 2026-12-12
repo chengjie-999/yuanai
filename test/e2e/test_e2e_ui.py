@@ -50,6 +50,12 @@ ADMIN_USER = os.getenv("E2E_ADMIN", "__rel_admin__")
 HEADLESS = os.getenv("E2E_HEADLESS", "1") != "0"
 
 
+def _input_ready_selector(viewport):
+    """#36 微信式输入模型：触屏+空输入渲染按住说话条而非 textarea——
+    触屏等按住条、桌面等 textarea（登录/切号/用例等待共用同一口径）。"""
+    return 'button[aria-label="按住说话"]' if viewport else "textarea"
+
+
 @pytest.fixture(scope="module")
 def browser():
     from playwright.sync_api import sync_playwright
@@ -83,9 +89,7 @@ def _login_page(browser, user, pwd, viewport=None):
       if (cb && !cb.checked) cb.click();
     }""")
     pg.locator(".login-btn").click()
-    # #36 微信式输入模型（2026-12-12）：触屏+空输入渲染按住说话条而非
-    # textarea——移动端等按住条，桌面等 textarea
-    _ready = 'button[aria-label="按住说话"]' if viewport else "textarea"
+    _ready = _input_ready_selector(viewport)
     from playwright.sync_api import TimeoutError as PWTimeout
     try:
         pg.wait_for_selector(_ready, state="visible", timeout=20000)
@@ -787,8 +791,7 @@ def _account_switch_flow(browser, viewport):
     （顶栏无昵称文本、头像首字可能相同），改用 currentUser 存储快照断言。"""
     ctx, pg = _login_page(browser, TEST_USER, TEST_PASS, viewport=viewport)
     try:
-        # #36 微信式输入模型：触屏空输入=按住说话条，桌面=textarea（双视口共用流程按端断言）
-        _input_ready = 'button[aria-label="按住说话"]' if viewport else "textarea"
+        _input_ready = _input_ready_selector(viewport)
         trigger = pg.locator('button[aria-label="账号"]')
         name_before = trigger.text_content().strip()
         if viewport:

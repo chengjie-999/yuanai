@@ -14,6 +14,7 @@ llms.txt 标准（llmstxt.org，AI 爬虫事实标准）的配套：站点根 /l
 「读同一份文件的另一个渲染面」，不复制不漂移（与知识星球「文件为王」一致）。
 """
 
+import hashlib
 import os
 
 from fastapi import APIRouter, HTTPException, Request
@@ -53,13 +54,21 @@ def _acceptance_files() -> list:
     return sorted(names)
 
 
-def _serve(path: str) -> Response:
+def _serve(path: str, request: Request) -> Response:
+    """读仓库文件回 markdown。ETag 条件请求（T67-A4）：内容 sha1 强校验器 +
+    no-cache（每次必再验证）——爬虫重复抓取命中 304 省带宽，文件变内容
+    变 ETag 自然失效（单事实源=仓库文件，ETag 与文件内容同源不漂移）。"""
     full = os.path.join(root_path(), path)
     if not os.path.isfile(full):
         raise HTTPException(status_code=404, detail="文档缺失")
     with open(full, "r", encoding="utf-8") as f:
-        return Response(content=f.read(), media_type="text/markdown; charset=utf-8",
-                        headers={"Cache-Control": "no-store"})
+        content = f.read()
+    etag = '"' + hashlib.sha1(content.encode("utf-8")).hexdigest() + '"'
+    if request.headers.get("If-None-Match") == etag:
+        return Response(status_code=304,
+                        headers={"ETag": etag, "Cache-Control": "no-cache"})
+    return Response(content=content, media_type="text/markdown; charset=utf-8",
+                    headers={"ETag": etag, "Cache-Control": "no-cache"})
 
 
 def _admin_jwt_ok(request: Request) -> bool:
@@ -112,10 +121,10 @@ async def serve_agent_doc(name: str, request: Request):
                 status_code=403,
                 detail="待办看板需凭据：设备凭据（X-Agent-Id/X-Agent-Secret，绑定管理员）或管理员登录")
     if name in _ALL:
-        return _serve(_ALL[name])
+        return _serve(_ALL[name], request)
     if name.startswith("acceptance-"):
         tag = name[len("acceptance-"):]
         fname = f"{tag}.md"
         if fname in _acceptance_files():
-            return _serve(f"{_ACCEPTANCE_DIR}/{fname}")
+            return _serve(f"{_ACCEPTANCE_DIR}/{fname}", request)
     raise HTTPException(status_code=404, detail="文档不存在")

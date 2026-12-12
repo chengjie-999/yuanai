@@ -77,6 +77,27 @@ def test_public_doc_no_auth(client):
     assert "不可妥协纪律" in r.text or "项目概览" in r.text
 
 
+def test_etag_conditional_304(client):
+    """T67-A4：ETag 条件请求——响应带内容 sha1 强 ETag + no-cache（必再验证）；
+    匹配 If-None-Match → 304 无 body；不匹配 → 200；凭据文档 304 仍在鉴权之后"""
+    r = client.get("/api/v1/agents/readme.md")
+    assert r.status_code == 200
+    etag = r.headers.get("ETag")
+    assert etag and etag.startswith('"') and len(etag) == 42  # sha1 hex 40 + 双引号
+    assert r.headers["Cache-Control"] == "no-cache"
+
+    r2 = client.get("/api/v1/agents/readme.md", headers={"If-None-Match": etag})
+    assert r2.status_code == 304
+    assert r2.text == ""  # 304 无 body，省带宽
+
+    r3 = client.get("/api/v1/agents/readme.md", headers={"If-None-Match": '"deadbeef"'})
+    assert r3.status_code == 200
+
+    # 凭据文档：无凭据即使带匹配 ETag 也是 403（鉴权先于 304，不泄露存在性）
+    r4 = client.get("/api/v1/agents/todo.md", headers={"If-None-Match": etag})
+    assert r4.status_code == 403
+
+
 def test_unknown_name_404(client):
     """白名单外一律 404（不泄露文档是否存在）"""
     assert client.get("/api/v1/agents/secret.md").status_code == 404

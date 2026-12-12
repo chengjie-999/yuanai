@@ -1,4 +1,4 @@
-FROM python:3.10-slim
+FROM python:3.12-slim  # T67-A5：3.10 已 2026-10 EOL，升 3.12（代码无 distutils/imp 依赖，见方案）
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
@@ -38,9 +38,8 @@ RUN (sed -i 's#deb.debian.org#mirrors.aliyun.com#g' /etc/apt/sources.list.d/debi
     libasound2 \
     && rm -rf /var/lib/apt/lists/*
 
-# pip 先升级（2026-11-16：python:3.10-slim 自带 pip 23.0.1 的旧 resolver
-# 解析 214 个锁定包 + mcp/textual 新依赖回溯卡死 7.5 小时 exit 2——
-# pip 26 新 resolver 秒级解析）
+# pip 先升级（2026-11-16 教训：老镜像自带 pip 旧 resolver 解析 214 个锁定包
+# + mcp/textual 新依赖回溯卡死 7.5 小时 exit 2——pip 26 新 resolver 秒级解析）
 # 知识库向量检索暂关闭（2026-11-16 用户拍板「直接不用了」）——
 # torch/sentence-transformers/transformers 不进服务器镜像（省 200MB+），
 # 检索功能本地开发保留；rag.py 惰性加载，服务器启动不受影响

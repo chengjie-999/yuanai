@@ -230,6 +230,7 @@ export function ZoomViewport({ children, onClose }: {
 export function ZoomViewer({ children, onClose, title, plain }: {
   children: React.ReactNode; onClose: () => void; title?: string; plain?: boolean
 }) {
+  const shellRef = useRef<HTMLDivElement | null>(null)
   // 挂载/卸载维护查看器打开计数（isZoomViewerOpen 供长按计时器检查）
   useEffect(() => {
     _viewerOpenCount += 1
@@ -242,8 +243,21 @@ export function ZoomViewer({ children, onClose, title, plain }: {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [plain, onClose])
+  // plain 模式滚轮防穿透（2026-12-12 用户「放大滑动滚轮外面的聊天界面滚动」
+  // 同族问题）：iframe 是独立文档，滚轮在 iframe 上走内容自然滚动（HTML 查看器
+  // 拍板口径「就上下滑动吧」）不冒泡宿主；遮罩区滚轮原生 preventDefault 阻断，
+  // 防滚动穿透到后面聊天列表。只 preventDefault 不 stopPropagation（同
+  // ZoomViewport 注释：合成事件根级委托不能被原生 stopPropagation 杀死）。
+  useEffect(() => {
+    if (!plain) return
+    const el = shellRef.current
+    if (!el) return
+    const onNativeWheel = (e: WheelEvent) => { e.preventDefault() }
+    el.addEventListener('wheel', onNativeWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onNativeWheel)
+  }, [plain])
   return (
-    <div onClick={() => onClose()} style={{
+    <div ref={shellRef} onClick={() => onClose()} style={{
       position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 9999, background: 'rgba(0,0,0,0.8)',
       display: 'flex', flexDirection: 'column',
       alignItems: 'center', justifyContent: 'center',

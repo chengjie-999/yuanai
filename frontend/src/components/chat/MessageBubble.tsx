@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import type { ChatMessage, ToolCall } from '../../types'
 import ToolCallCard from '../ToolCallCard'
 import TerminalView, { isTerminalCall } from './TerminalView'
-import MarkdownContent, { CodeBlock, COLLAPSE_LINES } from '../MarkdownContent'
+import MarkdownContent, { CodeBlock } from '../MarkdownContent'
 import { AGENT_CONFIG } from '../../config/agents'
 import { useTheme } from '../../contexts/ThemeContext'
 import { useIsMobile } from '../../hooks/useIsMobile'
@@ -108,27 +108,25 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [msg.content, msg.questions?.length],
   )
-  // 长块抽底（2026-12-12 用户拍板「代码块渲染到气泡下面」+「是气泡外的底部」）：
-  // 正文文字照常从上到下；>15 行的代码/图表段抽到气泡外下方（保序），组件内部
-  // 走缩略图/迷你条形态；短块与 HTML 渲染块保持原位。流式期间返回 null（纯
-  // markdown 渲染，逐 token 正则切分有性能成本——沿用既有口径）。
+  // 产物块抽底（2026-12-12 用户逐轮收紧「代码块渲染到气泡下面」+「是气泡外的底部」+
+  // 「html为啥在原位，我说的全提出来」+「还有其他代码块」）：**所有**非文字产物段
+  // （mermaid/svg/html/代码，不分长短）全部抽到气泡外下方（保序），气泡内只剩正文
+  // 文字；组件内部走缩略图/迷你条形态（HTML=顶裁缩略预览）。流式期间返回 null
+  // （纯 markdown 渲染，逐 token 正则切分有性能成本——沿用既有口径）。
   const contentSegs = useMemo(() => {
     if (loading && isLast) return null
     const segs = splitSpecialBlocks(cleanContent)
     const main: typeof segs = []
     const tail: typeof segs = []
     segs.forEach((seg) => {
-      const raw = seg.type === 'code' ? (seg.text || '') : (seg.value || '')
-      const long = (seg.type === 'mermaid' || seg.type === 'svg' || seg.type === 'code')
-        && raw.split('\n').length > COLLAPSE_LINES
-      ;(long ? tail : main).push(seg)
+      ;(seg.type === 'md' ? main : tail).push(seg)
     })
     return { main, tail }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cleanContent, loading, isLast])
-  const renderSeg = (seg: ContentSegment, si: number) =>
+  const renderSeg = (seg: ContentSegment, si: number, inTail?: boolean) =>
     seg.type === 'html' ? (
-      <InlineHtmlFrame key={si} html={seg.value} onShare={blockShare} />
+      <InlineHtmlFrame key={si} html={seg.value} onShare={blockShare} thumb={!!inTail} />
     ) : seg.type === 'mermaid' ? (
       <MermaidBlock key={si} code={seg.value} onShare={blockShare} />
     ) : seg.type === 'svg' ? (
@@ -1370,7 +1368,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
           横向排满换行（flexWrap）；正文照常在气泡内从上到下 */}
       {contentSegs && contentSegs.tail.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
-          {contentSegs.tail.map((seg, si) => renderSeg(seg, si))}
+          {contentSegs.tail.map((seg, si) => renderSeg(seg, si, true))}
         </div>
       )}
       {/* 追问预测（2026-10-31 用户拍板）：放在聊天气泡外面——AI 预测用户接下来

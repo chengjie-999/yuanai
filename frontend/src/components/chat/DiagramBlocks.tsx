@@ -85,7 +85,9 @@ let _iframeMenuOpenedAt = 0
 
 /* 模型输出 HTML 直渲（2026-10-26）：srcDoc + 沙箱 iframe——脚本允许（图表可交互）
    但 opaque origin 无法触碰页面数据（不给 allow-same-origin） */
-export function InlineHtmlFrame({ html, onShare }: { html: string; onShare?: () => void }) {
+export function InlineHtmlFrame({ html, onShare, thumb }: {
+  html: string; onShare?: () => void; thumb?: boolean
+}) {
   const [showSource, setShowSource] = useState(false)
   const [copied, setCopied] = useState(false)
   const [zoom, setZoom] = useState(false)
@@ -200,8 +202,34 @@ export function InlineHtmlFrame({ html, onShare }: { html: string; onShare?: () 
           whiteSpace: 'pre-wrap', wordBreak: 'break-all',
         }}>{html}</pre>
       )}
-      <iframe ref={iframeRef} srcDoc={srcDoc} sandbox="allow-scripts allow-popups" title="HTML 渲染"
-        style={{ width: '100%', height: 420, border: 'none', display: 'block', cursor: 'zoom-in' }} />
+      {thumb ? (
+        /* 气泡外缩略图（2026-12-12 用户纠正「html为啥在原位，我说的全提出来」）：
+           整页渲染截取顶部 200px 预览 + 遮罩条，点击开全屏查看器——pointerEvents
+           none 让预览态 iframe 不可交互，点击落在预览容器 */
+        <div className="dthumb-html" data-tip="点击查看全貌"
+          onClick={() => setZoom(true)}
+          style={{
+            position: 'relative', width: 320, maxWidth: '100%', height: 200,
+            overflow: 'hidden', cursor: 'zoom-in',
+          }}>
+          <div style={{ pointerEvents: 'none' }}>
+            <iframe ref={iframeRef} srcDoc={srcDoc} sandbox="allow-scripts allow-popups" title="HTML 渲染"
+              style={{ width: '100%', height: 420, border: 'none', display: 'block' }} />
+          </div>
+          <div style={{
+            position: 'absolute', left: 0, right: 0, bottom: 0, height: 30,
+            background: 'linear-gradient(transparent, var(--overlay))',
+            display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
+            gap: 6, paddingBottom: 6, color: '#fff', pointerEvents: 'none',
+          }}>
+            <MaximizeIcon size={13} />
+            <span style={{ fontSize: 11 }}>HTML 渲染 · 点击查看全貌</span>
+          </div>
+        </div>
+      ) : (
+        <iframe ref={iframeRef} srcDoc={srcDoc} sandbox="allow-scripts allow-popups" title="HTML 渲染"
+          style={{ width: '100%', height: 420, border: 'none', display: 'block', cursor: 'zoom-in' }} />
+      )}
       {/* iframe 内长按桥接 → 块级菜单（非微信；点击放大吞掉由 _iframeMenuOpenedAt 负责） */}
       {blockMenuOpen && (
         <MobileSheetMenu items={menuItems} onClose={() => setBlockMenuOpen(false)} />
@@ -211,25 +239,20 @@ export function InlineHtmlFrame({ html, onShare }: { html: string; onShare?: () 
   )
 }
 
-/* 全屏查看器（2026-10-29）：HTML 渲染结果像图片一样放大查看——
-   沙箱 iframe 保持 allow-scripts 隔离，不给越界新标签（blob 同源脚本 XSS 风险）。
-   2026-11-03 修复「放大是空的」：iframe 改用外层 flex:1+minHeight:0 包裹、
-   内部 height:100% 的可靠填充（直接 flex:1 的 iframe 高度可能塌缩），
-   zIndex 提到 9999 与图片查看器一致防遮挡 */
+/* 全屏查看器（2026-10-29）：HTML 渲染结果全屏查看——沙箱 iframe 保持
+   allow-scripts 隔离，不给越界新标签（blob 同源脚本 XSS 风险）。
+   2026-12-12 用户拍板「html 放大滑动滚轮上下不放大缩小了就上下滑动吧」：
+   去滚轮/双击缩放注入——HTML 是文档，滚轮=iframe 内自然上下滚动（iframe
+   独立文档，滚轮本就不冒泡宿主），plain 模式不再包 ZoomViewport（无缩放
+   徽章/拖拽），Esc 关闭由 plain 外壳自处理。 */
 function HtmlViewer({ html, onClose, title = 'HTML 全屏查看' }: { html: string; onClose: () => void; title?: string }) {
-  // iframe 是独立文档，宿主滚轮事件不冒泡——注入内部缩放脚本（滚轮缩放 body.zoom
-  // + 双击切换 + 比例气泡）；外壳复用 ZoomViewer（2026-11-04 整体重构）。
-  // T16 批次 2（2026-11-18）去桥接：查看器 srcDoc 用干净 base 重建（不含
-  // __yuanZoom/__yuanMenu 桥接）——查看器内点击/长按不再发桥接消息，
-  // 配合 ZoomViewer 打开标记，放大后长按彻底不生效
   const { isDark } = useTheme()
-  const zoomed = React.useMemo(() => buildInlineHtmlSrcDoc(html, isDark).replace(
-    /<\/head>/i,
-    `<script>(function(){var s=1;function tip(){var t=document.getElementById('zTip')||(function(){var d=document.createElement('div');d.id='zTip';d.style.cssText='position:fixed;top:12px;left:12px;z-index:99999;background:rgba(0,0,0,.55);color:#fff;font:12px sans-serif;padding:4px 10px;border-radius:12px;pointer-events:none';document.body.appendChild(d);return d})();t.textContent=Math.round(s*100)+'%';t.style.display='block';clearTimeout(window.__zt);window.__zt=setTimeout(function(){t.style.display='none'},1200)}document.addEventListener('wheel',function(e){if(e.ctrlKey||e.metaKey)return;e.preventDefault();s=Math.max(.3,Math.min(10,s*(e.deltaY<0?1.12:1/1.12)));document.body.style.zoom=s;tip()},{passive:false});document.addEventListener('dblclick',function(e){if(e.target.closest('a,button,select,textarea,input'))return;s=s>1.1?1:2.5;document.body.style.zoom=s;tip()},{passive:true})})()</script></head>`,
-  ), [html, isDark])
+  // T16 批次 2（2026-11-18）去桥接：查看器 srcDoc 用干净 base 重建（不含
+  // __yuanZoom/__yuanMenu 桥接）——查看器内点击/长按不再发桥接消息
+  const srcDoc = React.useMemo(() => buildInlineHtmlSrcDoc(html, isDark), [html, isDark])
   return (
-    <ZoomViewer onClose={onClose} title={title}>
-      <iframe srcDoc={zoomed} sandbox="allow-scripts allow-popups" title="全屏查看"
+    <ZoomViewer onClose={onClose} title={title} plain>
+      <iframe srcDoc={srcDoc} sandbox="allow-scripts allow-popups" title="全屏查看"
         style={{
           width: 'min(1180px, 95vw)', height: 'min(80vh, 850px)',
           border: 'none', display: 'block', background: '#fff',

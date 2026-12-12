@@ -27,17 +27,27 @@ export default function VoiceCall({ onClose, ensureSession, onTranscript, onSend
   const recorderRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
   const recordingRef = useRef(false)
+  // 按下意图（2026-12-12 与 useHoldToTalk 同源修复）：松手早于麦克风就绪
+  // （getUserMedia 首次授权可数秒）时 recordingRef 还是 false，stopRecording
+  // 空转 → 授权回来后孤儿录音永不停、重按全被守卫挡。intent 翻 false 即作废
+  const pressIntentRef = useRef(false)
 
   // 按住说话：pointerdown 开始录音（MediaRecorder opus）
   const startRecording = async (e: ReactPointerEvent<HTMLButtonElement>) => {
     // 守卫：识别中/录音中不可重按——重按会重置 chunksRef，两段录音数据串扰/重复发送
     // （state!=='idle' 同时挡住「松手到 onstop 之间」的快速重按窗口）
     if (recordingRef.current || state !== 'idle') return
+    pressIntentRef.current = true
     try {
       // 指针捕获：按住期间事件全部路由到按钮——手机上滑出按钮不丢 pointerup，
       // 桌面按住拖出也不触发 pointerleave 提前停止
       try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* 捕获失败不影响录音 */ }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      // 麦克风就绪前已松手：丢弃本次（不落孤儿录音）
+      if (!pressIntentRef.current) {
+        stream.getTracks().forEach((t) => t.stop())
+        return
+      }
       const recorder = new MediaRecorder(stream)
       chunksRef.current = []
       recorder.ondataavailable = (e) => { if (e.data.size) chunksRef.current.push(e.data) }
@@ -56,6 +66,7 @@ export default function VoiceCall({ onClose, ensureSession, onTranscript, onSend
   }
 
   const stopRecording = () => {
+    pressIntentRef.current = false
     if (!recordingRef.current) return
     recordingRef.current = false
     recorderRef.current?.stop()
@@ -108,6 +119,7 @@ export default function VoiceCall({ onClose, ensureSession, onTranscript, onSend
   }, [])
   // 卸载兜底：录音中直接关卡片 → 停录音并释放麦克风（此前会一直录下去）
   useEffect(() => () => {
+    pressIntentRef.current = false
     if (recordingRef.current) stopRecording()
   }, [])
   // 底部 sheet 下滑关闭（仅移动端）：记录按下起点，上滑收起

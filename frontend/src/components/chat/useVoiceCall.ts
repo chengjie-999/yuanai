@@ -27,6 +27,9 @@ export function useVoiceCall(ctx: {
     const sid = await createSession()
     voiceSessionRef.current = sid
     ctx.setCurrentSid(sid)
+    // 立即同步 ref：转录紧接着做「sid 是否当前会话」一致性校验（防误判已切走
+    // 只落库不发送）——ref 本来就是渲染期镜像，下个渲染会写同值，提前写安全
+    ctx.sidRef.current = sid
     ctx.refreshSessions()
     return sid
   }

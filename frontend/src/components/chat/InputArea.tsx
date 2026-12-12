@@ -86,10 +86,6 @@ export default function InputArea({ input, setInput, loading, handleSend, images
   // 桌面键鼠习惯=打字（工具行语音通话入口保留）。桥接与 VoiceCall 弹卡同源
   const isTouch = useTouchDevice()
   const [voiceMode, setVoiceMode] = useState(false)
-  const hold = useHoldToTalk(
-    voiceBridge || { ensureSession: async () => '', onTranscript: async () => null, onSendText: () => {} },
-    (text) => setInput(text),
-  )
   // 切换即时反馈（方案 C1）：任何设置切换 → 提示条 2s 消失
   const [tip, setTip] = useState('')
   const tipTimerRef = useRef<number | null>(null)
@@ -98,6 +94,13 @@ export default function InputArea({ input, setInput, loading, handleSend, images
     if (tipTimerRef.current) window.clearTimeout(tipTimerRef.current)
     tipTimerRef.current = window.setTimeout(() => setTip(''), 2000)
   }
+  const hold = useHoldToTalk(
+    voiceBridge || { ensureSession: async () => '', onTranscript: async () => null, onSendText: () => {} },
+    (text) => setInput(text),
+    // 终态文案外抛：overlay 只在录音/识别中渲染，idle 的「已发送/已取消/
+    // 太短/没录到/权限拒绝」此前全部不可见——失败不可感知（纪律 #9）
+    (status) => flashTip(status),
+  )
   const [uploadType, setUploadType] = useState<'image' | 'dataset'>('image')
   const [uploadErr, setUploadErr] = useState('')
   // B1：本地上传的数据集卡片（名称/行数/列数，可移除）

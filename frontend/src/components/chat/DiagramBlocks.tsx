@@ -8,14 +8,14 @@ import { useTheme } from '../../contexts/ThemeContext'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { downloadBlob, downloadTs, svgToPngBlob, injectBrandFooter, copyText, splitSpecialBlocks } from './helpers'
 import sanitizeSvg from './svgSanitize'
-import { LinkIcon, CheckIcon, CopyIcon, DownloadIcon, TerminalIcon } from '../icons'
+import { LinkIcon, CheckIcon, CopyIcon, DownloadIcon, TerminalIcon, MaximizeIcon, BarChartIcon } from '../icons'
 import { ZoomViewer } from './ZoomableImage'
 import MobileSheetMenu, { type MobileMenuItem } from './MobileSheetMenu'
 import BlockLongPress from './BlockLongPress'
 // Portal 悬浮提示（2026-12-09）：块头按钮在聊天滚动区内，yuan-tip 伪元素气泡
 // 贴容器上缘时被 overflow 裁剪（同 MessageBubble 悬浮遮挡批次）
 import Tooltip from '../common/Tooltip'
-import MarkdownContent, { CodeBlock } from '../MarkdownContent'
+import MarkdownContent, { CodeBlock, COLLAPSE_LINES } from '../MarkdownContent'
 
 /* markdown + 图表/HTML 分段渲染统一口径（T32，2026-12-02）：splitSpecialBlocks
    切分后各段交给对应渲染器。MessageBubble 自行展开（需逐段挂分享菜单），
@@ -265,6 +265,43 @@ function SvgZoomViewer({ svg, dark, onClose }: { svg: string; dark: boolean; onC
   )
 }
 
+/* 图块简略条（2026-12-12 用户拍板「图块也要像代码块一样缩成简略图」）：长图
+   （源码 > COLLAPSE_LINES 行）气泡内不直渲，一行条 + 点击全屏大视图（渲染仍在
+   后台进行，块头 PNG/SVG 下载随时可用）；短图保持直渲（业界共识：小图折叠过度）。
+   与 MarkdownContent 代码迷你条同款口径（data-tip 同文案，探针同选择器） */
+function DiagramMiniBar({ label, lines, status, onOpen }: {
+  label: string
+  lines: number
+  status?: { text: string; danger?: boolean }
+  onOpen: () => void
+}) {
+  return (
+    <div className="yuan-tip" data-tip="点击查看全貌"
+      onClick={onOpen}
+      style={{
+        display: 'flex', alignItems: 'center', gap: 8, margin: 8,
+        padding: '7px 8px 7px 12px', borderRadius: 8, cursor: 'pointer',
+        border: '1px solid var(--border)', background: 'var(--bg-tertiary)',
+        minHeight: 36, transition: 'border-color 0.15s',
+      }}
+      onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--accent)' }}
+      onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--border)' }}>
+      <BarChartIcon size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+      <span style={{ fontSize: 12, color: 'var(--text-muted)', flexShrink: 0 }}>{label}</span>
+      <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', flexShrink: 0 }}>{lines} 行</span>
+      <span style={{ flex: 1 }} />
+      {status && (
+        <span style={{ fontSize: 11.5, color: status.danger ? 'var(--danger)' : 'var(--text-muted)' }}>
+          {status.text}
+        </span>
+      )}
+      <span style={{ color: 'var(--text-muted)', display: 'flex', lineHeight: 1, padding: 4 }}>
+        <MaximizeIcon size={13} />
+      </span>
+    </div>
+  )
+}
+
 /* Mermaid 图表直渲（2026-10-26）：动态 import 按需加载，不进主包；
    主题跟随明暗切换重渲染；语法错误回退显示源码；可像图片一样放大（2026-10-29） */
 export function MermaidBlock({ code, onShare }: { code: string; onShare?: () => void }) {
@@ -275,6 +312,9 @@ export function MermaidBlock({ code, onShare }: { code: string; onShare?: () => 
   const [zoom, setZoom] = useState(false)
   const { isDark } = useTheme()
   const isMobile = useIsMobile()
+  // 长图简略形态（2026-12-12）：气泡内一行条，点击看全屏大图
+  const mermaidLines = code.split('\n')
+  const foldable = mermaidLines.length > COLLAPSE_LINES
   useEffect(() => {
     let alive = true
     let disposed = false
@@ -379,7 +419,11 @@ export function MermaidBlock({ code, onShare }: { code: string; onShare?: () => 
           whiteSpace: 'pre-wrap', wordBreak: 'break-all',
         }}>{code}</pre>
       )}
-      {svg ? (
+      {foldable ? (
+        <DiagramMiniBar label="图表" lines={mermaidLines.length}
+          status={err ? { text: '图表语法错误', danger: true } : svg ? undefined : { text: '渲染中…' }}
+          onOpen={() => setZoom(true)} />
+      ) : svg ? (
         <div onClick={() => setZoom(true)} title="点击放大" aria-label="点击放大图表"
           style={{ padding: 12, overflow: 'auto', display: 'flex', justifyContent: 'center', cursor: 'zoom-in' }}
           dangerouslySetInnerHTML={{ __html: sanitizeSvg(svg) }} />
@@ -404,6 +448,9 @@ export function SvgBlock({ code, onShare }: { code: string; onShare?: () => void
   const [copied, setCopied] = useState(false)
   const [zoom, setZoom] = useState(false)
   const uri = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(code)))}`
+  // 长图简略形态（2026-12-12）：气泡内一行条，点击看全屏大图（与图表块同口径）
+  const svgLines = code.split('\n')
+  const foldable = svgLines.length > COLLAPSE_LINES
   const copy = () => {
     void copyText(code)
     setCopied(true)
@@ -490,10 +537,14 @@ export function SvgBlock({ code, onShare }: { code: string; onShare?: () => void
           whiteSpace: 'pre-wrap', wordBreak: 'break-all',
         }}>{code}</pre>
       )}
-      <div style={{ padding: 12, display: 'flex', justifyContent: 'center', overflow: 'auto' }}>
-        <img src={uri} alt="SVG 图形" style={{ maxWidth: '100%', cursor: 'zoom-in' }}
-          onClick={() => setZoom(true)} title="点击放大" />
-      </div>
+      {foldable ? (
+        <DiagramMiniBar label="SVG 图形" lines={svgLines.length} onOpen={() => setZoom(true)} />
+      ) : (
+        <div style={{ padding: 12, display: 'flex', justifyContent: 'center', overflow: 'auto' }}>
+          <img src={uri} alt="SVG 图形" style={{ maxWidth: '100%', cursor: 'zoom-in' }}
+            onClick={() => setZoom(true)} title="点击放大" />
+        </div>
+      )}
       {/* 与图表块同口径（2026-11-03）：SVG 直渲 + 统一缩放 */}
       {zoom && (
         <SvgZoomViewer svg={code} dark={isDark} onClose={() => setZoom(false)} />

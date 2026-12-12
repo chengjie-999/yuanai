@@ -523,6 +523,11 @@ class Orchestrator:
         filters = dsml_filters()   # DSML 抑制：run_id → (content, reasoning) 过滤器
         saw_tool = False           # 本轮是否有结构化工具调用（配合 DSML 抑制兜底）
         last_finish = ""           # B4 截断续写：末个模型调用的 finish_reason
+        # 草稿泄漏修复（2026-12-12 用户报「气泡里两次重复」，与云端两通道同口径）：
+        # 正文按 run_id 缓冲，轮末 on_chat_model_end 定案——该轮带工具调用（草稿轮）
+        # 丢弃，无工具调用（最终回复轮）才整体下发。此前逐 token 实时 yield，工具轮
+        # 草稿与最终回复拼在一起重复显示
+        pending: dict = {}
         try:
             async for event in agent.astream_events(
                     {"messages": input_messages}, version="v2",
@@ -543,8 +548,7 @@ class Orchestrator:
                     if hasattr(chunk, "content") and chunk.content:
                         clean = feed_dsml(filters, run_id, "content", chunk.content)
                         if clean:
-                            full_response += clean
-                            yield ev_token(clean, rid)
+                            pending[run_id] = pending.get(run_id, "") + clean
                     rc = chunk.additional_kwargs.get("reasoning_content", "") if hasattr(chunk, "additional_kwargs") else ""
                     if not rc:
                         rc = getattr(chunk, "reasoning_content", "")
@@ -555,10 +559,11 @@ class Orchestrator:
                             yield reasoning(rclean, rid)
 
                 elif kind == "on_chat_model_end":
-                    tail = flush_dsml(filters, run_id, "content")
-                    if tail:
-                        full_response += tail
-                        yield ev_token(tail, rid)
+                    body = pending.pop(run_id, "") + flush_dsml(filters, run_id, "content")
+                    output = event["data"].get("output")
+                    if body and not getattr(output, "tool_calls", None):
+                        full_response += body
+                        yield ev_token(body, rid)
                     rtail = flush_dsml(filters, run_id, "reasoning")
                     if rtail:
                         full_reasoning += rtail

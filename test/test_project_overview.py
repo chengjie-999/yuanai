@@ -46,7 +46,9 @@ def test_concise_style_in_both_cards():
     for name in ("orchestrator", "cloud_fallback"):
         doc = _read_doc(name)
         assert "简洁硬性风格" in doc
-        assert "先给结论再展开" in doc and "要点式" in doc
+        # 2026-12-12 用户实测「文字还是很多」再收紧：先结论后要点 +
+        # 默认两三段以内 + 搜索/工具结果不整段复述
+        assert "先结论后要点" in doc and "两三段以内" in doc and "不要大段复述" in doc
 
 
 def test_overview_injected_into_offline_prompt():

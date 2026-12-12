@@ -25,7 +25,7 @@ const LANG_EXT: Record<string, string> = {
   yaml: 'yml', yml: 'yml', markdown: 'md', md: 'md', xml: 'xml', svg: 'svg',
   csv: 'csv', txt: 'txt', text: 'txt', ini: 'ini', toml: 'toml', dockerfile: 'Dockerfile',
 }
-const COLLAPSE_LINES = 15
+export const COLLAPSE_LINES = 15
 
 /* 任务清单项：可点击勾选（本地视觉态——不改写消息原文，刷新恢复） */
 function TaskItem({ initial, children }: { initial: boolean; children: ReactNode }) {

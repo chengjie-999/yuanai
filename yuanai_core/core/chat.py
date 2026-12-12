@@ -239,17 +239,21 @@ async def _deepseek_agent_stream(
                 if delta.tool_calls:
                     tool_call_chunks.append(delta.tool_calls[0])
 
+                # 草稿泄漏修复（2026-12-12 用户报「气泡里两次重复」）：正文只在
+                # 轮末定案后下发——有工具调用的轮次正文是草稿（模型写一半就去调
+                # 工具，最终轮再写一遍完整版），此前每轮实时 yield 导致草稿+定稿
+                # 拼在一起重复显示。改为轮内缓冲：无工具调用（最终回复轮）才整体
+                # 下发，工具轮草稿丢弃（不进历史也不上屏）。reasoning 仍实时
+                # 流出（思考过程即时反馈不受影响）。
                 if delta.content:
                     clean = content_f.feed(delta.content)
                     if clean:
                         round_content += clean
-                        yield {"type": "token", "data": clean}
 
             # 轮末 flush：把被暂扣的合法尾部吐出
             c_tail = content_f.flush()
             if c_tail:
                 round_content += c_tail
-                yield {"type": "token", "data": c_tail}
             r_tail = reasoning_f.flush()
             if r_tail:
                 round_reasoning += r_tail
@@ -303,7 +307,11 @@ async def _deepseek_agent_stream(
             messages.append(assistant)
 
             if not tool_call_chunks:
-                # 没有工具调用，最终回复已流式输出完毕
+                # 没有工具调用：最终回复轮——缓冲的正文整体下发（前端 pace 节奏
+                # 层平滑大块，重放/朗读口径不变；display_content 兜底只在前端
+                # 内容为空时生效，两者不叠加）
+                if round_content:
+                    yield {"type": "token", "data": round_content}
                 # B4 截断诊断埋点（2026-10-29）：流结束画像——finish_reason /
                 # 内容长度 / DSML 过滤器残留（in_block 吞了多少字节）全记录，
                 # 短回复截断复现时日志直接指认环节
@@ -555,6 +563,11 @@ async def stream_agent_events(
     full_response = ""
     full_reasoning = ""
     filters = dsml_filters()   # DSML 抑制：run_id → (content, reasoning) 过滤器
+    # 草稿泄漏修复（2026-12-12，与 DeepSeek 通道同口径）：正文按 run_id 缓冲，
+    # 轮末 on_chat_model_end 定案——该轮 message 带 tool_calls（草稿轮）丢弃，
+    # 无工具调用（最终回复轮）才整体下发。此前逐 token 实时 yield，工具轮草稿
+    # 与最终回复拼在一起重复显示
+    pending: Dict[str, str] = {}
     try:
         async for event in agent.astream_events({"messages": input_messages}, version="v2", config=config):
             run_id = event.get("run_id", "")
@@ -563,8 +576,7 @@ async def stream_agent_events(
                 if hasattr(chunk, "content") and chunk.content:
                     clean = feed_dsml(filters, run_id, "content", chunk.content)
                     if clean:
-                        full_response += clean
-                        yield {"type": "token", "data": clean}
+                        pending[run_id] = pending.get(run_id, "") + clean
                 rc = chunk.additional_kwargs.get("reasoning_content", "") if hasattr(chunk, "additional_kwargs") else ""
                 if not rc:
                     rc = getattr(chunk, "reasoning_content", "")
@@ -574,10 +586,11 @@ async def stream_agent_events(
                         full_reasoning += rclean
                         yield {"type": "reasoning", "data": rclean}
             elif event["event"] == "on_chat_model_end":
-                tail = flush_dsml(filters, run_id, "content")
-                if tail:
-                    full_response += tail
-                    yield {"type": "token", "data": tail}
+                body = pending.pop(run_id, "") + flush_dsml(filters, run_id, "content")
+                output = event["data"].get("output")
+                if body and not getattr(output, "tool_calls", None):
+                    full_response += body
+                    yield {"type": "token", "data": body}
                 rtail = flush_dsml(filters, run_id, "reasoning")
                 if rtail:
                     full_reasoning += rtail

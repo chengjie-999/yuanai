@@ -587,7 +587,7 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
   // 感知：代码围栏（```/~~~）整块即时揭示——只减速文字、不减速代码。
   // 揭示回调 revealRef 每轮流式专用（makeStreamHandlers 里设置，闭包持有该轮
   // currentSender/朗读条件），揭示同时同步 messagesRef（done 收尾同任务内读得到）。
-  const paceRef = useRef({ buf: '', raf: null as number | null, timer: null as ReturnType<typeof setTimeout> | null, last: 0, acc: 0, revealed: false, replay: false, closing: false, finish: null as (() => void) | null, fence: false })
+  const paceRef = useRef({ buf: '', raf: null as number | null, timer: null as ReturnType<typeof setTimeout> | null, last: 0, acc: 0, revealed: false, replay: false, closing: false, finish: null as (() => void) | null, fence: false, hadToken: false })
   const revealRef = useRef<((text: string, noFeed?: boolean, msgIdx?: number) => void) | null>(null)
   // 本流是否为 CC/定向窗口流（makeStreamHandlers 闭包量 ref 化）——朗读同步
   // 条件与 revealRef 的 feed 条件必须同口径
@@ -610,6 +610,10 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     p.closing = false
     p.finish = null
     p.fence = false
+    // 本轮流是否已收到 token 事件——done 的 display_content 兜底入队
+    // 只允许在「全程无 token」的流里生效（否则同步路径把兜底内容与
+    // 缓冲中的 token 拼成双份，2026-12-12 用户报「气泡内容重复两遍」）
+    p.hadToken = false
     paceSilentRef.current = false
   }
 
@@ -1650,7 +1654,9 @@ ${full}
       }
       if (event.type === 'token') {
         // T33-C3：token 进节奏队列（揭示走 revealRef 回调，见下）
-        paceEnqueue(String(event.data || ''))
+        const delta = String(event.data || '')
+        if (delta) paceRef.current.hadToken = true
+        paceEnqueue(delta)
       } else if (event.type === 'reasoning') {
         setMessages((prev) => { const last = [...prev]; const i = last.length - 1; if (i >= 0) last[i] = { ...last[i], reasoning: (last[i].reasoning || '') + event.data }; return last })
       } else if (event.type === 'tool_start') {
@@ -2165,7 +2171,12 @@ ${full}
         // 同步路径先把兜底内容入节奏管线（喂 TTS → 播放揭示 → 延迟收尾），
         // 落库内容=揭示后全量；finalize 内的兜底揭示按同步路径跳过（内容
         // 经播放揭示后已非空）
-        if (typeof displayContent === 'string' && displayContent.trim() && syncReadOn()) {
+        // 重复修复（2026-12-12 用户报「气泡内容重复两遍」）：replay/同步路径
+        // 下 token 尚在缓冲（或已喂 TTS）未揭示，lastMsg.content 仍为空——
+        // 仅凭 !content 判定会把兜底内容二次入队拼成双份；hadToken 守卫
+        // 只在「全程无 token 事件」的流里放行兜底（直接命令才走这里）
+        if (typeof displayContent === 'string' && displayContent.trim()
+          && syncReadOn() && !paceRef.current.hadToken) {
           const lastMsg = messagesRef.current[messagesRef.current.length - 1]
           if (lastMsg && lastMsg.role === 'assistant' && !lastMsg.content && !lastMsg.finalReasoning) {
             paceEnqueue(displayContent)

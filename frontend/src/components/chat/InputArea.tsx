@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect } from 'react'
+import { useRef, useState, useEffect, type PointerEvent as ReactPointerEvent } from 'react'
 import { downloadChat } from './helpers'
 import type { ChatMessage } from '../../types'
 import type { SessionInfo } from './helpers'
@@ -85,7 +85,6 @@ export default function InputArea({ input, setInput, loading, handleSend, images
   // T33-C2（2026-12-03）微信式语音输入：触屏设备（pointer:coarse）才提供；
   // 桌面键鼠习惯=打字（工具行语音通话入口保留）。桥接与 VoiceCall 弹卡同源
   const isTouch = useTouchDevice()
-  const [voiceMode, setVoiceMode] = useState(false)
   // 切换即时反馈（方案 C1）：任何设置切换 → 提示条 2s 消失
   const [tip, setTip] = useState('')
   const tipTimerRef = useRef<number | null>(null)
@@ -96,11 +95,65 @@ export default function InputArea({ input, setInput, loading, handleSend, images
   }
   const hold = useHoldToTalk(
     voiceBridge || { ensureSession: async () => '', onTranscript: async () => null, onSendText: () => {} },
-    (text) => setInput(text),
+    // 侧滑转文字：进输入框并拉起键盘可编辑（微信口径）。焦点走 effect 而非
+    // rAF——转文字发生在 async 续延里，rAF 可能抢在 React 提交前执行，
+    // textarea 还没挂载 focus 落空（键盘不弹）
+    (text) => { setInput(text); pendingFocusRef.current = true },
     // 终态文案外抛：overlay 只在录音/识别中渲染，idle 的「已发送/已取消/
     // 太短/没录到/权限拒绝」此前全部不可见——失败不可感知（纪律 #9）
     (status) => flashTip(status),
   )
+  // 键盘拉起状态（#36 微信式输入模型：按住条 ↔ textarea 切换依据）
+  const [kbOpen, setKbOpen] = useState(false)
+  // 拉起键盘的焦点标记（textarea 挂载后 focus；点按住条=kbOpen 切换、
+  // 转文字=input 变化两条路径都走这里）
+  const pendingFocusRef = useRef(false)
+  useEffect(() => {
+    if (!pendingFocusRef.current) return
+    pendingFocusRef.current = false
+    taRef.current?.focus()
+  }, [input, kbOpen])
+  // 微信式输入模型（2026-12-12 #36 按用户原始规格「点一下=键盘输入、
+  // 长按=语音输入、侧滑可编辑」重做）：空输入+触屏=按住条常驻（无语音模式
+  // 切换）；点一下=拉起键盘（focus textarea）；按住 ≥450ms=语音录音
+  const holdBarRef = useRef<HTMLButtonElement>(null)
+  const holdBarTimerRef = useRef<number | null>(null)
+  const holdBarHeldRef = useRef(false)
+  const holdBarEndedRef = useRef(false)  // 长按结束后的 click 忽略（防误拉起键盘）
+  const holdBarDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    holdBarTimerRef.current = window.setTimeout(() => {
+      holdBarTimerRef.current = null
+      holdBarHeldRef.current = true
+      // React 合成事件分发完毕后 currentTarget 已置空——捕获在真实元素上先行
+      try { holdBarRef.current?.setPointerCapture(e.pointerId) } catch { /* 捕获失败不影响录音 */ }
+      void hold.startRecording(e)
+    }, 450)
+  }
+  const holdBarUp = () => {
+    if (holdBarTimerRef.current) { window.clearTimeout(holdBarTimerRef.current); holdBarTimerRef.current = null }
+    if (holdBarHeldRef.current) { holdBarHeldRef.current = false; holdBarEndedRef.current = true; hold.stopRecording() }
+  }
+  const holdBarCancel = () => {
+    if (holdBarTimerRef.current) { window.clearTimeout(holdBarTimerRef.current); holdBarTimerRef.current = null }
+    holdBarHeldRef.current = false
+    hold.cancelHold()
+  }
+  const holdBarClick = () => {
+    // 长按结束后的合成 click：忽略（否则松手后又被拉起键盘）
+    if (holdBarEndedRef.current) { holdBarEndedRef.current = false; return }
+    // 点一下=键盘输入：先切 kbOpen 让 textarea 挂载（按住条渲染时 textarea
+    // 不在 DOM，直接 focus 会落空），挂载后由 pendingFocus effect 拉起焦点
+    pendingFocusRef.current = true
+    setKbOpen(true)
+  }
+  // 卸载兜底：清理长按定时器（防卸载后触发录音）
+  useEffect(() => () => {
+    if (holdBarTimerRef.current) window.clearTimeout(holdBarTimerRef.current)
+  }, [])
+  // 空输入+触屏+键盘未拉起+非生成中 → 按住条替换输入框（微信模型；
+  // 转文字后 input 非空自动回到 textarea）
+  const showHoldBar = isTouch && (agentKind === 'chat' || agentKind === 'feedback')
+    && !input.trim() && !loading && !kbOpen
   const [uploadType, setUploadType] = useState<'image' | 'dataset'>('image')
   const [uploadErr, setUploadErr] = useState('')
   // B1：本地上传的数据集卡片（名称/行数/列数，可移除）
@@ -207,38 +260,32 @@ export default function InputArea({ input, setInput, loading, handleSend, images
           )}
           {/* 输入行：只留输入框 + 发送/停止（豆包式，功能键全部下沉工具行）；
               P1-2：loading 时输入框不锁（可继续打字），发送键变停止键。
-              T33-C2（2026-12-03）：触屏+对话窗口+语音模式且无内容 → 微信式
-              「按住 说话」条替换输入框（右侧键盘图标切回打字） */}
+              微信式输入模型（T33-C2 2026-12-03 → #36 2026-12-12 按用户原始
+              规格重做「点一下=键盘输入、长按=语音输入、侧滑可编辑」）：
+              空输入+触屏+键盘未拉起 → 「按住 说话」条常驻（无语音模式切换）；
+              点一下=拉起键盘；按住 ≥450ms=语音录音（上滑转文字/滑顶取消） */}
           <div style={{ display: 'flex', alignItems: 'flex-end', padding: '4px 4px 4px 16px' }}>
-            {isTouch && (agentKind === 'chat' || agentKind === 'feedback') && voiceMode && !input.trim() && !loading ? (
-              <>
-                <button
-                  onPointerDown={hold.startRecording}
-                  onPointerMove={hold.handleMove}
-                  onPointerUp={hold.stopRecording}
-                  onPointerCancel={hold.stopRecording}
-                  aria-label="按住说话"
-                  style={{
-                    flex: 1, border: '1px solid var(--border)', background: 'var(--bg-tertiary)',
-                    borderRadius: 10, padding: '11px 0', fontSize: 14, fontWeight: 600,
-                    color: 'var(--text-secondary)', cursor: 'pointer',
-                    touchAction: 'none', userSelect: 'none', fontFamily: 'inherit',
-                    WebkitUserSelect: 'none', WebkitTouchCallout: 'none',
-                  }}
-                >按住 说话</button>
-                <button onClick={() => setVoiceMode(false)} className="yuan-tip" data-tip="键盘输入" aria-label="键盘输入"
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: '10px 8px', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: 40, minHeight: 40 }}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <rect width="20" height="16" x="2" y="4" rx="2" />
-                    <path d="M6 8h.01" /><path d="M10 8h.01" /><path d="M14 8h.01" /><path d="M18 8h.01" />
-                    <path d="M6 12h.01" /><path d="M10 12h.01" /><path d="M14 12h.01" /><path d="M18 12h.01" />
-                    <path d="M6 16h12" />
-                  </svg>
-                </button>
-              </>
+            {showHoldBar ? (
+              <button ref={holdBarRef}
+                onPointerDown={holdBarDown}
+                onPointerMove={hold.handleMove}
+                onPointerUp={holdBarUp}
+                onPointerCancel={holdBarCancel}
+                onClick={holdBarClick}
+                aria-label="按住说话"
+                style={{
+                  flex: 1, border: '1px solid var(--border)', background: 'var(--bg-tertiary)',
+                  borderRadius: 10, padding: '11px 0', fontSize: 14, fontWeight: 600,
+                  color: 'var(--text-secondary)', cursor: 'pointer',
+                  touchAction: 'none', userSelect: 'none', fontFamily: 'inherit',
+                  WebkitUserSelect: 'none', WebkitTouchCallout: 'none',
+                }}
+              >按住 说话</button>
             ) : (
               <>
             <textarea ref={taRef} value={input} onChange={(e) => { setInput(e.target.value); const t = e.target; t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 200) + 'px'; t.style.overflowY = t.scrollHeight > 200 ? 'auto' : 'hidden' }}
+              onFocus={() => setKbOpen(true)}
+              onBlur={() => setKbOpen(false)}
               onKeyDown={(e) => {
                 // T36-C3 浮层键盘选择（CC 终端补全习惯）：打开时 ↑↓ 移动 /
                 // Enter 选定 / Esc 清空关闭——不发消息
@@ -286,16 +333,6 @@ export default function InputArea({ input, setInput, loading, handleSend, images
                 className="btn btn-primary"
                 style={{ padding: '10px 24px', fontSize: 14, fontWeight: 600, borderRadius: 10, opacity: !currentSid ? 0.5 : 1 }}
               >发送</button>
-            ) : isTouch && agentKind === 'chat' ? (
-              /* 微信式：空输入+触屏 → 发送位变麦克风（单击切语音模式） */
-              <button onClick={() => setVoiceMode(true)} className="yuan-tip" data-tip="语音输入" aria-label="语音输入"
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: '8px 10px', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: 44, minHeight: 44 }}>
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                  <line x1="12" x2="12" y1="19" y2="22" />
-                </svg>
-              </button>
             ) : (
               <button disabled className="btn btn-primary"
                 style={{ padding: '10px 24px', fontSize: 14, fontWeight: 600, borderRadius: 10, opacity: 0.5 }}
@@ -308,7 +345,9 @@ export default function InputArea({ input, setInput, loading, handleSend, images
             <div style={{ padding: '0 16px 6px', fontSize: 12, color: 'var(--accent)' }}>{notice}</div>
           )}
           {tip && (
-            <div style={{ padding: '0 16px 6px', fontSize: 12, color: 'var(--accent)' }}>{tip}</div>
+            // role=status（aria-live polite）：按住说话终态提示（已发送/已取消/
+            // 太短/没录到/权限拒绝）——失败可感知 + 读屏播报
+            <div role="status" style={{ padding: '0 16px 6px', fontSize: 12, color: 'var(--accent)' }}>{tip}</div>
           )}
           {/* 工具行：左侧动作群（图片/语音/下载），右侧工作·娱乐 + 任务设置（2026-11-14 重构） */}
           <div className="chat-tool-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '0 14px 10px', flexWrap: 'wrap' }}>

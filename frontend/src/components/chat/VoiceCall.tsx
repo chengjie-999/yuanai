@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { voiceAsr } from '../../api'
 import { useIsMobile } from '../../hooks/useIsMobile'
-import { encodeWav16k } from './voiceUtils'
+import { useHoldToTalk, type HoldToTalkBridge } from './useHoldToTalk'
 
 /* ============================================================
    语音聊天卡（2026-11-14 半双工重写，DeepSeek 替代火山 RTC）
@@ -10,8 +9,10 @@ import { encodeWav16k } from './voiceUtils'
    按住说话录音 → 松开 → DeepSeek ASR 转文字 → 落库+发送 →
    AI 回答流式 → 自动朗读（DeepSeek TTS 链路）。
    砍掉：RTC SDK/波形/计时/机器人状态协议。
+   2026-12-12 #36：录音/ASR/发送全链合并进 useHoldToTalk
+   （审查重复代码 top1）——本组件只剩通话卡外壳（zones:false
+   无滑动档位，按住即说恒发送）。
    ============================================================ */
-// encodeWav16k 已抽取至 voiceUtils.ts（T33-C2，与微信式按住说话共用）
 
 type RecState = 'idle' | 'recording' | 'recognizing'
 
@@ -21,94 +22,17 @@ export default function VoiceCall({ onClose, ensureSession, onTranscript, onSend
   onTranscript: (role: 'user' | 'assistant', content: string) => Promise<string | null>
   onSendText: (text: string, msgId: string) => void
 }) {
-  const [state, setState] = useState<RecState>('idle')
-  const [statusText, setStatusText] = useState('按住说话，松开发送')
-  const [lastTranscript, setLastTranscript] = useState('')
-  const recorderRef = useRef<MediaRecorder | null>(null)
-  const chunksRef = useRef<Blob[]>([])
-  const recordingRef = useRef(false)
-  // 按下意图（2026-12-12 与 useHoldToTalk 同源修复）：松手早于麦克风就绪
-  // （getUserMedia 首次授权可数秒）时 recordingRef 还是 false，stopRecording
-  // 空转 → 授权回来后孤儿录音永不停、重按全被守卫挡。intent 翻 false 即作废
-  const pressIntentRef = useRef(false)
-
-  // 按住说话：pointerdown 开始录音（MediaRecorder opus）
-  const startRecording = async (e: ReactPointerEvent<HTMLButtonElement>) => {
-    // 守卫：识别中/录音中不可重按——重按会重置 chunksRef，两段录音数据串扰/重复发送
-    // （state!=='idle' 同时挡住「松手到 onstop 之间」的快速重按窗口）
-    if (recordingRef.current || state !== 'idle') return
-    pressIntentRef.current = true
-    try {
-      // 指针捕获：按住期间事件全部路由到按钮——手机上滑出按钮不丢 pointerup，
-      // 桌面按住拖出也不触发 pointerleave 提前停止
-      try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* 捕获失败不影响录音 */ }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      // 麦克风就绪前已松手：丢弃本次（不落孤儿录音）
-      if (!pressIntentRef.current) {
-        stream.getTracks().forEach((t) => t.stop())
-        return
-      }
-      const recorder = new MediaRecorder(stream)
-      chunksRef.current = []
-      recorder.ondataavailable = (e) => { if (e.data.size) chunksRef.current.push(e.data) }
-      recorder.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop())
-        void handleRecordingStop()
-      }
-      recorderRef.current = recorder
-      recordingRef.current = true
-      recorder.start()
-      setState('recording')
-      setStatusText('正在录音，松开结束…')
-    } catch {
-      setStatusText('麦克风权限被拒绝：请在浏览器地址栏允许麦克风后重试')
-    }
-  }
-
-  const stopRecording = () => {
-    pressIntentRef.current = false
-    if (!recordingRef.current) return
-    recordingRef.current = false
-    recorderRef.current?.stop()
-    recorderRef.current = null
-  }
-
-  // 录音结束 → 解码重采样 → WAV → ASR → 转录落库 + 发送
-  const handleRecordingStop = async () => {
-    const chunks = chunksRef.current
-    if (!chunks.length) { setState('idle'); setStatusText('没有录到声音，请重试'); return }
-    setState('recognizing')
-    setStatusText('识别中…')
-    try {
-      const blob = new Blob(chunks, { type: chunks[0].type || 'audio/webm' })
-      const arrayBuf = await blob.arrayBuffer()
-      const actx = new AudioContext()
-      let audioBuffer: AudioBuffer
-      try {
-        audioBuffer = await actx.decodeAudioData(arrayBuf)
-      } finally {
-        void actx.close().catch(() => {})  // 成功/失败都释放 AudioContext
-      }
-      const wav = await encodeWav16k(audioBuffer)
-      const text = await voiceAsr(wav)
-      if (!text.trim()) {
-        setState('idle'); setStatusText('没有识别到内容，请再试一次'); return
-      }
-      setLastTranscript(text)
-      await ensureSession()
-      // 转录落库拿 msg_id（不追加 UI——发送链路追加唯一一条用户气泡带同 id；
-      // 2026-11-16 修复「消息显示两遍 + AI 输出写进用户消息」根因）
-      const r = await onTranscript('user', text)
-      if (r === null) { setState('idle'); setStatusText('已保存到通话会话'); return }
-      if (r === 'queued') { setState('idle'); setStatusText('AI 正在回答，你说的话会在回答后显示'); return }
-      onSendText(text, r)             // 走正常发送链路 → AI 回答 → 自动朗读
-      setState('idle')
-      setStatusText('已发送，等待回答…（可按住继续说）')
-    } catch (e: any) {
-      setState('idle')
-      setStatusText(e?.message || '语音识别失败，请重试')
-    }
-  }
+  const bridge: HoldToTalkBridge = { ensureSession, onTranscript, onSendText }
+  const hold = useHoldToTalk(bridge, () => {}, undefined, {
+    zones: false,               // 通话卡无滑动档位：按住即说、松开即发
+    recordingHint: '正在录音，松开结束…',
+  })
+  const state: RecState = hold.phase
+  // 展示文案：录音/识别中走 hook 状态；idle 显示上次终态（发送成功换完整提示）
+  const statusText = hold.phase === 'idle'
+    ? (hold.statusText === '已发送' ? '已发送，等待回答…（可按住继续说）'
+      : (hold.statusText || '按住说话，松开发送'))
+    : hold.statusText
 
   // 打开时锁定背景滚动：移动端 WebView 背景滚动会带动视觉视口变化，是 fixed
   // 弹层「偏移/跳动」的常见诱因之一
@@ -117,12 +41,8 @@ export default function VoiceCall({ onClose, ensureSession, onTranscript, onSend
     document.body.style.overflow = 'hidden'
     return () => { document.body.style.overflow = prev }
   }, [])
-  // 卸载兜底：录音中直接关卡片 → 停录音并释放麦克风（此前会一直录下去）
-  useEffect(() => () => {
-    pressIntentRef.current = false
-    if (recordingRef.current) stopRecording()
-  }, [])
-  // 底部 sheet 下滑关闭（仅移动端）：记录按下起点，上滑收起
+  // 底部 sheet 下滑关闭（仅移动端）：记录按下起点，上滑收起。
+  // 录音/识别中不下滑关闭（按住说话的手指下移会误关卡片；hook 卸载兜底停录音）
   const touchStartYRef = useRef<number | null>(null)
 
   // Portal 挂 body（2026-11-16 用户实测「手机语音页面是偏的」）：安卓微信
@@ -147,9 +67,9 @@ export default function VoiceCall({ onClose, ensureSession, onTranscript, onSend
         onTouchEnd={isMobile ? (e) => {
           const dy = (e.changedTouches[0].clientY - (touchStartYRef.current ?? e.changedTouches[0].clientY))
           touchStartYRef.current = null
-          // 录音中不下滑关闭（按住说话的手指下移会误关卡片丢录音；松手后由
-          // 卸载兜底停录音）
-          if (dy > 80 && !recordingRef.current) onClose()
+          // 录音/识别中不下滑关闭（按住说话的手指下移会误关卡片丢录音；松手后由
+          // hook 卸载兜底停录音）
+          if (dy > 80 && hold.phase === 'idle') onClose()
         } : undefined}
         className={isMobile ? 'voice-sheet' : undefined}
         style={{
@@ -171,10 +91,10 @@ export default function VoiceCall({ onClose, ensureSession, onTranscript, onSend
 
         {/* 按住说话大按钮 */}
         <button
-          onPointerDown={startRecording}
-          onPointerUp={stopRecording}
-          onPointerCancel={stopRecording}
-          onPointerLeave={stopRecording}
+          onPointerDown={hold.startRecording}
+          onPointerUp={hold.stopRecording}
+          onPointerCancel={hold.stopRecording}
+          onPointerLeave={hold.stopRecording}
           aria-label="按住说话"
           style={{
             width: 96, height: 96, borderRadius: '50%', border: 'none', cursor: 'pointer',
@@ -200,12 +120,12 @@ export default function VoiceCall({ onClose, ensureSession, onTranscript, onSend
           {statusText}
         </div>
 
-        {lastTranscript && (
+        {hold.lastText && (
           <div style={{
             fontSize: 12.5, color: 'var(--text-primary)', background: 'var(--bg-secondary)',
             borderRadius: 8, padding: '6px 10px', maxWidth: '100%', wordBreak: 'break-word',
             maxHeight: 72, overflowY: 'auto',
-          }}>{lastTranscript}</div>
+          }}>{hold.lastText}</div>
         )}
 
         <button onClick={onClose} aria-label="关闭语音聊天"

@@ -333,53 +333,77 @@ def test_admin_acceptance_and_release_pages(admin_page):
 
 
 def test_hold_to_talk_overlay_lifecycle_and_cancel(user_page):
-    """T11 微信式按住说话浮层（T33-C2）：生命周期 + 取消路径——**不依赖 ASR**
-    （Playwright 假麦克风在 Edge 下录音数据为空）。只走两条零 ASR 分支：
-    ① 按住 → 录音浮层出现 → 上滑 >120px 取消档「松开取消」→ 松手浮层退场、
-    语音模式条保留、无任何消息发出；② 短按 <1s 原地松手同样取消。
-    触屏注入：模块 context 无 has_touch，用 init script 把
-    navigator.maxTouchPoints 覆写为 1（useTouchDevice 的兜底检测），
-    reload 后生效。手势用 dispatch_event 合成 pointer 事件（React 委托
-    监听照常触发；setPointerCapture 失败被 try/catch 吞掉）。"""
+    """T11 #36 微信式输入模型（2026-12-12 按用户原始规格「点一下=键盘输入、
+    长按=语音输入、侧滑可编辑」重做）：零 ASR 路径（Playwright 假麦克风
+    录音数据为空）。① 空输入+触屏 → 「按住 说话」条常驻（无语音模式切换、
+    无发送/麦克风按钮）；② 点一下 → 切键盘输入（textarea 出现），失焦 →
+    按住条回来；③ 长按 ≥450ms → 录音浮层 → 上滑 >120px「松开取消」→
+    松手浮层退场、按住条保留、无消息发出、「已取消」提示条可感知（失败
+    可感知回归锁，纪律 #9）；④ 长按后快速松手（有效录音 <1s）→
+    「说话时间太短」提示条、同样零发送。
+    触屏注入：init script 覆写 navigator.maxTouchPoints=1（useTouchDevice
+    兜底检测）+ reload。手势用 dispatch_event 合成 pointer 事件（React
+    委托监听照常触发；setPointerCapture 失败被 try/catch 吞掉）。"""
     page = user_page
+    # 触屏 mock 走 cookie：init script 在共享 context 上长期生效（不可移除、
+    # 非 configurable 无法二次 defineProperty），cookie 跨 reload 存活——
+    # e2e_touch=1 触屏、其余桌面（window 全局变量会在 reload 时被清掉）
     page.context.add_init_script(
-        "Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 1 })")
+        "Object.defineProperty(navigator, 'maxTouchPoints', { get: () => (document.cookie.indexOf('e2e_touch=1') >= 0 ? 1 : 0) })")
+    page.context.add_cookies([{"name": "e2e_touch", "value": "1", "url": BASE}])
     page.reload()
-    page.wait_for_selector("textarea", timeout=15000)
-    # 空输入+触屏 → 发送位变麦克风；单击切语音模式「按住 说话」条
-    mic = page.locator('button[aria-label="语音输入"]').first
-    mic.wait_for(state="visible", timeout=10000)
-    rows_before = page.locator(".chat-msg-row").count()
-    mic.click()
+    # ① 空输入+触屏 → 按住条常驻，输入框/语音输入按钮全部被替换
     bar = page.locator('button[aria-label="按住说话"]').first
-    bar.wait_for(state="visible", timeout=10000)
-    assert page.locator('button[aria-label="键盘输入"]').count() >= 1
-    # ① 按住 → getUserMedia 成功 → 录音浮层出现（发送档状态文案）
+    bar.wait_for(state="visible", timeout=15000)
+    assert page.locator("textarea").count() == 0
+    assert page.locator('button[aria-label="语音输入"]').count() == 0
+    # ② 点一下 → 键盘输入（textarea 出现）；失焦 → 空输入回到按住条
+    bar.click()
+    page.wait_for_selector("textarea", state="visible", timeout=5000)
+    page.locator("textarea").first.blur()
+    bar.wait_for(state="visible", timeout=5000)
+    # 历史消息加载稳定后取基线（reload 后立即计数=0、加载完=4 会误报「有新消息」）
+    prev = -1
+    for _ in range(8):
+        cur = page.locator(".chat-msg-row").count()
+        if cur == prev:
+            break
+        prev = cur
+        page.wait_for_timeout(300)
+    rows_before = page.locator(".chat-msg-row").count()
+    # ③ 长按 → 录音浮层（发送档）→ 上滑 >120px 取消档 → 松手取消
     bar.dispatch_event("pointerdown", {"pointerId": 7, "pointerType": "touch",
                                        "clientY": 500, "bubbles": True})
     page.wait_for_selector("text=松开发送 · 上滑转文字 · 滑到顶取消", timeout=10000)
-    # ② 上滑 200px（>120 取消档）→ 浮层切「松开取消」高亮
     bar.dispatch_event("pointermove", {"pointerId": 7, "pointerType": "touch",
                                        "clientY": 300, "bubbles": True})
     page.wait_for_selector("text=松开取消", timeout=5000)
-    # ③ 松手 → 取消：浮层退场、语音模式条保留、没有消息发出
     bar.dispatch_event("pointerup", {"pointerId": 7, "pointerType": "touch",
                                      "clientY": 300, "bubbles": True})
     page.wait_for_selector("text=松开取消", state="detached", timeout=5000)
+    # 终态可感知：提示条出「已取消」（此前 idle 终态文案全部不可见）
+    page.wait_for_selector('[role="status"]', timeout=5000)
+    assert "已取消" in page.locator('[role="status"]').first.inner_text()
     assert page.locator('button[aria-label="按住说话"]').count() >= 1
     assert page.locator(".chat-msg-row").count() == rows_before
-    # ④ 短按 <1s 原地松手：同样取消（说话时间太短），不触发 ASR
+    # ④ 长按后快速松手：有效录音 <1s → 「说话时间太短」，零发送。
+    # 浮层出现后再等 600ms：getUserMedia/recorder.start 就绪（recStart 起算），
+    # 而松手距浮层出现 <1s，录音时长必然 <1s
     bar.dispatch_event("pointerdown", {"pointerId": 7, "pointerType": "touch",
                                        "clientY": 500, "bubbles": True})
     page.wait_for_selector("text=松开发送 · 上滑转文字 · 滑到顶取消", timeout=10000)
+    page.wait_for_timeout(600)
     bar.dispatch_event("pointerup", {"pointerId": 7, "pointerType": "touch",
                                      "clientY": 500, "bubbles": True})
     page.wait_for_selector("text=松开发送 · 上滑转文字 · 滑到顶取消",
                            state="detached", timeout=5000)
+    page.wait_for_selector('[role="status"]:has-text("说话时间太短")', timeout=5000)
     assert page.locator(".chat-msg-row").count() == rows_before
-    # ⑤ 键盘图标切回打字输入框
-    page.locator('button[aria-label="键盘输入"]').first.click()
-    page.wait_for_selector("textarea", state="visible", timeout=5000)
+    # 收尾：摘掉触屏并 reload 恢复桌面形态——user_page 是模块级共享 context，
+    # T8 等后续用例依赖 textarea 常驻渲染（只覆写 e2e_touch，登录 cookie 保留）
+    page.context.add_cookies([{"name": "e2e_touch", "value": "0", "url": BASE}])
+    page.reload()
+    page.wait_for_selector("textarea", state="visible", timeout=15000)
 
 
 @pytest.mark.slow

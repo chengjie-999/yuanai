@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import { voiceAsr } from '../../api'
 import { encodeWav16k } from './voiceUtils'
 
-/* 微信式按住说话（T33-C2，2026-12-03 用户拍板「上滑两档」）：
+/* 微信式按住说话（T33-C2，2026-12-03 用户拍板「上滑两档」；2026-12-12 #36
+   重做为用户原始规格「点一下=键盘输入、长按=语音输入、侧滑可编辑」的唯一
+   录音/ASR/发送实现——VoiceCall 弹卡与输入区按住条共用本 hook（审查重复
+   代码 top1 合并））：
    按住说话 → 原地松手=识别后直接发送；上滑一点（60-120px）=转文字进输入框
-   可编辑；滑到顶（>120px）=取消；<1s 或 ASR 空文本=取消不发送。
-   录音/ASR 链路从 VoiceCall.tsx 纯搬移（encodeWav16k → voiceUtils.ts、
-   MediaRecorder 生命周期 → 本 hook）；VoiceCall 弹卡保留并存（电话入口）。 */
+   可编辑；滑到顶（>120px）=取消；<minDurationMs 或 ASR 空文本=取消不发送。
+   zones:false = 无滑动档位（通话卡形态：按住即说恒发送）。 */
 
 export type HoldSlideZone = 'send' | 'transcribe' | 'cancel'
 export type HoldTalkPhase = 'idle' | 'recording' | 'recognizing'
@@ -17,8 +19,19 @@ export interface HoldToTalkBridge {
   onSendText: (text: string, msgId: string) => void
 }
 
-export function useHoldToTalk(bridge: HoldToTalkBridge, onTranscribeToInput: (text: string) => void, onIdleStatus?: (text: string) => void) {
+export interface HoldToTalkOptions {
+  /** 滑动档位开关，默认 true；false=无转文字/取消档，恒发送（通话卡形态） */
+  zones?: boolean
+  /** 最短有效录音时长（只算真实录到的音频），默认 1000ms */
+  minDurationMs?: number
+  /** 录音中提示文案（浮层/卡片展示），默认微信式三档提示 */
+  recordingHint?: string
+}
+
+export function useHoldToTalk(bridge: HoldToTalkBridge, onTranscribeToInput: (text: string) => void, onIdleStatus?: (text: string) => void, options?: HoldToTalkOptions) {
+  const { zones = true, minDurationMs = 1000, recordingHint = '松开发送 · 上滑转文字 · 滑到顶取消' } = options || {}
   const [phase, setPhase] = useState<HoldTalkPhase>('idle')
+  const [lastText, setLastText] = useState('')
   const [slideZone, setSlideZone] = useState<HoldSlideZone>('send')
   const [statusText, setStatusText] = useState('')
   const [elapsed, setElapsed] = useState(0)
@@ -54,8 +67,10 @@ export function useHoldToTalk(bridge: HoldToTalkBridge, onTranscribeToInput: (te
     // 守卫：识别中/录音中不可重按——重按会重置 chunksRef，两段录音数据串扰
     if (recordingRef.current || phase !== 'idle') return
     pressIntentRef.current = true
-    // 指针捕获：按住期间事件全部路由到按钮——上滑出按钮不丢 pointerup/move
-    try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* 捕获失败不影响录音 */ }
+    // 指针捕获：按住期间事件全部路由到按钮——上滑出按钮不丢 pointerup/move。
+    // 长按定时器触发时 React 合成事件的 currentTarget 已置空（事件分发完毕），
+    // 捕获由调用方在真实元素上先行完成，这里空安全兜底
+    try { (e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId) } catch { /* 捕获失败不影响录音 */ }
     // 立即进入录音态：浮层/计时从按下即开始（此前等 getUserMedia 数百毫秒
     // 无任何反馈，用户以为没按住）
     startYRef.current = e.clientY
@@ -63,7 +78,7 @@ export function useHoldToTalk(bridge: HoldToTalkBridge, onTranscribeToInput: (te
     slideZoneRef.current = 'send'
     setSlideZone('send')
     setPhase('recording')
-    setStatusText('松开发送 · 上滑转文字 · 滑到顶取消')
+    setStatusText(recordingHint)
     elapsedTimerRef.current = window.setInterval(() => {
       setElapsed(Math.floor((Date.now() - startTimeRef.current) / 1000))
     }, 250)
@@ -100,12 +115,12 @@ export function useHoldToTalk(bridge: HoldToTalkBridge, onTranscribeToInput: (te
 
   // 上滑档位判定（微信两档）：起点在按住条上，pointer capture 后 move 事件仍到按钮
   const handleMove = useCallback((e: ReactPointerEvent) => {
-    if (phase !== 'recording') return
+    if (phase !== 'recording' || !zones) return
     const dy = startYRef.current - e.clientY
     const zone: HoldSlideZone = dy > 120 ? 'cancel' : dy > 60 ? 'transcribe' : 'send'
     slideZoneRef.current = zone
     setSlideZone(zone)
-  }, [phase])
+  }, [phase, zones])
 
   const stopRecording = useCallback(() => {
     pressIntentRef.current = false
@@ -115,15 +130,23 @@ export function useHoldToTalk(bridge: HoldToTalkBridge, onTranscribeToInput: (te
     recorderRef.current = null
   }, [])
 
+  // 手势被浏览器打断（pointercancel/通知弹窗等）：一律取消，绝不误发送
+  const cancelHold = useCallback(() => {
+    pressIntentRef.current = false
+    if (!recordingRef.current) return
+    slideZoneRef.current = 'cancel'
+    stopRecording()
+  }, [stopRecording])
+
   // 录音结束 → 按档位分发（cancel 丢弃 / transcribe 进输入框 / send 走落库发送链）
   const handleRecordingStop = async () => {
-    const zone = slideZoneRef.current
+    const zone = zones ? slideZoneRef.current : 'send'
     // 时长阈值只算真实录到的音频（recStartRef），麦克风就绪延迟不计入——
     // 否则「按一下说句短的」会被 getUserMedia 耗时吃掉误判太短
     const duration = recStartRef.current ? Date.now() - recStartRef.current : 0
     recStartRef.current = 0
     const chunks = chunksRef.current
-    if (zone === 'cancel' || duration < 1000) {
+    if (zone === 'cancel' || duration < minDurationMs) {
       finish(zone === 'cancel' ? '已取消' : '说话时间太短')
       return
     }
@@ -145,6 +168,7 @@ export function useHoldToTalk(bridge: HoldToTalkBridge, onTranscribeToInput: (te
       if (!text.trim()) {
         finish('没有识别到内容，请再试一次'); return
       }
+      setLastText(text)
       if (zone === 'transcribe') {
         onTranscribeToInput(text)
         finish('已转成文字，可编辑后发送')
@@ -169,5 +193,5 @@ export function useHoldToTalk(bridge: HoldToTalkBridge, onTranscribeToInput: (te
     if (recordingRef.current) stopRecording()
   }, [stopRecording])
 
-  return { phase, slideZone, statusText, elapsed, startRecording, handleMove, stopRecording }
+  return { phase, slideZone, statusText, elapsed, lastText, startRecording, handleMove, stopRecording, cancelHold }
 }

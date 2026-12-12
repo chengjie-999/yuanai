@@ -258,24 +258,26 @@ function AppInner() {
   }, [])
 
   return (
-    <Suspense fallback={<PageLoading />}>
-      <Routes>
-        <Route path="/" element={<LandingPage />} />
-        <Route path="/about" element={<AboutPage />} />
-        <Route path="/api-docs" element={<ApiDocsPage />} />
-        {/* C11 协议公开页（免登录；文本单一事实源 = docs/agreements/*.md） */}
-        <Route path="/terms" element={<AgreementPage name="terms" />} />
-        <Route path="/privacy" element={<AgreementPage name="privacy" />} />
-        <Route path="/rules" element={<AgreementPage name="rules" />} />
-        {/* SEO 预渲染的 /docs 静态页：浏览器访问时重定向到 SPA 文档页
-            （静态快照仅供爬虫，避免挂载后被 NotFound 替换） */}
-        <Route path="/docs" element={<Navigate to="/api-docs" replace />} />
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/device" element={<DevicePairPage />} />
-        <Route path="/chat/*" element={<ProtectedRoute><AppLayout /></ProtectedRoute>} />
-        <Route path="*" element={<NotFoundPage />} />
-      </Routes>
-    </Suspense>
+    <ErrorBoundary>
+      <Suspense fallback={<PageLoading />}>
+        <Routes>
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/about" element={<AboutPage />} />
+          <Route path="/api-docs" element={<ApiDocsPage />} />
+          {/* C11 协议公开页（免登录；文本单一事实源 = docs/agreements/*.md） */}
+          <Route path="/terms" element={<AgreementPage name="terms" />} />
+          <Route path="/privacy" element={<AgreementPage name="privacy" />} />
+          <Route path="/rules" element={<AgreementPage name="rules" />} />
+          {/* SEO 预渲染的 /docs 静态页：浏览器访问时重定向到 SPA 文档页
+              （静态快照仅供爬虫，避免挂载后被 NotFound 替换） */}
+          <Route path="/docs" element={<Navigate to="/api-docs" replace />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/device" element={<DevicePairPage />} />
+          <Route path="/chat/*" element={<ProtectedRoute><AppLayout /></ProtectedRoute>} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+      </Suspense>
+    </ErrorBoundary>
   )
 }
 

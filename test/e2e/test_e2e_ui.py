@@ -3,8 +3,13 @@
 常规回归部分）。Playwright + 系统 Edge（channel='msedge' 零下载，下载源
 纪律）。
 
-前置：本地三服务运行中（后端 8000 / 前端 5173；Agent 可选）。
-跑法：pytest test/e2e -m e2e -v
+前置：后端 8000 + 前端 preview 4173（默认 E2E_BASE；Agent 可选）。
+跑法：cd frontend && npm run build && npm run preview   # 稳定面，跑前必 build
+      pytest test/e2e -m e2e -v
+为何是 preview 而非 dev：vite 7 dev 服务器在 slow 用例（真实 LLM/SSE 流经
+代理）负载下间歇死亡（exit 127 零输出，三次复现；vite 8 同签名）——
+preview 静态服务无 HMR/优化器面且更接近生产，实测三连全绿不死。
+dev 模式仍可跑：E2E_BASE=http://localhost:5173（交互调试用）。
 限流：后端需带 RATE_LIMIT_DISABLED=1 启动（官方预留的 pytest 豁免开关，
 见 api/v1/ratelimit.py）——本机所有流量共享 127.0.0.1 一个 60次/分限流桶
 （浏览器+本地 Agent 轮询+套件），不开豁免 9 用例必 429。
@@ -38,7 +43,7 @@ import pytest
 
 pytestmark = [pytest.mark.e2e]
 
-BASE = os.getenv("E2E_BASE", "http://localhost:5173")
+BASE = os.getenv("E2E_BASE", "http://localhost:4173")  # preview 稳定面（见头部跑法）
 TEST_USER = os.getenv("E2E_USER", "__test_api_user__")
 TEST_PASS = os.getenv("E2E_PASS", "test1234")
 ADMIN_USER = os.getenv("E2E_ADMIN", "__rel_admin__")
@@ -78,7 +83,20 @@ def _login_page(browser, user, pwd, viewport=None):
       if (cb && !cb.checked) cb.click();
     }""")
     pg.locator(".login-btn").click()
-    pg.wait_for_selector("textarea", state="visible", timeout=20000)
+    # #36 微信式输入模型（2026-12-12）：触屏+空输入渲染按住说话条而非
+    # textarea——移动端等按住条，桌面等 textarea
+    _ready = 'button[aria-label="按住说话"]' if viewport else "textarea"
+    from playwright.sync_api import TimeoutError as PWTimeout
+    try:
+        pg.wait_for_selector(_ready, state="visible", timeout=20000)
+    except PWTimeout:
+        # 全量套件高负载下登录响应偶发 >20s：仍停在登录页则再点一次
+        # （登录幂等；只在真的卡住时兜底，正常路径零开销）
+        if pg.url.rstrip("/").endswith("/login"):
+            pg.locator(".login-btn").click()
+            pg.wait_for_selector(_ready, state="visible", timeout=20000)
+        else:
+            raise
     return ctx, pg
 
 
@@ -328,8 +346,10 @@ def test_admin_acceptance_and_release_pages(admin_page):
     admin_page.wait_for_selector("text=部署验收规范", timeout=10000)
     side.locator("button", has_text="版本发布").first.click()
     admin_page.wait_for_selector("text=发布历史", timeout=10000)
-    # 放量按钮「验收通过 · 放量全体用户」始终随状态卡渲染
-    assert admin_page.locator("text=放量").count() >= 1
+    # 放量按钮「验收通过 · 放量全体用户」始终随状态卡渲染；版本数据异步
+    # 拉取，全量跑后端繁忙时迟到——wait_for 等待渲染而非即时 count（时序
+    # 偶发加固，2026-12-12）
+    admin_page.locator("text=放量").first.wait_for(state="visible", timeout=10000)
 
 
 def test_hold_to_talk_overlay_lifecycle_and_cancel(user_page):
@@ -345,69 +365,86 @@ def test_hold_to_talk_overlay_lifecycle_and_cancel(user_page):
     兜底检测）+ reload。手势用 dispatch_event 合成 pointer 事件（React
     委托监听照常触发；setPointerCapture 失败被 try/catch 吞掉）。"""
     page = user_page
+    from playwright.sync_api import TimeoutError as PWTimeout
     # 触屏 mock 走 cookie：init script 在共享 context 上长期生效（不可移除、
     # 非 configurable 无法二次 defineProperty），cookie 跨 reload 存活——
-    # e2e_touch=1 触屏、其余桌面（window 全局变量会在 reload 时被清掉）
+    # e2e_touch=1 触屏、其余桌面（window 全局变量会在 reload 时被清掉）。
+    # user_page 是模块级共享 context：本用例中途失败会把触屏态留给后续桌面
+    # 用例（等 textarea 全超时级联挂）——finally 清 cookie 兜底还原
     page.context.add_init_script(
         "Object.defineProperty(navigator, 'maxTouchPoints', { get: () => (document.cookie.indexOf('e2e_touch=1') >= 0 ? 1 : 0) })")
     page.context.add_cookies([{"name": "e2e_touch", "value": "1", "url": BASE}])
-    page.reload()
-    # ① 空输入+触屏 → 按住条常驻，输入框/语音输入按钮全部被替换
-    bar = page.locator('button[aria-label="按住说话"]').first
-    bar.wait_for(state="visible", timeout=15000)
-    assert page.locator("textarea").count() == 0
-    assert page.locator('button[aria-label="语音输入"]').count() == 0
-    # ② 点一下 → 键盘输入（textarea 出现）；失焦 → 空输入回到按住条
-    bar.click()
-    page.wait_for_selector("textarea", state="visible", timeout=5000)
-    page.locator("textarea").first.blur()
-    bar.wait_for(state="visible", timeout=5000)
-    # 历史消息加载稳定后取基线（reload 后立即计数=0、加载完=4 会误报「有新消息」）
-    prev = -1
-    for _ in range(8):
-        cur = page.locator(".chat-msg-row").count()
-        if cur == prev:
-            break
-        prev = cur
-        page.wait_for_timeout(300)
-    rows_before = page.locator(".chat-msg-row").count()
-    # ③ 长按 → 录音浮层（发送档）→ 上滑 80px 转文字档（60-120px 微信两档
-    # 全覆盖）→ 继续上滑 >120px 取消档 → 松手取消
-    bar.dispatch_event("pointerdown", {"pointerId": 7, "pointerType": "touch",
-                                       "clientY": 500, "bubbles": True})
-    page.wait_for_selector("text=松开发送 · 上滑转文字 · 滑到顶取消", timeout=10000)
-    bar.dispatch_event("pointermove", {"pointerId": 7, "pointerType": "touch",
-                                       "clientY": 420, "bubbles": True})
-    page.wait_for_selector("text=松开转文字（进输入框编辑）", timeout=5000)
-    bar.dispatch_event("pointermove", {"pointerId": 7, "pointerType": "touch",
-                                       "clientY": 300, "bubbles": True})
-    page.wait_for_selector("text=松开取消", timeout=5000)
-    bar.dispatch_event("pointerup", {"pointerId": 7, "pointerType": "touch",
-                                     "clientY": 300, "bubbles": True})
-    page.wait_for_selector("text=松开取消", state="detached", timeout=5000)
-    # 终态可感知：提示条出「已取消」（此前 idle 终态文案全部不可见）
-    page.wait_for_selector('[role="status"]', timeout=5000)
-    assert "已取消" in page.locator('[role="status"]').first.inner_text()
-    assert page.locator('button[aria-label="按住说话"]').count() >= 1
-    assert page.locator(".chat-msg-row").count() == rows_before
-    # ④ 长按后快速松手：有效录音 <1s → 「说话时间太短」，零发送。
-    # 浮层出现后再等 600ms：getUserMedia/recorder.start 就绪（recStart 起算），
-    # 而松手距浮层出现 <1s，录音时长必然 <1s
-    bar.dispatch_event("pointerdown", {"pointerId": 7, "pointerType": "touch",
-                                       "clientY": 500, "bubbles": True})
-    page.wait_for_selector("text=松开发送 · 上滑转文字 · 滑到顶取消", timeout=10000)
-    page.wait_for_timeout(600)
-    bar.dispatch_event("pointerup", {"pointerId": 7, "pointerType": "touch",
-                                     "clientY": 500, "bubbles": True})
-    page.wait_for_selector("text=松开发送 · 上滑转文字 · 滑到顶取消",
-                           state="detached", timeout=5000)
-    page.wait_for_selector('[role="status"]:has-text("说话时间太短")', timeout=5000)
-    assert page.locator(".chat-msg-row").count() == rows_before
-    # 收尾：摘掉触屏并 reload 恢复桌面形态——user_page 是模块级共享 context，
-    # T8 等后续用例依赖 textarea 常驻渲染（只覆写 e2e_touch，登录 cookie 保留）
-    page.context.add_cookies([{"name": "e2e_touch", "value": "0", "url": BASE}])
-    page.reload()
-    page.wait_for_selector("textarea", state="visible", timeout=15000)
+    try:
+        page.reload()
+        # ① 空输入+触屏 → 按住条常驻，输入框/语音输入按钮全部被替换
+        bar = page.locator('button[aria-label="按住说话"]').first
+        bar.wait_for(state="visible", timeout=15000)
+        assert page.locator("textarea").count() == 0
+        assert page.locator('button[aria-label="语音输入"]').count() == 0
+        # ② 点一下 → 键盘输入（textarea 出现）；失焦 → 空输入回到按住条。
+        # 应用未 settle 时点击可能被重渲吞掉——重试 3 次（全量跑偶发 flake）
+        for _ in range(3):
+            page.locator('button[aria-label="按住说话"]').first.click()
+            try:
+                page.wait_for_selector("textarea", state="visible", timeout=2000)
+                break
+            except PWTimeout:
+                continue
+        else:
+            raise AssertionError("点按住条 3 次后 textarea 仍未出现")
+        page.locator("textarea").first.blur()
+        bar.wait_for(state="visible", timeout=5000)
+        # 历史消息加载稳定后取基线（reload 后立即计数=0、加载完=4 会误报「有新消息」）
+        prev = -1
+        for _ in range(8):
+            cur = page.locator(".chat-msg-row").count()
+            if cur == prev:
+                break
+            prev = cur
+            page.wait_for_timeout(300)
+        rows_before = page.locator(".chat-msg-row").count()
+        # ③ 长按 → 录音浮层（发送档）→ 上滑 80px 转文字档（60-120px 微信两档
+        # 全覆盖）→ 继续上滑 >120px 取消档 → 松手取消
+        bar.dispatch_event("pointerdown", {"pointerId": 7, "pointerType": "touch",
+                                           "clientY": 500, "bubbles": True})
+        page.wait_for_selector("text=松开发送 · 上滑转文字 · 滑到顶取消", timeout=10000)
+        bar.dispatch_event("pointermove", {"pointerId": 7, "pointerType": "touch",
+                                           "clientY": 420, "bubbles": True})
+        page.wait_for_selector("text=松开转文字（进输入框编辑）", timeout=5000)
+        bar.dispatch_event("pointermove", {"pointerId": 7, "pointerType": "touch",
+                                           "clientY": 300, "bubbles": True})
+        page.wait_for_selector("text=松开取消", timeout=5000)
+        bar.dispatch_event("pointerup", {"pointerId": 7, "pointerType": "touch",
+                                         "clientY": 300, "bubbles": True})
+        page.wait_for_selector("text=松开取消", state="detached", timeout=5000)
+        # 终态可感知：提示条出「已取消」（此前 idle 终态文案全部不可见）
+        page.wait_for_selector('[role="status"]', timeout=5000)
+        assert "已取消" in page.locator('[role="status"]').first.inner_text()
+        assert page.locator('button[aria-label="按住说话"]').count() >= 1
+        assert page.locator(".chat-msg-row").count() == rows_before
+        # ④ 长按后快速松手：有效录音 <1s → 「说话时间太短」，零发送。
+        # 浮层出现后再等 600ms：getUserMedia/recorder.start 就绪（recStart 起算），
+        # 而松手距浮层出现 <1s，录音时长必然 <1s
+        bar.dispatch_event("pointerdown", {"pointerId": 7, "pointerType": "touch",
+                                           "clientY": 500, "bubbles": True})
+        page.wait_for_selector("text=松开发送 · 上滑转文字 · 滑到顶取消", timeout=10000)
+        page.wait_for_timeout(600)
+        bar.dispatch_event("pointerup", {"pointerId": 7, "pointerType": "touch",
+                                         "clientY": 500, "bubbles": True})
+        page.wait_for_selector("text=松开发送 · 上滑转文字 · 滑到顶取消",
+                               state="detached", timeout=5000)
+        page.wait_for_selector('[role="status"]:has-text("说话时间太短")', timeout=10000)
+        assert page.locator(".chat-msg-row").count() == rows_before
+    finally:
+        # 兜底还原桌面形态（成败都走这里）：只清 cookie 不够——当前 document
+        # 已按触屏挂载（bar 常驻无 textarea），必须 reload 让后续用例拿到 textarea。
+        # 成功路径同样需要（用例结束仍停在触屏态）。还原失败不掩盖原失败
+        try:
+            page.context.clear_cookies()
+            page.reload()
+            page.wait_for_selector("textarea", state="visible", timeout=15000)
+        except Exception:
+            pass
 
 
 @pytest.mark.slow
@@ -750,6 +787,8 @@ def _account_switch_flow(browser, viewport):
     （顶栏无昵称文本、头像首字可能相同），改用 currentUser 存储快照断言。"""
     ctx, pg = _login_page(browser, TEST_USER, TEST_PASS, viewport=viewport)
     try:
+        # #36 微信式输入模型：触屏空输入=按住说话条，桌面=textarea（双视口共用流程按端断言）
+        _input_ready = 'button[aria-label="按住说话"]' if viewport else "textarea"
         trigger = pg.locator('button[aria-label="账号"]')
         name_before = trigger.text_content().strip()
         if viewport:
@@ -772,7 +811,7 @@ def _account_switch_flow(browser, viewport):
         pg.fill('input[placeholder="用户名"]', ADMIN_USER)
         pg.fill('input[placeholder="密码"]', TEST_PASS)
         pg.locator(".login-btn").click()
-        pg.wait_for_selector("textarea", state="visible", timeout=20000)
+        pg.wait_for_selector(_input_ready, state="visible", timeout=20000)
         if viewport:
             cur = pg.evaluate("JSON.parse(localStorage.getItem('currentUser') || 'null')")
             assert cur and cur.get("username") == ADMIN_USER, "登录后 currentUser 快照应为 ADMIN_USER"
@@ -783,7 +822,7 @@ def _account_switch_flow(browser, viewport):
         # 切回 TEST_USER：免密切换（整页刷新，token/currentUser 快照替换）
         pg.locator('button[aria-label="账号"]').click()
         pg.locator(f'button[aria-label="切换账号 {TEST_USER}"]').click()
-        pg.wait_for_selector("textarea", state="visible", timeout=20000)
+        pg.wait_for_selector(_input_ready, state="visible", timeout=20000)
         cur = pg.evaluate("JSON.parse(localStorage.getItem('currentUser') || 'null')")
         assert cur and cur.get("username") == TEST_USER, "免密切回后 currentUser 快照应为 TEST_USER"
         if not viewport:
@@ -904,4 +943,4 @@ def test_t51_note_editor_codemirror(user_page):
 
 
 if __name__ == "__main__":
-    print("跑法：pytest test/e2e -m e2e -v（前置：本地三服务运行中）")
+    print("跑法：npm run build && npm run preview（前端）+ 后端 8000，再 pytest test/e2e -m e2e -v")

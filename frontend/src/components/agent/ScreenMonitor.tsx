@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { JSX } from 'react'  // React 19 移除全局 JSX 命名空间（T67-A1）
 import { API_BASE, authHeaders, safeJson } from '../../api'
 
 /* T41 屏幕监控卡（2026-12-05）：截取绑定设备所在电脑当前屏幕，回显到

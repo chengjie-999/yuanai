@@ -3,6 +3,7 @@
 // 卡片上操作）。web/手机同一组件（T33 气泡体系内嵌卡）。
 // 形状与后端 todo_event 同口径（dsh 桥接复用）：{content, status, activeForm}
 
+import type { JSX } from 'react'  // React 19 移除全局 JSX 命名空间（T67-A1）
 import type { TodoItem } from '../../types'
 import { CheckIcon, CircleIcon, ClipboardIcon, LoaderIcon } from '../icons'
 

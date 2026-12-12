@@ -216,6 +216,44 @@ def test_c8_bubble_actions_collapse(user_page):
         page.wait_for_timeout(300)
 
 
+def test_t66_user_bubble_identity_row(user_page):
+    """T65 二次修正回归锁（2026-12-12）：用户气泡身份行（头像+名字）在气泡
+    上方、与 AI 身份行同构——用户原话「头像和名字在气泡上面」两次修正才落
+    实。锁定口径：身份行 bottom <= 气泡 top（上置）、名字可见、气泡右对齐。
+    用户气泡来自 T6 慢用例及历史会话（持久化库），无残留时 skip。"""
+    page = user_page
+    page.locator('a[href="/chat"]').first.click()
+    page.wait_for_selector("textarea", state="visible", timeout=15000)
+    rows = page.locator('.chat-msg-row:has(.chat-msg-bubble)')
+    try:
+        rows.first.wait_for(state="attached", timeout=8000)
+    except Exception:
+        pytest.skip("主对话无历史气泡（依赖上一轮 E2E/持久化库残留），跳过身份行断言")
+    # 用户气泡：身份行文本含测试账号昵称（display_name=username）
+    user_row = page.locator('.chat-msg-row', has_text="__test_api_user__")
+    try:
+        user_row.first.wait_for(state="attached", timeout=5000)
+    except Exception:
+        pytest.skip("主对话无用户气泡残留，跳过身份行断言")
+    geo = user_row.first.evaluate("""(row) => {
+      const col = row.firstElementChild;          // 列容器
+      const idRow = col.firstElementChild;        // 身份行
+      const bubble = row.querySelector('.chat-msg-bubble');
+      if (!idRow || !bubble) return null;
+      const i = idRow.getBoundingClientRect();
+      const b = bubble.getBoundingClientRect();
+      const r = row.getBoundingClientRect();
+      return { idAbove: i.bottom <= b.top + 1, nameInRow: idRow.innerText.length > 2,
+               bubbleRightGap: Math.round(r.right - b.right),
+               bubbleMaxRatio: Math.round((b.width / r.width) * 100) };
+    }""")
+    assert geo is not None, "用户行应有身份行与气泡"
+    assert geo["idAbove"], f"身份行应在气泡上方：{geo}"
+    assert geo["nameInRow"], "身份行应含用户名"
+    assert geo["bubbleRightGap"] <= 1, f"气泡应右对齐：{geo}"
+    assert geo["bubbleMaxRatio"] <= 67, f"用户气泡不应超过三分之二：{geo}"
+
+
 def test_workspace_entry_in_cc_window(user_page):
     """T7 工作台入口：顶栏切 CC 窗口 → 「打开工作台」按钮。
     「打开工作台」只在 CC 窗口空态出现——测试账号有历史 CC 会话时恢复非空
@@ -555,7 +593,9 @@ def test_cc_window_todo_card(fake_cc_bridge, admin_page):
     assert texts[0].startswith("扫描数据文件")
     assert texts[1].startswith("清洗与去重")
     assert texts[2].startswith("生成分析报告")
-    header = page.locator("text=任务清单").first.locator("xpath=..").inner_text()
+    # 2026-12-12 审查修复：text=任务清单 .first 会命中历史消息里的同文文本
+    # ——改锚 .todo-card（最新卡 .last，头行=卡片第一个子 div）
+    header = page.locator(".todo-card").last.locator("div").first.inner_text()
     assert "1/3" in header and "正在清洗与去重" in header  # 计数 + 进行中任务
 
 
@@ -638,6 +678,12 @@ def test_user_bubble_align_setting(user_page):
     page.locator("textarea").first.click()
     page.locator("textarea").first.fill("2+3 等于几")
     page.keyboard.press("Enter")
+    # 2026-12-12 审查修复偶发红：Enter 后立刻点进设置页会与消息 POST 竞速
+    # ——先等用户行上屏（POST 已落库）再导航，回对话页历史重载必然含该行
+    page.wait_for_function(
+        """() => Array.from(document.querySelectorAll('.chat-msg-row'))
+           .some(r => (r.textContent || '').includes('2+3 等于几'))""",
+        timeout=30000)
 
     def user_bubble():
         # 用户行在 AI 行之前，取 .first 防 AI 回复引用问句造成误中

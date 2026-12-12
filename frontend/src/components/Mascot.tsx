@@ -3,12 +3,32 @@ import { useTheme } from '../contexts/ThemeContext'
 
 /** 小元AI 吉祥物球体 — 静态图标版（T65 消息头像/徽标复用）：
     渐变球 + 呼吸光点 + 环绕轨道点（SVG 内建动画 = 天然生命感）。
-    渐变 id 用 useId 防多实例冲突（消息头像一屏可上百个）。 */
-export function MascotIcon({ size = 26, isDark }: { size?: number; isDark?: boolean }) {
+    渐变 id 用 useId 防多实例冲突（消息头像一屏可上百个）。
+    2026-12-12 审查修复：SMIL <animate> 不受 CSS reduced-motion 控制，
+    长会话数百个头像实例常驻动画（手机 CPU/滚动性能风险）——animate 关
+    闭时渲染静态帧（历史消息头像），且尊重系统减少动态偏好。 */
+export function MascotIcon({ size = 26, isDark, animate = true }: {
+  size?: number
+  isDark?: boolean
+  animate?: boolean
+}) {
   const { isDark: themeDark } = useTheme()
   const dark = isDark ?? themeDark
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '')
   const gradId = `mascot-grad-${dark ? 'd' : 'l'}-${uid}`
+  // SMIL 动画与 CSS reduced-motion 互不相通——这里显式感知（NeuralBackground 同款）
+  const [reduceMotion, setReduceMotion] = useState(false)
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const apply = () => setReduceMotion(mq.matches)
+    apply()
+    mq.addEventListener?.('change', apply)
+    return () => mq.removeEventListener?.('change', apply)
+  }, [])
+  const animated = animate && !reduceMotion
+  // 动画元素条件渲染（静态帧=去掉 <animate>，渐变球本体照常）
+  const A = ({ attributeName, values, dur }: { attributeName: string; values: string; dur: string }) =>
+    animated ? <animate attributeName={attributeName} values={values} dur={dur} repeatCount="indefinite" /> : null
   return (
     <svg viewBox="0 0 100 100" width={size} height={size} style={{ display: 'block' }}>
       <defs>
@@ -21,16 +41,16 @@ export function MascotIcon({ size = 26, isDark }: { size?: number; isDark?: bool
       {dark && (<>
         {/* Stars（同色系装饰点） */}
         <circle cx="15" cy="20" r="1" fill="#93c5fd" opacity="0.35">
-          <animate attributeName="opacity" values="0.35;0.1;0.35" dur="3s" repeatCount="indefinite" />
+          <A attributeName="opacity" values="0.35;0.1;0.35" dur="3s" />
         </circle>
         <circle cx="85" cy="16" r="1.2" fill="#93c5fd" opacity="0.3">
-          <animate attributeName="opacity" values="0.3;0.55;0.3" dur="2.5s" repeatCount="indefinite" />
+          <A attributeName="opacity" values="0.3;0.55;0.3" dur="2.5s" />
         </circle>
         <circle cx="8" cy="62" r="0.8" fill="#93c5fd" opacity="0.25">
-          <animate attributeName="opacity" values="0.25;0.5;0.25" dur="3.5s" repeatCount="indefinite" />
+          <A attributeName="opacity" values="0.25;0.5;0.25" dur="3.5s" />
         </circle>
         <circle cx="92" cy="72" r="1" fill="#93c5fd" opacity="0.3">
-          <animate attributeName="opacity" values="0.3;0.1;0.3" dur="2.8s" repeatCount="indefinite" />
+          <A attributeName="opacity" values="0.3;0.1;0.3" dur="2.8s" />
         </circle>
       </>)}
       {/* 光晕底座 */}
@@ -40,8 +60,8 @@ export function MascotIcon({ size = 26, isDark }: { size?: number; isDark?: bool
       <circle cx="50" cy="52" r="32" fill="none" stroke="#ffffff" strokeOpacity={dark ? 0.15 : 0.18} strokeWidth="1.5" />
       {/* 中央核心 — 呼吸光点 */}
       <circle cx="50" cy="52" r="9" fill="#ffffff" opacity={dark ? 0.35 : 0.30}>
-        <animate attributeName="r" values="8;11;8" dur="3.2s" repeatCount="indefinite" />
-        <animate attributeName="opacity" values={dark ? '0.25;0.45;0.25' : '0.20;0.40;0.20'} dur="3.2s" repeatCount="indefinite" />
+        <A attributeName="r" values="8;11;8" dur="3.2s" />
+        <A attributeName="opacity" values={dark ? '0.25;0.45;0.25' : '0.20;0.40;0.20'} dur="3.2s" />
       </circle>
       {/* 环绕轨道点 */}
       {(dark ? [[14, 32], [86, 32], [22, 74], [78, 74]] : [[12, 30], [88, 30], [20, 76], [80, 76]]).map(([x, y], i) => (
@@ -49,7 +69,7 @@ export function MascotIcon({ size = 26, isDark }: { size?: number; isDark?: bool
           <line x1={i < 2 ? (dark ? 28 : 26) : (dark ? 36 : 34)} y1={i < 2 ? (dark ? 42 : 40) : (dark ? 60 : 62)} x2={x} y2={y}
             stroke={dark ? '#60a5fa' : '#3b82f6'} strokeWidth="3" strokeLinecap="round" />
           <circle cx={x} cy={y} r={dark ? 4.5 : 5} fill={dark ? '#bfdbfe' : '#93c5fd'}>
-            <animate attributeName="opacity" values="0.45;0.85;0.45" dur={`${2.5 + i * 0.4}s`} repeatCount="indefinite" />
+            <A attributeName="opacity" values="0.45;0.85;0.45" dur={`${2.5 + i * 0.4}s`} />
           </circle>
         </g>
       ))}

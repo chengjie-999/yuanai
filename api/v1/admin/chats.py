@@ -50,7 +50,9 @@ async def list_chat_sessions(request: Request, kind: str = "", q: str = ""):
             base = base.filter(ChatSession.agent_kind.in_(("chat", "feedback")))
         qs = (q or "").strip()
         if qs:
-            base = base.filter(User.username.like(f"%{qs}%"))
+            # %/_ 转义防 LIKE 通配误配（2026-12-12 审查修复，与 backlink_notes 同口径）
+            esc = qs.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            base = base.filter(User.username.like(f"%{esc}%", escape="\\"))
         rows = base.order_by(ChatSession.update_time.desc()).limit(_SESSION_LIMIT).all()
         sids = [cs.session_id for cs, _ in rows]
         msg_counts = dict(

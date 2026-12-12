@@ -163,12 +163,12 @@ skills/
 | `/chat/admin/agents` | Agent 状态 | admin |
 | `/chat/admin/sessions` | 会话记录 | admin |
 | `/chat/admin/models` | 模型配置 | admin |
-| `/chat/admin/*` | …其他 6 个管理 Tab | admin |
+| `/chat/admin/*` | …其他 17 个管理 Tab（22 Tab 总表见下） | admin |
 
 ### 云边连接（T61 作业队列 + WebSocket 兼容并存）
 
 - **作业队列（2026-12 起主通道）**：本地 Agent 轮询 `POST /api/v1/agent/jobs/poll`（45s 长轮询，每次轮询即存活证明）；云端委派落 `agent_jobs` 表（离线排队 10 分钟超时，进程重启不丢），本地认领执行、流式攒批回传（`jobs/stream`），结果经 `jobs/result` 回写。清扫器 10min 超时重排 3 次、7 天保留。
-- **WebSocket 桥接（老客户端兼容保留）**：本地 Agent 主动连接云端 `ws://<server>/api/v1/agent/ws/agent/{agent_id}`；路由按在线状态分流（作业队列在线走作业 RPC，否则走 WS pending）。
+- **WebSocket 桥接（老客户端兼容保留）**：本地 Agent 主动连接云端 `wss://<server>/api/v1/agent/ws/agent/{agent_id}`；路由按在线状态分流（作业队列在线走作业 RPC，否则走 WS pending）。
 - HTTP 对话请求 → 检查 Agent 在线 → 转发 → Agent 处理后回传 → SSE 推送前端；Agent 离线时自动回退到云端直接调用 LLM。
 - **设备码配对**：本地 Agent 显示 6 位配对码 → 用户登录网站 `/device` 输码绑定（OAuth Device Flow 同款）；换绑=网站解绑后重新配对，安装码旧流程保留至老客户端兼容期结束。
 
@@ -198,22 +198,31 @@ skills/
 
 ### 后台管理（仅 admin，嵌套路由 `/chat/admin/*`）
 
-12 个 Tab，每个有独立 URL：
+22 个 Tab，每个有独立 URL：
 
 | Tab | 路由 | 内容 |
 |-----|------|------|
 | 仪表盘 | `/chat/admin/dashboard` | 用户数/会话数/消息数/在线Agent + 30天消息量图 |
+| 验收规范 | `/chat/admin/acceptance` | 部署验收清单（按批次文件 + 状态徽章，T63） |
+| 版本发布 | `/chat/admin/release` | Agent 发布包管理（上传/默认版本/自动更新源） |
 | 用户管理 | `/chat/admin/users` | 创建/冻结/删除用户 + **重置密码**（忘记密码的账号管理员直接设新密码） |
-| Agent 状态 | `/chat/admin/agents` | 在线状态 + 4 个子 Agent 团队卡片 + 实时活动记录 |
+| 用户对话 | `/chat/admin/user-chats` | 全站会话分类查看（反馈/普通/违规）+ 管理员回复 |
 | 会话记录 | `/chat/admin/sessions` | 历史会话查询与查看 |
-| 模型配置 | `/chat/admin/models` | 已配置模型列表 |
-| 网站管理 | `/chat/admin/websites` | 添加/删除采集网站 |
+| 举报工单 | `/chat/admin/reports` | 用户举报的 AI 消息工单：状态筛选、内容预览、处理备注留档 |
+| 用户分析 | `/chat/admin/user-analytics` | 用户维度分析 |
+| 对话分析 | `/chat/admin/chat-analytics` | 对话维度分析 |
+| 功能分析 | `/chat/admin/feature-analytics` | 功能使用分析 |
+| 留存分析 | `/chat/admin/retention-analytics` | 用户留存分析 |
+| 成本分析 | `/chat/admin/cost-analytics` | 成本与用量分析 |
+| Agent 状态 | `/chat/admin/agents` | Agent 设备在线状态 + 实时活动记录 |
+| Agent 管理 | `/chat/admin/agent-devices` | 设备管理（T61：绑定/解绑/在线状态） |
+| 工具 | `/chat/admin/tools` | 已注册工具列表 |
 | 数据集 | `/chat/admin/datasets` | 上传/查看/删除数据集 |
 | 知识库 | `/chat/admin/knowledge` | 知识库文档管理 |
+| 网站管理 | `/chat/admin/websites` | 添加/删除采集网站 |
 | 文件管理 | `/chat/admin/files` | 服务器文件浏览 |
-| 工具 | `/chat/admin/tools` | 已注册工具列表 |
+| 模型配置 | `/chat/admin/models` | 已配置模型列表 |
 | 代码监控 | `/chat/admin/monitor` | Git 轮询 + 代码变更趋势图 + 文件类型分布 + 实时活动日志 + **架构图/ER 图实时生成** |
-| 举报工单 | `/chat/admin/reports` | 用户举报的 AI 消息工单：状态筛选、内容预览、处理备注留档 |
 | 设置 | `/chat/admin/settings` | 系统设置 |
 
 ### 用户侧能力（2026-10-30）
@@ -240,9 +249,9 @@ skills/
 
 ### 工具系统
 
-- 通用工具：`yuanai_core/tools/` 自动发现，**39 个**（8 模块，7 类别：general/crawl/data/file/memory/knowledge/stats）
-- Agent 专用工具：`agent/tools/` 自动发现，**38 个**（浏览器/审核/Cookie/截图）
-- **总计 80 个注册工具**，按 Agent 角色精准分配
+- 通用工具：`yuanai_core/tools/` 自动发现，**61 个**（21 模块，7 类别子集 53 个：general/crawl/data/file/memory/knowledge/stats）
+- Agent 专用工具：`agent/tools/` 自动发现，**20 个**（浏览器 18 + 截图监控 2；题目审核 T42 已退役）
+- **总计 81 个注册工具**，按 Agent 角色精准分配
 - 工具类别标签 `TOOL_CATEGORY`：`load_tools_for("crawl", "data")` 按需加载
 - 意图分类器：`yuanai_core/pure/intent_router.py`（单一事实源；`agent/intent_classifier.py` 为兼容薄层）——关键词匹配 + LLM 降级，自动按意图加载工具子集，节省 30-55% token
 - **云端第一跳意图路由**（2026-12）：云端用同一共享规则预分类（实测 99%+ 免模型调用），决策随 WS `chat_request` 下发；新 exe 声明 `cloud_intent_v1` feature 后本地统筹直接消费（跳过本地分类），旧 exe 自动走本地分类零感知；`INTENT_ROUTER_ENABLED=0` 一键回退
@@ -341,16 +350,15 @@ skills/
 ### Agent 作业队列（T61）
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/api/v1/agent/jobs/poll` | 长轮询取活（45s 挂起，一次轮询=一次存活证明） |
-| POST | `/api/v1/agent/jobs/claim` | 认领作业（认领后可继续轮询并发执行） |
-| POST | `/api/v1/agent/jobs/stream` | 流式回传（分块上传） |
-| POST | `/api/v1/agent/jobs/result` | 作业结果回写 |
+| POST | `/api/v1/agent/jobs/poll` | 长轮询取活（45s 挂起，一次轮询=一次存活证明，认领在服务端完成） |
+| POST | `/api/v1/agent/jobs/{id}/stream` | 流式回传（events 批量分块上传，回 seq 期望值） |
+| POST | `/api/v1/agent/jobs/{id}/result` | 作业结果回写（done/failed） |
 
 ### 设备配对（T61）
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | POST | `/api/v1/agent/pairing/init` | 本地发起配对（行复用轮换码） |
-| POST | `/api/v1/agent/pairing/poll` | 配对五态轮询（pending/paired/confirmed/expired/rejected） |
+| POST | `/api/v1/agent/pairing/poll` | 配对五态轮询（pending/bound/expired/locked/invalid；码错 5 次作废） |
 | POST | `/api/v1/agent/pairing/confirm` | 网站输码确认绑定（消费配对码） |
 | POST | `/api/v1/agent/pairing/unbind` | 解绑设备（作废配对） |
 | GET | `/api/v1/agent/pairing/devices` | 我的设备清单 |
@@ -432,7 +440,7 @@ frontend/               React 18 + TypeScript + React Router 前端
 │       ├── LandingPage.tsx        官网公开首页（免登录，聊天/后台/功能面板入口）
 │       ├── LandingHeader.tsx      公开页共享 Header（导航/主题/登录态按钮）
 │       ├── AboutPage.tsx          关于我（个人简历，免登录）
-│       ├── AdminPage.tsx          后台管理（11 Tab，嵌套路由）
+│       ├── AdminPage.tsx          后台管理（22 Tab，嵌套路由）
 │       ├── LoginPage.tsx          登录页
 │       ├── AgentStatus.tsx        顶部栏 Agent 在线指示灯
 │       ├── ToolCallCard.tsx       工具调用卡片（含 Agent 身份标签）

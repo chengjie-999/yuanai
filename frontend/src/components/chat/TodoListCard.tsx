@@ -16,7 +16,7 @@ export default function TodoListCard({ todos }: { todos: TodoItem[] }) {
   const done = todos.filter((t) => t.status === 'completed').length
   const running = todos.find((t) => t.status === 'in_progress')
   return (
-    <div style={{
+    <div className="todo-card" style={{
       marginTop: 8, border: '1px solid var(--border)', borderRadius: 10,
       background: 'var(--bg-input)', overflow: 'hidden', maxWidth: 420,
     }}>

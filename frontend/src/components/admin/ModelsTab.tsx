@@ -10,8 +10,8 @@ const AGENT_MODEL_LABELS: Record<string, string> = {
   orchestrator: '统筹 Agent（意图识别/任务路由）',
   collection: '数据采集',
   analysis: '数据分析',
-  automation: '自动化 Agent（浏览器/审核）',
-  audit: '题目审核',
+  automation: '自动化 Agent（浏览器/截图监控）',
+  audit: '题目审核（已退役，历史分配保留）',
   memory_fold: '记忆折叠（后台异步）',
   planet_article: '星球导图文章化',
 }

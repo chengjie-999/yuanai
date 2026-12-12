@@ -859,8 +859,11 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
           color: agent.color, display: 'flex', alignItems: 'center', gap: 8,
         }}>
           {/* T65：AI 头像上置身份行（小元=吉祥物图标，自带呼吸动画；
-              生成中带光环脉冲）——移动端与桌面同构 */}
-          {!isUser && <AgentAvatar sender={msg.sender || 'orchestrator'} size={26} thinking={thinking} />}
+              生成中带光环脉冲）——移动端与桌面同构。
+              2026-12-12 审查：仅最后一条消息动效（SMIL animate 实例数
+              与消息数线性增长，长会话数百个动画同时跑；且不响应
+              prefers-reduced-motion）——isLast 单条开动画 */}
+          {!isUser && <AgentAvatar sender={msg.sender || 'orchestrator'} size={26} thinking={thinking} animate={isLast} />}
           <span style={{
             width: 6, height: 6, borderRadius: '50%', background: agent.color,
             display: 'inline-block', flexShrink: 0,
@@ -975,7 +978,10 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
         boxShadow: isExec ? 'none' : (isUser
           ? '0 1px 3px rgba(88,157,246,0.2)'
           : '0 1px 2px var(--shadow-sm)'),
-        whiteSpace: 'pre-wrap',
+        // 2026-12-12 修复 AI 回复松散：气泡容器禁设 pre-wrap——ReactMarkdown 块间
+        // 的 \n 文本节点在 pre-wrap 下渲染成 23px 空行盒（块距从 8px 膨胀到 31px）；
+        // 白色空格折叠后块间距回到 p 的 margin 控制。用户纯文本换行由内容 span 保
+        // pre-wrap（见 isUser 分支）；错误文案同理（msg.error 处）
         fontSize: 14,
         lineHeight: 1.65,
         overflowWrap: 'anywhere',  // 超长无空格串（长链接/base64/长 token）硬折行
@@ -1012,7 +1018,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
                 </div>
               </div>
             ) : (
-              <>{msg.content}</>
+              <span style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</span>
             )}
             {msg.images && msg.images.length > 0 && (
               <div style={{ display: 'flex', gap: 8, overflowX: 'auto', marginTop: 8 }}>
@@ -1199,7 +1205,7 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
                 fontSize: 12.5, color: 'var(--text-secondary)',
                 display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
               }}>
-                <span style={{ flex: 1, wordBreak: 'break-word' }}>{msg.error}</span>
+                <span style={{ flex: 1, wordBreak: 'break-word', whiteSpace: 'pre-wrap' }}>{msg.error}</span>
                 <button onClick={() => onRegenerate?.(index)}
                   title="重试" aria-label="重试"
                   style={{

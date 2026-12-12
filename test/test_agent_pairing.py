@@ -136,6 +136,32 @@ def test_poll_bound_requires_code_self_proof():
     assert asyncio_run(_poll(d["device_id"], "111111"))["status"] == "invalid"
 
 
+def test_poll_bound_code_one_time_consumption():
+    """2026-12-12 审查修复回归锁：码永久保留=泄露的 6 位码=永久设备凭据
+    （poll 拿 secret → 换用户 JWT → 账号接管）——bound 后发凭据即清码，
+    同一码第二次 poll 必须 invalid。"""
+    d = asyncio_run(_init())
+    asyncio_run(pr.pair_confirm(_req(), pr.PairConfirmRequest(code=d["pair_code"])))
+    r = asyncio_run(_poll(d["device_id"], d["pair_code"]))
+    assert r["status"] == "bound"
+    assert r["agent_secret"]
+    assert _dev(d["device_id"]).pair_code == ""     # 码已消费
+    r2 = asyncio_run(_poll(d["device_id"], d["pair_code"]))
+    assert r2["status"] == "invalid"                # 重放旧码不再发凭据
+
+
+def test_poll_bound_wrong_code_locks_after_5():
+    """绑定窗口期爆破防护：bound 后码未消费时错码计数，满 5 次作废。"""
+    d = asyncio_run(_init())
+    asyncio_run(pr.pair_confirm(_req(), pr.PairConfirmRequest(code=d["pair_code"])))
+    for _ in range(4):
+        assert asyncio_run(_poll(d["device_id"], "000000"))["status"] == "invalid"
+    assert asyncio_run(_poll(d["device_id"], "000000"))["status"] == "locked"
+    assert _dev(d["device_id"]).pair_code == ""
+    # 已作废后正确码也拿不到凭据
+    assert asyncio_run(_poll(d["device_id"], d["pair_code"]))["status"] == "invalid"
+
+
 # ── confirm（网站侧）─────────────────────────────────────────────────────
 
 def test_confirm_binds_and_consumes_code():

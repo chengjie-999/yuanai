@@ -1,4 +1,4 @@
-﻿aiohappyeyeballs==2.6.1
+aiohappyeyeballs==2.6.1
 
 aiohttp==3.13.3
 
@@ -207,7 +207,6 @@ mss==10.1.0
 pyahocorasick==2.3.1
 py-ip2region==3.0.6
 pystray==0.19.5
-structlog==25.3.0
 anthropic==1.15.0
 rich==14.3.3
 prompt_toolkit==3.0.53

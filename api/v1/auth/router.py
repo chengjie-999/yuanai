@@ -347,7 +347,9 @@ def my_cost(request: Request):
         "billed_month": data["billed_month"],
         "billed_total": billed_total,
         "paid": paid,
-        "outstanding": round(billed_total - paid, 6),
+        # 余额单点（2026-12-12 审查修复）：outstanding = 收款−billed 走
+        # get_user_balance 同口径（-balance），不再自行重算防口径漂移
+        "outstanding": round(-get_db().get_user_balance(uid), 6),
         "arrears_limit": ARREARS_LIMIT,  # 欠费限制门槛（前端提示用）
         "month_calls": data["month_calls"],
         "total_calls": data["total_calls"],

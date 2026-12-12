@@ -6,10 +6,11 @@ VSCode tunnel 业界共识）——方向与安装码相反：码从本地「长
 设计（方案 plans/cloud-local-connection-v2-2026-12.md）：
 - POST /pair/init   本地首启：创建待配对设备行 → 6 位码 + 15 分钟过期（同
   机器名未过期的待配对行复用轮换码，防刷库者无限建行）
-- POST /pair/poll   本地 5s 轮询：pending / bound（发 secret）/ expired /
+- POST /pair/poll   本地 5s 轮询：pending / bound（发 secret 后**一次性消费清码**，
+  2026-12-12 审查加固——码永久保留=永久设备凭据风险）/ expired /
   locked（错 5 次码作废）/ invalid（统一文案防 oracle）
 - POST /pair/confirm 网站侧（JWT）：输码绑定 → 生成 agent_secret；码即查询键，
-  绑定成功即消费（pair_expires 清空，码保留供本地最后一次 poll 自证）
+  绑定成功即消费（pair_expires 清空，码保留供本地最后一次 poll 自证后清空）
 - POST /pair/unbind 解绑（换绑=解绑后本地重新配对；旧 secret 作废 → 本地
   401 → 自动进入重新配对）；GET /pair/devices 设备清单
 - 安全：6 位码空间 10^6 × 15 分钟窗口 × 全局限流 × 错误统一文案——
@@ -29,8 +30,9 @@ router = APIRouter(prefix="/agent/pair", tags=["agent"])
 PAIR_CODE_TTL = 15 * 60      # 配对码有效期（RFC 8628 同款 15 分钟）
 PAIR_MAX_FAILED = 5          # 连续输错 5 次 → 码作废（locked）
 PAIR_CODE_LEN = 6            # 6 位数字码（10^6 空间，短窗口内枚举不可行）
-# 已配对（绑定成功）后码保留（expires 清空）供本地最后一次 poll 自证——
-# poll 只对「持有码者」发 secret，防止按 device_id 猜数冒领
+# 已配对后码保留（expires 清空）供本地最后一次 poll 自证——poll 只对
+# 「持有码者」发 secret（防按 device_id 猜数冒领），发完一次性清码
+#（2026-12-12 审查加固：永久保留=泄露即永久设备凭据）
 PAIR_STALE_DAYS = 1          # 过期未绑定的配对行保留 1 天后清理（job_sweeper 扫）
 
 
@@ -112,11 +114,25 @@ async def pair_poll(req: PairPollRequest):
         if dev is None:
             return {"status": "invalid"}
         if dev.agent_secret:
-            # 已绑定：码自证后发凭据（bind 后 pair_code 保留、expires 清空）
+            # 已绑定：码自证后发凭据——一次性消费：发完即清码（2026-12-12 每周
+            # 审查修复：码此前永久保留，泄露的 6 位码=永久设备凭据→冒充设备
+            # poll 拿 secret→换用户 JWT→账号接管）
             if dev.pair_code and secrets.compare_digest(dev.pair_code, req.pair_code):
+                dev.pair_code = ""
+                sess.commit()
                 return {"status": "bound", "agent_id": dev.id,
                         "agent_secret": dev.agent_secret,
                         "machine_name": dev.machine_name}
+            # 码不匹配：同 pending 口径计数锁定（防 bound 窗口期爆破；
+            # 码已消费后 pair_code 为空，直接 invalid 无计数）
+            if dev.pair_code:
+                dev.pair_failed = (dev.pair_failed or 0) + 1
+                if dev.pair_failed >= PAIR_MAX_FAILED:
+                    dev.pair_code = ""
+                    sess.commit()
+                    logger.warning("已绑定设备配对码错误 5 次已作废: device=%s", dev.id)
+                    return {"status": "locked"}
+                sess.commit()
             return {"status": "invalid"}
         if not dev.pair_code or not dev.pair_expires or dev.pair_expires <= _now():
             return {"status": "expired"}

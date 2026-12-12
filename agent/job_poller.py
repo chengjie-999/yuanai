@@ -101,6 +101,13 @@ class AgentJobClient:
         features: Optional[list[str]] = None,
     ):
         self._server_url = server_url
+        # 2026-12-12 审查修复：wss 护栏下沉——远程 ws:// 明文拒绝（轮询头携带
+        # X-Agent-Secret，明文=凭据泄露）；localhost 例外保留本地联调
+        from urllib.parse import urlparse as _urlparse
+        _host = _urlparse(server_url).hostname or ""
+        if server_url.startswith("ws://") and _host not in ("localhost", "127.0.0.1"):
+            raise SystemExit(f"拒绝明文 ws:// 连接（{server_url}）：Agent 凭据经明文传输会被窃取；"
+                             "云端连接请使用 wss:// 地址")
         self._base = (server_url.replace("wss://", "https://")
                       .replace("ws://", "http://")).rstrip("/")
         self.agent_id = str(agent_id)

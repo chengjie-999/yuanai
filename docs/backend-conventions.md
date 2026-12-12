@@ -46,14 +46,14 @@
 
 ## WebSocket 桥接
 
-- 本地 Agent 主动连接云端 `ws://<server>/api/v1/agent/ws/agent/{agent_id}`
+- 本地 Agent 主动连接云端 `wss://<server>/api/v1/agent/ws/agent/{agent_id}`（明文 ws:// 仅本机联调豁免；agent/pairing.py `_http_base` 统一护栏）
 - 云端收到 HTTP 对话请求 → 检查 Agent 在线 → WebSocket 转发 → Agent 处理后回传 → SSE 推送前端
 - Agent 离线时自动回退到云端直接调用 LLM（**2026-10-12 加固**：云端回退系统提示整段重写去委派化 `_OFFLINE_SYSTEM_PROMPT`——前端原提示含 delegate 工具清单，那些工具只存在于本地 Agent 进程，云端回退里模型会反复发起不存在的工具调用；同名工具单轮调用 ≤3 次 `limited_tools`（yuanai_core/core/chat.py，包一层计数超限返回引导语）+ LangGraph `recursion_limit` 轮数上限，双层防重复调用死循环）
 
 ### 机器识别（每用户一台 PC）
 
 - 安装流程：后台「Agent 管理」签发安装码（`POST /admin/agent-codes`）→ 用户本机 `python -m agent.main --install <安装码>`（或 exe 双击后弹窗粘贴安装码）→ 云端注册设备（`POST /agent/register`，公开路径，安装码即凭证）→ 本机保存 `data/agent_identity.json`（agent_id + agent_secret）
-- **Agent 开关**：托盘菜单勾选启用哪些 Agent（数据分析/采集/自动化/生命科学/Claude Code），持久化 `data/agent_config.json`，切换即重连生效；统筹 Agent 按开关过滤委派工具（`Orchestrator(enabled_skills=..., enable_claude=...)`）
+- **Agent 开关**：托盘菜单勾选启用哪些 Agent（数据分析/采集/自动化/Claude Code），持久化 `data/agent_config.json`，切换即重连生效；统筹 Agent 按开关过滤脚本工具与委派（`Orchestrator(enabled_skills=..., enable_claude=...)`）
 - WS 鉴权两种凭据：JWT（旧模式，user_id==agent_id）或 agent_secret（机器模式，查 `agent_devices` 表）
 - 路由：`get_agent(user_id)` 先查旧模式直连，再查一对一绑定（`agent_devices.user_id`，30s 缓存）→ 转发到绑定的设备 socket
 - 一对一绑定：后台「Agent 管理」页操作（设备↔用户互不重复绑定，可解绑/冻结）

@@ -22,6 +22,13 @@ PAIR_TIMEOUT = 30 * 60      # 整体配对窗口上限（到点退出，由调�
 
 
 def _http_base(server_url: str) -> str:
+    # 2026-12-12 审查修复：wss 护栏下沉——远程 ws:// 明文拒绝（设备密钥会
+    # 经 HTTP 明文传输）；localhost 例外保留本地联调（与 run_agent 同口径）
+    from urllib.parse import urlparse as _urlparse
+    _host = _urlparse(server_url).hostname or ""
+    if server_url.startswith("ws://") and _host not in ("localhost", "127.0.0.1"):
+        raise SystemExit(f"拒绝明文 ws:// 连接（{server_url}）：Agent 凭据经明文传输会被窃取；"
+                         "云端连接请使用 wss:// 地址")
     return server_url.replace("wss://", "https://").replace("ws://", "http://")
 
 

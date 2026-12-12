@@ -35,11 +35,13 @@ export function UserAvatar({ avatar, name, size = 30 }: {
   )
 }
 
-export function AgentAvatar({ sender, size = 30, thinking = false }: {
+export function AgentAvatar({ sender, size = 30, thinking = false, animate = true }: {
   sender: string
   size?: number
   // T65：生成中光环脉冲（avatarGlow keyframes 见 index.css）
   thinking?: boolean
+  // 2026-12-12：SMIL 动画开关——历史消息头像渲染静态帧（长会话数百实例）
+  animate?: boolean
 }) {
   const cfg = AGENT_CONFIG[sender] || AGENT_CONFIG.orchestrator
   // 小元身份（含本地/云端兜底同一形象）→ 吉祥物球体图标
@@ -50,7 +52,7 @@ export function AgentAvatar({ sender, size = 30, thinking = false }: {
         display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
         background: cfg.bg, flexShrink: 0, border: '1px solid var(--border)',
       }}>
-        <MascotIcon size={size} />
+        <MascotIcon size={size} animate={animate} />
       </span>
     )
   }

@@ -3,7 +3,8 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Link } from 'react-router-dom'
 import { getToken } from '../api'
-import { CopyIcon, CheckIcon, DownloadIcon, ChevronDownIcon, ChevronUpIcon, BarChartIcon, LinkIcon, PlusIcon } from './icons'
+import { CopyIcon, CheckIcon, DownloadIcon, BarChartIcon, LinkIcon, PlusIcon, CodeIcon, MaximizeIcon } from './icons'
+import { ZoomViewer } from './chat/ZoomableImage'
 
 /* 递归提取代码块文本（react-markdown 的 children 可能是 string/数组/元素） */
 function codeText(children: ReactNode): string {
@@ -25,7 +26,6 @@ const LANG_EXT: Record<string, string> = {
   csv: 'csv', txt: 'txt', text: 'txt', ini: 'ini', toml: 'toml', dockerfile: 'Dockerfile',
 }
 const COLLAPSE_LINES = 15
-const SHOW_LINES = 12
 
 /* 任务清单项：可点击勾选（本地视觉态——不改写消息原文，刷新恢复） */
 function TaskItem({ initial, children }: { initial: boolean; children: ReactNode }) {
@@ -149,11 +149,14 @@ function WikiInline({ text, wikiTitles, onWikiLink, onWikiCreate }: {
    onShare=分享代码入口，仅该块本身而非整条消息） */
 export function CodeBlock({ lang, text, onShare }: { lang: string; text: string; onShare?: () => void }) {
   const [copied, setCopied] = useState(false)
-  const [folded, setFolded] = useState(true)
   const [showChart, setShowChart] = useState(false)
+  // 2026-12-12 代码块缩小版（用户拍板「缩小版+点击放大看全貌」）：长代码
+  // 折叠形态从「前 12 行+行内展开」改为「迷你条 + 点击全屏大视图」——迷你条
+  // 一行高不占版面，复制/下载/分享图标条上直接可用；行内展开移除（看全貌
+  // 入口=大视图，复用 ZoomViewer plain 外壳，滚动而非缩放）
+  const [viewerOpen, setViewerOpen] = useState(false)
   const lines = text.split('\n')
   const foldable = lines.length > COLLAPSE_LINES
-  const shown = folded && foldable ? lines.slice(0, SHOW_LINES).join('\n') : text
   // CSV 代码块：图表化（2026-10-26，与表格同款面板）
   const csv = lang.toLowerCase() === 'csv'
     ? (() => {
@@ -176,6 +179,106 @@ export function CodeBlock({ lang, text, onShare }: { lang: string; text: string;
     a.click()
     URL.revokeObjectURL(url)
   }
+  // 图标操作组（迷你条与全量头部共用）：stop 隔离点击（迷你条整条点击=开大视图）
+  const iconBtn: React.CSSProperties = { background: 'none', border: 'none', cursor: 'pointer',
+    padding: 4, color: 'var(--text-muted)', display: 'flex', lineHeight: 1 }
+  const actionIcons = (stop: (e: React.MouseEvent) => void) => (
+    <>
+      {csv && hasNumericColumn(csv.headers, csv.rows) && (
+        <button className="yuan-tip" data-tip={showChart ? '收起图表' : '图表化'}
+          aria-label={showChart ? '收起图表' : '图表化'}
+          onClick={(e) => { stop(e); setShowChart((s) => !s) }} style={iconBtn}>
+          <BarChartIcon size={13} />
+        </button>
+      )}
+      {onShare && (
+        <button className="yuan-tip" data-tip="分享代码" aria-label="分享代码"
+          onClick={(e) => { stop(e); onShare() }} style={iconBtn}>
+          <LinkIcon size={13} />
+        </button>
+      )}
+      <button className="yuan-tip" data-tip="下载文件" aria-label="下载文件"
+        onClick={(e) => { stop(e); download() }} style={iconBtn}>
+        <DownloadIcon size={13} />
+      </button>
+      <button className="yuan-tip" data-tip={copied ? '已复制' : '复制代码'}
+        aria-label="复制代码"
+        onClick={(e) => { stop(e); copy() }}
+        style={{ ...iconBtn, color: copied ? 'var(--success)' : 'var(--text-muted)', transition: 'color 0.15s' }}>
+        {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+      </button>
+    </>
+  )
+
+  // 长代码：迷你条（点击弹全屏大视图）
+  if (foldable) {
+    const stop = (e: React.MouseEvent) => e.stopPropagation()
+    return (
+      <>
+        <div className="yuan-tip" data-tip="点击查看全貌"
+          onClick={() => setViewerOpen(true)}
+          style={{
+            display: 'flex', alignItems: 'center', gap: 8, margin: '6px 0',
+            padding: '7px 8px 7px 12px', borderRadius: 8, cursor: 'pointer',
+            border: '1px solid var(--border)', background: 'var(--bg-tertiary)',
+            minHeight: 36, transition: 'border-color 0.15s',
+          }}
+          onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--accent)' }}
+          onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--border)' }}>
+          <CodeIcon size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'monospace', flexShrink: 0 }}>{lang}</span>
+          <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', flexShrink: 0 }}>{lines.length} 行</span>
+          <span style={{ flex: 1 }} />
+          <span style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+            {actionIcons(stop)}
+            <span style={{ color: 'var(--text-muted)', display: 'flex', lineHeight: 1, padding: 4 }}>
+              <MaximizeIcon size={13} />
+            </span>
+          </span>
+        </div>
+        {csv && hasNumericColumn(csv.headers, csv.rows) && showChart && (
+          <div style={{ padding: '0 4px', marginTop: -2 }}>
+            <React.Suspense fallback={<div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '8px 0' }}>图表加载中…</div>}>
+              <ChartPanel headers={csv.headers} rows={csv.rows} />
+            </React.Suspense>
+          </div>
+        )}
+        {viewerOpen && (
+          <ZoomViewer plain onClose={() => setViewerOpen(false)} title={lang || '代码'}>
+            <div onClick={(e) => e.stopPropagation()} style={{
+              width: 'min(92vw, 1100px)', height: 'min(84vh, 860px)', display: 'flex',
+              flexDirection: 'column', borderRadius: 10, overflow: 'hidden',
+              background: 'var(--bg-secondary)', border: '1px solid var(--border)',
+            }}>
+              <div style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                padding: '6px 8px 6px 14px', background: 'var(--bg-tertiary)',
+                borderBottom: '1px solid var(--border)',
+              }}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <CodeIcon size={14} style={{ color: 'var(--text-muted)' }} />
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'monospace' }}>{lang}</span>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>{lines.length} 行</span>
+                </span>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                  {actionIcons((e) => e.stopPropagation())}
+                </span>
+              </div>
+              <pre style={{
+                flex: 1, margin: 0, padding: 14, overflow: 'auto',
+                fontSize: 13, fontFamily: 'monospace', lineHeight: 1.6,
+                color: 'var(--text-primary)',
+              }}>
+                <code>{text}</code>
+              </pre>
+            </div>
+          </ZoomViewer>
+        )}
+      </>
+    )
+  }
+
+  // 短代码：保持全量直显（业界共识——短代码折叠过度）
   return (
     <div style={{
       margin: '6px 0', borderRadius: 8, overflow: 'hidden',
@@ -188,48 +291,15 @@ export function CodeBlock({ lang, text, onShare }: { lang: string; text: string;
       }}>
         <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'monospace' }}>{lang}</span>
         <span style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-          <button className="yuan-tip" data-tip="下载文件" aria-label="下载文件"
-            onClick={download}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4,
-                     color: 'var(--text-muted)', display: 'flex', lineHeight: 1 }}>
-            <DownloadIcon size={13} />
-          </button>
-          <button className="yuan-tip" data-tip={copied ? '已复制' : '复制代码'}
-            aria-label="复制代码"
-            onClick={copy}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4,
-                     color: copied ? 'var(--success)' : 'var(--text-muted)',
-                     display: 'flex', lineHeight: 1, transition: 'color 0.15s' }}>
-            {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-          </button>
-          {onShare && (
-            <button className="yuan-tip" data-tip="分享代码" aria-label="分享代码"
-              onClick={onShare}
-              style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4,
-                       color: 'var(--text-muted)', display: 'flex', lineHeight: 1 }}>
-              <LinkIcon size={13} />
-            </button>
-          )}
+          {actionIcons((e) => e.stopPropagation())}
         </span>
       </div>
       <pre style={{
         margin: 0, padding: 12, overflow: 'auto', fontSize: 13,
         fontFamily: 'monospace', lineHeight: 1.55,
       }}>
-        <code>{shown}{folded && foldable ? `\n…（共 ${lines.length} 行）` : ''}</code>
+        <code>{text}</code>
       </pre>
-      {foldable && (
-        <button onClick={() => setFolded((f) => !f)}
-          style={{
-            width: '100%', padding: '4px 0', border: 'none', cursor: 'pointer',
-            borderTop: '1px solid var(--border-light)', background: 'var(--bg-secondary)',
-            fontSize: 11, color: 'var(--text-muted)', display: 'flex',
-            alignItems: 'center', justifyContent: 'center', gap: 4,
-          }}>
-          {folded ? <ChevronDownIcon size={12} /> : <ChevronUpIcon size={12} />}
-          {folded ? '展开全部' : '收起'}
-        </button>
-      )}
       {csv && hasNumericColumn(csv.headers, csv.rows) && (
         <>
           <div style={{

@@ -183,7 +183,7 @@ function AppLayout() {
         <ErrorBoundary>
           <Suspense fallback={<PageLoading />}>
           <Routes>
-            <Route path="/" element={<ChatPage key={resetKey} user={user} />} />
+            <Route path="/" element={<ChatPage key={resetKey} />} />
             <Route path="/user" element={<UserPage user={user} onLogout={logout} />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/agent" element={<AgentPage userId={user?.id} />} />

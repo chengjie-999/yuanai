@@ -10,8 +10,8 @@ import InputArea from './InputArea'
 import type { HoldToTalkBridge } from './useHoldToTalk'
 import ApprovalCard from './ApprovalCard'
 
-export default function ChatView({ messages, loading, user, setExpandedImage, agentKind, input, setInput, handleSend, images, setImages, currentSid, sessions, dmTarget, ccActivity, claudeOnline, autoRead, autoReadTick, pendingApproval, handleDecision, likes, editingIndex, setEditingIndex, onEditMessage, onFeedback, onReport, onRegenerate, onContinue, onStartVoiceCall, voiceBridge, entMode, toggleEntMode, onStop, notice, onSuggest, sendTick, onOpenPanel, onSwitchWindow, onShareMessage, onShareCodeBlock, noteHint, onNoteHintClick }: {
-  messages: ChatMessage[]; loading: boolean; user?: any
+export default function ChatView({ messages, loading, setExpandedImage, agentKind, input, setInput, handleSend, images, setImages, currentSid, sessions, dmTarget, ccActivity, claudeOnline, autoRead, autoReadTick, pendingApproval, handleDecision, likes, editingIndex, setEditingIndex, onEditMessage, onFeedback, onReport, onRegenerate, onContinue, onStartVoiceCall, voiceBridge, entMode, toggleEntMode, onStop, notice, onSuggest, sendTick, onOpenPanel, onSwitchWindow, onShareMessage, onShareCodeBlock, noteHint, onNoteHintClick }: {
+  messages: ChatMessage[]; loading: boolean
   agentKind: 'chat' | 'claude' | 'automation' | 'feedback'
   // 多窗口 #16：sid 可选——任务卡「去执行窗口」精确定位到执行会话
   onSwitchWindow: (kind: 'chat' | 'claude' | 'automation' | 'feedback', sid?: string) => void
@@ -217,7 +217,8 @@ export default function ChatView({ messages, loading, user, setExpandedImage, ag
                 }}>{divider}</div>
               )}
               <MessageBubble msg={msg} index={i} isLast={i === messages.length - 1}
-              loading={loading} user={user}
+              afterCount={messages.length - 1 - i}
+              loading={loading}
               variant={(agentKind === 'claude' || agentKind === 'automation') ? 'exec' : 'chat'}
               liked={!!likes[(msg.msg_id as string) || String(i)]?.liked} disliked={!!likes[(msg.msg_id as string) || String(i)]?.disliked} editing={editingIndex === i}
               autoRead={autoRead} autoReadTick={autoReadTick}

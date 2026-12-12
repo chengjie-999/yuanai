@@ -21,6 +21,9 @@ const Svg = ({ size = 16, style, className, children }: IconProps & { children: 
 /* 终端（P2 对话内嵌终端面板） */
 export const TerminalIcon = (p: IconProps) => <Svg {...p}><polyline points="4 17 10 11 4 5" /><line x1="12" x2="20" y1="19" y2="19" /></Svg>
 
+/* 放大查看（2026-12-12 代码块缩小版：迷你条点击弹大视图） */
+export const MaximizeIcon = (p: IconProps) => <Svg {...p}><path d="M8 3H5a2 2 0 0 0-2 2v3" /><path d="M21 8V5a2 2 0 0 0-2-2h-3" /><path d="M3 16v3a2 2 0 0 0 2 2h3" /><path d="m21 16 0 3a2 2 0 0 1-2 2h-3" /></Svg>
+
 /* 目录/菜单（三横线，移动端侧栏开关 P5） */
 export const MenuIcon = (p: IconProps) => <Svg {...p}><line x1="4" x2="20" y1="6" y2="6" /><line x1="4" x2="20" y1="12" y2="12" /><line x1="4" x2="20" y1="18" y2="18" /></Svg>
 

@@ -194,16 +194,26 @@ export function ZoomViewport({ children, onClose }: {
   )
 }
 
-/* 查看器外壳（图片/SVG/HTML 共用）：全屏弹层 + 关闭按钮 + 可选标题 +
-   ZoomViewport。点击背景（未放大时）与 Esc 关闭。 */
-export function ZoomViewer({ children, onClose, title }: {
-  children: React.ReactNode; onClose: () => void; title?: string
+/* 查看器外壳（图片/SVG/HTML/代码共用）：全屏弹层 + 关闭按钮 + 可选标题 +
+   ZoomViewport。点击背景（未放大时）与 Esc 关闭。
+   plain（2026-12-12 代码块大视图）：不包 ZoomViewport——代码查看用滚动
+   而非缩放，滚轮/拖拽语义冲突；Esc 关闭由外壳自处理（ZoomViewport 版
+   的 Esc 在其内部）。 */
+export function ZoomViewer({ children, onClose, title, plain }: {
+  children: React.ReactNode; onClose: () => void; title?: string; plain?: boolean
 }) {
   // 挂载/卸载维护查看器打开计数（isZoomViewerOpen 供长按计时器检查）
   useEffect(() => {
     _viewerOpenCount += 1
     return () => { _viewerOpenCount -= 1 }
   }, [])
+  // plain 模式：Esc 关闭（图片等非 plain 模式的 Esc 由 ZoomViewport 处理）
+  useEffect(() => {
+    if (!plain) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [plain, onClose])
   return (
     <div onClick={() => onClose()} style={{
       position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 9999, background: 'rgba(0,0,0,0.8)',
@@ -234,7 +244,7 @@ export function ZoomViewer({ children, onClose, title }: {
         }}>{title}</div>
       )}
 
-      <ZoomViewport onClose={onClose}>{children}</ZoomViewport>
+      {plain ? children : <ZoomViewport onClose={onClose}>{children}</ZoomViewport>}
     </div>
   )
 }

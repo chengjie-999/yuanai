@@ -116,7 +116,7 @@ function parseHistory(history: any[]): ChatMessage[] {
   })
 }
 
-export default function ChatPage({ user }: { user?: any }) {
+export default function ChatPage() {
   // T46（2026-12-07）：页内链接统一 SPA 导航——整页刷新会杀掉在途流式请求
   // （后端已解耦兜底，但 SPA 切换零损失更彻底）
   const navigate = useNavigate()
@@ -476,7 +476,24 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
   const autoReadRef = useRef(autoRead)
   autoReadRef.current = autoRead
   // 流式同步朗读（2026-11-26）：主对话云端小元边生成边读
-  const streamingRead = useStreamingRead('orchestrator')
+  // 揭示随播放（2026-12-12 用户报「朗读和生成依旧没同步」）：每段音频开播时
+  // 补揭示该段文本到 feed 时锚定的气泡（noFeed——文字只进显示不进朗读引擎，
+  // 防重新喂读循环；msgIdx——委托换泡后旧气泡文本仍回旧气泡不串位）
+  const streamingRead = useStreamingRead('orchestrator', useCallback((text: string, msgIdx?: number) => {
+    revealRef.current?.(text, true, msgIdx)
+  }, []),
+  // 自然播完收尾：done 收尾（落库/loading 复位）延迟到播放完成——落库内容
+  // =揭示后全量，防「落库空回复→刷新丢失」；stop 打断不触发（调用方收尾）
+  useCallback(() => {
+    const p = paceRef.current
+    const fin = p.finish
+    if (!fin) return
+    p.finish = null
+    p.replay = false
+    p.revealed = false
+    p.closing = false
+    fin()
+  }, []))
   // 多端同步 P1（2026-11-09）：偏好上云——挂载拉服务端覆盖本地，之后变更回写。
   // prefsReadyRef 防默认值在服务端偏好到达前把服务端冲掉
   const prefsReadyRef = useRef(false)
@@ -571,7 +588,10 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
   // 揭示回调 revealRef 每轮流式专用（makeStreamHandlers 里设置，闭包持有该轮
   // currentSender/朗读条件），揭示同时同步 messagesRef（done 收尾同任务内读得到）。
   const paceRef = useRef({ buf: '', raf: null as number | null, timer: null as ReturnType<typeof setTimeout> | null, last: 0, acc: 0, revealed: false, replay: false, closing: false, finish: null as (() => void) | null, fence: false })
-  const revealRef = useRef<((text: string) => void) | null>(null)
+  const revealRef = useRef<((text: string, noFeed?: boolean, msgIdx?: number) => void) | null>(null)
+  // 本流是否为 CC/定向窗口流（makeStreamHandlers 闭包量 ref 化）——朗读同步
+  // 条件与 revealRef 的 feed 条件必须同口径
+  const noOrchResetRef = useRef(false)
   // 引擎函数被在途流的 onEvent 闭包持有（send 时渲染的实例）——模式/速度
   // 走 ref（设置页与聊天页不同路由，改完回聊天页重挂载即生效）
   const paceModeRef = useRef<'replay' | 'stream'>(getStoredPaceMode())
@@ -649,6 +669,31 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     return false
   }
 
+  // 朗读同步路径判定（2026-12-12 用户报「朗读和生成依旧没同步」→ 揭示随播放）：
+  // 与 revealRef 的 feed 条件同口径（autoRead + 主对话统筹 + 云端 + 非静默）——
+  // 条件成立时节奏层对文字只喂不揭示，揭示由朗读引擎播放回调驱动（文字随语音出现）
+  const syncReadOn = () => autoReadRef.current && agentKindRef.current === 'chat'
+    && !noOrchResetRef.current && chatBackendRef.current !== 'local' && !paceSilentRef.current
+
+  // 同步路径：剩余缓冲全部喂朗读引擎（feed 内部按句切段 + FORCE_CUT 90 字），
+  // 围栏块即时揭示（代码不减速，T47）；feed 段不跨越围栏符（按围栏起点切）。
+  // feed 带当前末气泡下标锚定（播放揭示回原气泡；换泡 flush 已先行喂走旧文本）
+  const syncFeedAll = () => {
+    const p = paceRef.current
+    const idx = messagesRef.current.length - 1
+    while (p.buf) {
+      if (paceFenceReveal(p)) continue
+      const om = p.buf.match(FENCE_OPEN_RE)
+      if (om && om.index != null && om.index > 0) {
+        streamingRead.feed(p.buf.slice(0, om.index), idx)
+        p.buf = p.buf.slice(om.index)
+        continue
+      }
+      streamingRead.feed(p.buf, idx)
+      p.buf = ''
+    }
+  }
+
   const paceTick = () => {
     const p = paceRef.current
     p.raf = null
@@ -656,6 +701,8 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     const elapsed = now - p.last
     p.last = now
     if (!p.buf) return
+    // 揭示随播放（2026-12-12）：同步路径文字只喂 TTS 不揭示（围栏仍即时揭示）
+    if (syncReadOn()) { syncFeedAll(); return }
     // T47：围栏内/围栏开头——代码整块即时揭示
     if (paceFenceReveal(p)) {
       if (p.buf) p.raf = requestAnimationFrame(paceTick)
@@ -691,6 +738,9 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     p.acc += now - p.last
     p.last = now
     if (!p.buf) { paceSettle(); return }
+    // 揭示随播放（2026-12-12）：同步路径文字只喂 TTS 不揭示（围栏仍即时揭示）；
+    // 收尾（p.finish）延迟到播放完成——onFinishAll 消费，落库内容=揭示后全量
+    if (syncReadOn()) { syncFeedAll(); streamingRead.finish(); return }
     if (paceFenceReveal(p)) {
       if (p.buf) { p.timer = setTimeout(paceReplayTick, 40); return }
       paceSettle()
@@ -726,6 +776,13 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     }
     if (!p.revealed) {
       p.buf += delta
+      // 揭示随播放（2026-12-12）：同步路径首块不立即揭示——揭示由播放回调
+      // 驱动（文字随语音出现）；tick 的 syncFeedAll 同样处理围栏即时揭示
+      if (syncReadOn()) {
+        p.last = performance.now()
+        if (p.buf && p.raf == null) p.raf = requestAnimationFrame(paceTick)
+        return
+      }
       // T47：开头即代码围栏——整块即时揭示（首块语义不变，只是代码不减速）
       if (paceFenceReveal(p)) {
         p.revealed = true
@@ -753,6 +810,15 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     if (p.raf != null) { cancelAnimationFrame(p.raf); p.raf = null }
     if (p.timer != null) { clearTimeout(p.timer); p.timer = null }
     if (p.buf) {
+      // 揭示随播放（2026-12-12）：同步路径 flush 只喂不揭示——文本随播放
+      // 出现、且带当前末气泡下标锚定（委托换泡事件前 flush，旧气泡文本
+      // 播放揭示仍回旧气泡，不串位）
+      if (syncReadOn()) {
+        const rest = p.buf
+        p.buf = ''
+        if (rest) streamingRead.feed(rest, messagesRef.current.length - 1)
+        return
+      }
       const rest = p.buf
       p.buf = ''
       revealRef.current?.(rest)
@@ -767,7 +833,12 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     if (p.raf != null) { cancelAnimationFrame(p.raf); p.raf = null }
     if (p.timer != null) { clearTimeout(p.timer); p.timer = null }
     const len = p.buf.length
-    if (!len) { p.revealed = false; p.closing = false; finalize(); return }
+    if (!len) {
+      // 揭示随播放（2026-12-12）：同步路径收尾延迟到播放完成——onFinishAll
+      // 消费 p.finish（closing 保持 true 防 done/error 双收尾，由消费方复位）
+      if (syncReadOn()) { p.revealed = false; p.finish = finalize; streamingRead.finish(); return }
+      p.revealed = false; p.closing = false; finalize(); return
+    }
     if (paceModeRef.current === 'replay') {
       p.finish = finalize
       p.replay = true
@@ -777,6 +848,14 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
       return
     }
     if (len <= 120) {
+      if (syncReadOn()) {
+        // 同步路径：剩余全部喂 TTS，收尾延迟到播放完成（onFinishAll 消费）
+        syncFeedAll()
+        p.revealed = false
+        p.finish = finalize
+        streamingRead.finish()
+        return
+      }
       const rest = p.buf
       p.buf = ''
       revealRef.current?.(rest)
@@ -790,6 +869,15 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
       const q = paceRef.current
       q.timer = null
       if (!q.buf) { q.revealed = false; q.closing = false; finalize(); return }
+      // 揭示随播放（2026-12-12）：同步路径剩余全部喂 TTS，揭示由播放驱动；
+      // 收尾延迟到播放完成（onFinishAll 消费 q.finish）
+      if (syncReadOn()) {
+        syncFeedAll()
+        q.revealed = false
+        q.finish = finalize
+        streamingRead.finish()
+        return
+      }
       // T47：尾速 flush 同样不减速代码（围栏块即时揭示）
       if (paceFenceReveal(q)) { q.timer = setTimeout(finishTick, 40); return }
       // T47 二次反馈：同速门控（尾速 flush 同样等 TTS 消费）
@@ -814,10 +902,16 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     const s = streamRef.current
     if (!s) return
     const p = paceRef.current
+    // 停止=打断流式朗读（2026-11-26 拍板）：先静默——后续 flush 揭示不再喂
+    // 朗读引擎（揭示随播放改造后 stop() 内部补揭示走 noFeed，双保险不重读）
+    paceSilentRef.current = true
     if (p.finish) {
       // T37-C4 重放中停止=快进：立即揭示剩余缓冲后跑正常收尾（不标 stopped、
       // 内容不丢；收尾体重校验 streamRef，此处不置 null）
       try { s.controller.abort() } catch { /* 忽略 */ }
+      // 揭示随播放（2026-12-12）：在途未播文本由 stop() 内部补揭示（noFeed），
+      // 不再随停止丢失
+      try { streamingRead.stop() } catch { /* 忽略 */ }
       paceFlushNow()
       const fin = p.finish
       paceReset()
@@ -895,6 +989,9 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     } else if (paceRef.current.finish) {
       // 兜底：重放中 streamRef 已被让位——快进揭示完再切
       const p = paceRef.current
+      // 揭示随播放（2026-12-12）：在途未播文本补揭示后停读，再快进剩余缓冲
+      paceSilentRef.current = true
+      try { streamingRead.stop() } catch { /* 忽略 */ }
       paceFlushNow()
       const fin = p.finish
       paceReset()
@@ -902,6 +999,25 @@ const [feedback, setFeedbackState] = useState<Record<string, { liked: boolean; d
     }
     return true
   }
+  // 播放中关自动朗读（2026-12-12 揭示随播放配套）：快进——未播文本即时补揭示
+  // （文字追上语音，符合「关朗读=停止出声」预期）；已完成但收尾延迟中的回复
+  // 立即收尾落库，生成中的回复按原节奏引擎继续揭示（已静默不再喂 TTS）
+  const prevAutoReadRef = useRef(autoRead)
+  useEffect(() => {
+    if (prevAutoReadRef.current && !autoRead) {
+      if (streamingRead.activeRef.current || paceRef.current.finish) {
+        paceSilentRef.current = true
+        try { streamingRead.stop() } catch { /* 忽略 */ }
+        paceFlushNow()
+        if (paceRef.current.finish) {
+          const fin = paceRef.current.finish
+          paceReset()
+          fin?.()
+        }
+      }
+    }
+    prevAutoReadRef.current = autoRead
+  }, [autoRead])
 
   // 子页面浮窗/浮层宿主（统一入口形态 2026-10-17）：用户手动开/关，AI 不自动开关
   // 形态：桌面=对话内可拖动+可缩放浮窗 / 移动=对话内全屏浮层（都不离开对话）
@@ -1418,6 +1534,8 @@ ${full}
 
   const makeStreamHandlers = (noOrchestratorReset = false) => {
     // 本地 Agent 模式气泡显示「小元AI · 本机」，云端模式显示「小元AI」，Claude 模式显示 Claude Code
+    // 朗读同步路径判定用 ref 化副本（syncReadOn 与 revealRef 的 feed 条件同口径）
+    noOrchResetRef.current = noOrchestratorReset
     // noOrchestratorReset：claude 流/定向小窗里没有统筹参与，工具结束不得复位成统筹气泡
     //（否则 Claude 工具后 token 落进新开的统筹气泡 → CC 与小元交替、最终答案归小元）
     let currentSender = chatMode === 'cloud' ? 'orchestrator' : 'local'
@@ -1740,10 +1858,12 @@ ${full}
     // 消息。首块自带原 firstToken 语义（时序交叉渲染：累积思考快照为最终思考/
     // 思考时长结算/sender 落定），后续块纯追加；messagesRef 同步更新（done
     // 收尾与揭示同任务执行，等 render 再同步会读到缺尾段的旧快照）。
-    revealRef.current = (text: string) => {
+    revealRef.current = (text: string, noFeed = false, msgIdx?: number) => {
+      const last = [...messagesRef.current]
+      // 揭示随播放（2026-12-12）：播放回调带 feed 时锚定的气泡下标——委托
+      // 换泡后旧气泡文本仍揭示回原气泡，不串位；缺省仍揭示到最后一条
+      const i = msgIdx != null && msgIdx >= 0 && msgIdx < last.length ? msgIdx : last.length - 1
       const next = (() => {
-        const last = [...messagesRef.current]
-        const i = last.length - 1
         if (i < 0) return last
         const firstToken = !last[i].content && !last[i].finalReasoning
         const reasoningTime = firstToken && last[i].reasoningTime === undefined && thinkingStartRef.current
@@ -1768,8 +1888,8 @@ ${full}
       // 边生成边读——feed 揭示块而非网络块，视觉与朗读同步；CC/执行窗口/
       // 本地模式保持完成后再读
       if (autoReadRef.current && agentKindRef.current === 'chat' && !noOrchestratorReset
-          && chatBackendRef.current !== 'local' && text && !paceSilentRef.current) {
-        streamingRead.feed(text)
+          && chatBackendRef.current !== 'local' && text && !paceSilentRef.current && !noFeed) {
+        streamingRead.feed(text, i)
       }
     }
     const onError = (msg?: string, ctrl?: AbortController) => {
@@ -2041,6 +2161,16 @@ ${full}
         const p = paceRef.current
         if (p.closing) return
         p.closing = true
+        // T33-C3 display_content 兜底（直接命令无 token 事件）+ 揭示随播放：
+        // 同步路径先把兜底内容入节奏管线（喂 TTS → 播放揭示 → 延迟收尾），
+        // 落库内容=揭示后全量；finalize 内的兜底揭示按同步路径跳过（内容
+        // 经播放揭示后已非空）
+        if (typeof displayContent === 'string' && displayContent.trim() && syncReadOn()) {
+          const lastMsg = messagesRef.current[messagesRef.current.length - 1]
+          if (lastMsg && lastMsg.role === 'assistant' && !lastMsg.content && !lastMsg.finalReasoning) {
+            paceEnqueue(displayContent)
+          }
+        }
         // T33-C3 有界尾速 flush（stream 模式 ≤120 字立即、大积压 ≤3s）+
         // T37-C4 拿全后重放（replay 模式按阅读速度）：揭示完再收尾——
         // 收尾读 messagesRef 才能拿到完整内容；揭示期间用户可能按停止/开新流，
@@ -2206,9 +2336,9 @@ ${full}
   const handleEditMessage = useStableCallback((index: number, newContent: string) => {
     if (loading || !newContent.trim() || !currentSid) return
     // 2026-10-25 数据保护：修改会截断其后所有消息（语义必然）——有后续消息时
-    // 先确认，避免误触静默丢对话（重新生成已改为只替换本条，不再截断）
-    const dropCount = messages.length - index - 1
-    if (dropCount > 0 && !window.confirm(`修改后将清空其后 ${dropCount} 条消息并重新生成，确定继续？`)) return
+    // 两步确认已上移到气泡内保存按钮（2026-12-12：window.confirm 在微信内置
+    // 浏览器经常不弹/静默取消，手机端保存「没反应」；确认态在 MessageBubble
+    // 内武装，本函数直接执行截断重发）
     const base = [...messages]
     base[index] = { ...base[index], content: newContent.trim() }
     const truncated = base.slice(0, index + 1)
@@ -2378,7 +2508,7 @@ ${full}
   // T30 P1-7：执行窗口布局（身份卡 + 通话过滤横幅 + 消息流 + 任务列表面板）
   // 与 chat 窗口共用同一 ChatView（messages 已是过滤后口径）
   const chatViewEl = <ChatView
-        messages={displayMessages} loading={loading} user={user}
+        messages={displayMessages} loading={loading}
         agentKind={agentKind}
         setExpandedImage={setExpandedImage}
         input={input} setInput={setInput} handleSend={handleSend}

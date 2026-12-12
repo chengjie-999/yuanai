@@ -26,7 +26,7 @@ import SourcesBlock from './SourcesBlock'
 // 星球笔记复用同一渲染口径；buildInlineHtmlSrcDoc 供下载菜单复用）
 import { InlineHtmlFrame, MermaidBlock, SvgBlock, buildInlineHtmlSrcDoc } from './DiagramBlocks'
 // 消息头像（T33-C1，2026-12-03）：AI 左 + 用户右（微信式）
-import { AgentAvatar, UserAvatar } from './Avatars'
+import { AgentAvatar } from './Avatars'
 // T36（2026-12-04）桥接交互面：CC 任务清单卡 + 本机终端 Agent 提问卡
 import TodoListCard from './TodoListCard'
 import QuestionCard from './QuestionCard'
@@ -71,12 +71,13 @@ const _lastReadTick: { current: number } = { current: 0 }
 const stripQuestionMarkers = (content: string): string =>
   content.replace(/【提问】[^\n]*\n?/g, '').trimEnd()
 
-const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLast, loading, liked, disliked, editing, user, setExpandedImage, onEditStart, onEditConfirm, onEditCancel, onFeedback, onReport, onRegenerate, onContinue, onFollowup, autoRead, autoReadTick, onOpenPanel, onSwitchWindow, ccActivity, variant, onShareMessage, onShareCodeBlock }: {
+const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLast, loading, liked, disliked, editing, afterCount, setExpandedImage, onEditStart, onEditConfirm, onEditCancel, onFeedback, onReport, onRegenerate, onContinue, onFollowup, autoRead, autoReadTick, onOpenPanel, onSwitchWindow, ccActivity, variant, onShareMessage, onShareCodeBlock }: {
   msg: ChatMessage; index: number; isLast: boolean; loading: boolean
   liked?: boolean; disliked?: boolean; editing?: boolean
-  user?: any; setExpandedImage: (v: string | null) => void
+  setExpandedImage: (v: string | null) => void
   onEditStart: (i: number) => void
   onEditConfirm: (i: number, content: string) => void
+  afterCount: number
   onEditCancel: () => void
   onFeedback: (msgId: string | number, i: number, kind: 'like' | 'dislike') => void
   onReport?: (i: number) => void
@@ -219,8 +220,9 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   const preloadRef = useRef<{ el: HTMLAudioElement; url: string } | null>(null)
   // 朗读序号：打断/重新朗读时递增，作废在途的合成请求
   const readSeqRef = useRef(0)
-  // 进入编辑态时预填原内容
-  useEffect(() => { if (editing) setDraft(msg.content) }, [editing])
+  // 进入编辑态时预填原内容；退出时复位两步确认武装态
+  useEffect(() => { if (editing) { setDraft(msg.content); setConfirmArmed(false) } }, [editing])
+  const [confirmArmed, setConfirmArmed] = useState(false)
   // 自动朗读：AI 回复完成后（autoReadTick 递增）触发一次；仅在最后一条且开启时
   // 已朗读 tick 跨组件生命周期持久（模块级）——useRef 随组件卸载重置，
   // 切页面切回时 autoReadTick 仍 >0 会重读整段（用户实测「切回还会读」）
@@ -590,7 +592,13 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   }
   // 常用平铺是否存在（纯图片消息等两者皆无时折叠项直接平铺，免「⋯」两步）
   const flatExists = hasText || (!isUser && !isExec && !isDelegation)
-  const bubbleActions = showActions && !isMobile ? (
+  // 操作行可见性（2026-12-12 用户拍板「功能图标只出现在最新消息里」+
+  // 「AI 生成时先不要显示」）：最新消息完成态常显；历史气泡 hover 才显示；
+  // AI 生成中一律不显示（内容还在变，操作无意义且占视觉）。移动端无操作行
+  //（长按菜单），不受影响。纯 UI 渲染层——不参与消息内容/模型上下文。
+  const [hovered, setHovered] = useState(false)
+  const actionsVisible = !isStreaming && (isLast || hovered)
+  const bubbleActions = showActions && !isMobile && actionsVisible ? (
     <div className="msg-actions" style={{ display: 'flex', gap: 2, justifyContent: 'flex-end', marginTop: 6, marginBottom: -4 }}>
       {hasText && !isUser && !isDelegation && (
         <Tooltip tip={readActive ? '打断朗读' : '朗读'}>
@@ -788,9 +796,10 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
   // T65（2026-12-11 用户拍板）：AI 头像不再放气泡左侧——上移到气泡上方
   // 身份行（「跟现在的小元一样」）：AI 行纵向（身份行在上、气泡在下），
   // 头像本体换吉祥物图标（见 Avatars.tsx）；生成中头像带光环脉冲（生命感动效）。
-  // T65 二次修正（2026-12-12 用户纠正「用户头像和名字在气泡上面」）：用户行
-  // 与 AI 完全同构——身份行（头像+名字）上置、气泡在下（此前「头像侧置气泡
-  // 右缘、微信式不署名」为理解偏差，用户实机纠正）
+  // T65 二次修正（2026-12-12 用户纠正「用户头像和名字在气泡上面」）→ 同日
+  // 实机打回（2026-12-12 用户「我就发两个字怎么显示成两行」）：自己消息署名
+  // 一行+气泡一行，短消息视觉两行——微信/豆包/ChatGPT 惯例自己的消息不署名
+  //（身份行只留给 AI——多智能体需区分说话人）。用户行回到纯气泡靠右。
   // T65 动效：本气泡正在生成（流式或首答 loading）→ 身份行头像光环
   const thinking = !isUser && (isStreaming || (loading && isLast))
   return (
@@ -836,23 +845,21 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
       <div style={{
         display: 'flex',
         flexDirection: 'column',
+        // 2026-12-12 宽度塌陷修复（用户实机报「5 个字显示 5 行/大小不一」）：
+        // 列此前收缩到气泡 max-content，气泡 maxWidth:66.67% 百分比对该宽度
+        // 循环解析——短消息按比例压扁，overflow-wrap:anywhere 又把下限压到
+        // 单字 → 每字一行。width:'100%' 定宽后百分比对消息列（定宽）解析：
+        // 短消息仍 fit-content 紧凑，长消息封顶 2/3
+        width: '100%',
         // T47 v2：气泡按内容自适应（短消息不铺满），用户侧按位置设置（默认靠右）、AI 侧靠左
         alignItems: !isExec && isUser ? (bubbleAlign === 'left' ? 'flex-start' : 'flex-end') : 'flex-start',
-        // T65 二次修正（2026-12-12）：用户身份行同在上方——不再让出侧置头像位
+        // 2026-12-12 打回去身份行：用户气泡无身份行，无需让出头像位
         maxWidth: '100%',
         minWidth: 0,
       }}>
-      {/* T65 二次修正（2026-12-12 用户纠正「用户头像和名字在气泡上面」）：
-          用户身份行（头像+名字）上置，与 AI 身份行同构 */}
-      {isUser && !isExec && !isDelegation && user && (
-        <div style={{
-          fontSize: 12, fontWeight: 600, marginBottom: 4, marginRight: 2,
-          color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6,
-        }}>
-          <UserAvatar avatar={user?.avatar} name={user?.display_name || user?.username} size={26} />
-          {user.display_name || user.username}
-        </div>
-      )}
+      {/* 用户消息不署名（2026-12-12 实机打回「发两个字显示成两行」——身份行
+          占一行；自己消息署名业界惯例无：微信/豆包/ChatGPT 均不署名，身份行
+          只留给 AI 多智能体区分说话人） */}
       {agent && !msg.windowKind && (
         <div style={{
           fontSize: 12, fontWeight: 600, marginBottom: 4, marginLeft: 2,
@@ -941,9 +948,11 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
           )}
         </div>
       )}
-      {/* 用户昵称已并入上置身份行（T65 二次修正 2026-12-12：头像+名字在气泡上方，与 AI 同构） */}
+      {/* 用户消息不署名：无身份行（2026-12-12 实机打回，见上方身份行注释） */}
 
-      <div ref={bubbleRef} className={'chat-msg-bubble' + (isLast ? ' bubble-in' : '')} style={{
+      <div ref={bubbleRef} className={'chat-msg-bubble' + (isLast ? ' bubble-in' : '')}
+        onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
+        style={{
         position: 'relative',
         padding: '10px 16px',
         // 自由复制（2026-11-25 用户诉求）：长按菜单开启后本气泡文字可选中。
@@ -994,12 +1003,12 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
             {editing ? (
               <div style={{ minWidth: 220 }}>
                 <textarea className="msg-edit-textarea" value={draft} autoFocus rows={3}
-                  onChange={(e) => setDraft(e.target.value)}
+                  onChange={(e) => { setDraft(e.target.value); setConfirmArmed(false) }}
                   style={{ width: '100%', boxSizing: 'border-box', background: 'var(--bg-primary)',
                     color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: 8,
                     fontSize: 14, padding: '8px 10px', fontFamily: 'inherit', resize: 'vertical',
                     display: 'block', outline: 'none' }} />
-                <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', marginTop: 8 }}>
+                <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', marginTop: 8, alignItems: 'center' }}>
                   <Tooltip tip="取消">
                   <button onClick={onEditCancel} aria-label="取消"
                     style={{ ...iconBtnStyle(true), opacity: 0.9, background: 'rgba(255,255,255,0.15)' }}
@@ -1008,13 +1017,31 @@ const MessageBubble = React.memo(function MessageBubbleInner({ msg, index, isLas
                     <svg {...iconProps}><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
                   </button>
                   </Tooltip>
-                  <Tooltip tip="保存">
-                  <button onClick={() => onEditConfirm(index, draft)} disabled={!draft.trim()}
+                  <Tooltip tip={confirmArmed ? `再点一次：清空其后 ${afterCount} 条并重新生成` : '保存'}>
+                  {/* 两步确认（2026-12-12）：替换 window.confirm——微信内置浏览器
+                       confirm 经常不弹/静默取消，手机端保存「没反应」；有截断
+                       （其后还有消息）时第一点只武装确认态，再点才真保存 */}
+                  <button onClick={() => {
+                      if (afterCount > 0 && !confirmArmed) { setConfirmArmed(true); return }
+                      onEditConfirm(index, draft)
+                    }} disabled={!draft.trim()}
                     aria-label="保存"
-                    style={{ ...iconBtnStyle(true), background: '#fff', color: 'var(--accent)', opacity: draft.trim() ? 0.95 : 0.5 }}>
-                    <svg {...iconProps}><polyline points="20 6 9 17 4 12" /></svg>
+                    style={{ ...iconBtnStyle(true), background: '#fff',
+                      color: confirmArmed ? 'var(--danger)' : 'var(--accent)',
+                      fontWeight: confirmArmed ? 600 : 400,
+                      opacity: draft.trim() ? 0.95 : 0.5 }}>
+                    {confirmArmed ? (
+                      <svg {...iconProps}><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+                    ) : (
+                      <svg {...iconProps}><polyline points="20 6 9 17 4 12" /></svg>
+                    )}
                   </button>
                   </Tooltip>
+                  {confirmArmed && (
+                    <span style={{ fontSize: 11, color: 'var(--danger)', marginRight: 2 }}>
+                      将清空其后 {afterCount} 条
+                    </span>
+                  )}
                 </div>
               </div>
             ) : (

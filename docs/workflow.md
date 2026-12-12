@@ -56,7 +56,7 @@
 | 后端全量 | `pytest test/ -m "not e2e"` | 全绿（E2E 前置：后端带 `RATE_LIMIT_DISABLED=1`） |
 | 前端 | `npx tsc --noEmit` + `npm run build` | 双绿 |
 | agent 侧改动 | 本地真机验证（真实 Agent 跑通链路） | 通过 |
-| 真实 LLM E2E | `pytest test/e2e -m e2e`（谷时） | 全绿 |
+| 真实 LLM E2E | `npm run build && npm run preview` 后 `pytest test/e2e -m e2e`（谷时） | 全绿（preview 稳定面，见 test_e2e_ui.py 头部） |
 
 **不绿 → 修复 → 重跑，全绿才进入下一步。**
 
